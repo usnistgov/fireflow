@@ -12508,6 +12508,427 @@ mod tests {
             assert_eq!(ser, ser_original);
         }
     }
+
+    // Test fixed ASCII range check methods
+
+    fn check_range_fixed_ascii_(
+        ser: &NativeSeries<FixedAsciiRange>,
+        i: usize,
+        bitmask_flag: TriFlag,
+        range_flag: TriFlag,
+    ) -> Result<Option<EventOverRangeError>, EventOverRangeError> {
+        ser.check_range(i.into(), bitmask_flag.into(), range_flag.into())
+    }
+
+    fn check_range_mut_fixed_ascii_(
+        ser: &mut NativeSeries<FixedAsciiRange>,
+        i: usize,
+        bitmask: OLA,
+        range: OLA,
+    ) -> TruncateRangeResult {
+        ser.check_range_mut(i.into(), bitmask.into(), range.into())
+    }
+
+    proptest! {
+        #[test]
+        fn check_fixed_ascii_range(
+            bitmask_flag in any::<TriFlag>(),
+            range_flag in any::<TriFlag>(),
+        ) {
+            let rng = AsciiRangeValue(100).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 100]);
+            let ser = Series::new(rng, iser);
+            let res = check_range_fixed_ascii_(&ser, 0, bitmask_flag, range_flag);
+            assert_eq!(res, Ok(None));
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn check_fixed_ascii_range_error(
+            bitmask_flag in any::<TriFlag>()
+        ) {
+            let rng = AsciiRangeValue(100).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
+            let ser = Series::new(rng, iser);
+            let res = check_range_fixed_ascii_(&ser, 0, bitmask_flag, TriFlag::True);
+            let err = ExceededRange::Range(rng.into()).into_overrange_error(2, 0.into());
+            assert_eq!(res, Err(err))
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn check_fixed_ascii_range_warn(
+            bitmask_flag in any::<TriFlag>()
+        ) {
+            let rng = AsciiRangeValue(100).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
+            let ser = Series::new(rng, iser);
+            let res = check_range_fixed_ascii_(&ser, 0, bitmask_flag, TriFlag::False);
+            let err = ExceededRange::Range(rng.into()).into_overrange_error(2, 0.into());
+            assert_eq!(res, Ok(Some(err)))
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn check_fixed_ascii_range_silent(
+            bitmask_flag in any::<TriFlag>()
+        ) {
+            let rng = AsciiRangeValue(100).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
+            let ser = Series::new(rng, iser);
+            let res = check_range_fixed_ascii_(&ser, 0, bitmask_flag, TriFlag::Silent);
+            assert_eq!(res, Ok(None))
+        }
+    }
+
+    // special case, one value is above the character limit which should produce
+    // a specialized error regardless of the input flags
+    proptest! {
+        #[test]
+        fn check_fixed_ascii_range_error_chars(
+            range_flag in any::<TriFlag>(),
+            bitmask_flag in any::<TriFlag>()
+        ) {
+            let rng = AsciiRangeValue(99).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
+            let ser = Series::new(rng, iser);
+            let res = check_range_fixed_ascii_(&ser, 0, bitmask_flag, range_flag);
+            let err = ExceededRange::Characters(rng.chars()).into_overrange_error(2, 0.into());
+            assert_eq!(res, Err(err))
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn check_fixed_ascii_range_mut(
+            bitmask_flag in any::<OLA>(),
+            range_flag in any::<OLA>(),
+        ) {
+            let rng = AsciiRangeValue(100).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 100]);
+            let mut ser = Series::new(rng, iser);
+            let ser_original = ser.clone();
+            let res = check_range_mut_fixed_ascii_(&mut ser, 0, bitmask_flag, range_flag);
+            assert_eq!(res, Ok(TruncateRangeOk::Nothing));
+            assert_eq!(ser, ser_original);
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn check_fixed_ascii_range_mut_error(
+            bitmask_flag in any::<OLA>(),
+        ) {
+            let rng = AsciiRangeValue(100).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
+            let mut ser = Series::new(rng, iser);
+            let ser_original = ser.clone();
+            let res = check_range_mut_fixed_ascii_(&mut ser, 0, bitmask_flag, OLA::Error);
+            let err = ExceededRange::Range(rng.into()).into_overrange_error(2, 0.into());
+            assert_eq!(res, Err(err));
+            assert_eq!(ser, ser_original);
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn check_fixed_ascii_range_mut_warn(
+            bitmask_flag in any::<OLA>(),
+        ) {
+            let rng = AsciiRangeValue(100).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
+            let mut ser = Series::new(rng, iser);
+            let ser_original = ser.clone();
+            let res = check_range_mut_fixed_ascii_(&mut ser, 0, bitmask_flag, OLA::Warn);
+            let ok = ExceededRange::Range(rng.into()).into_ok_warn(2, 0.into(), false);
+            assert_eq!(res, Ok(ok));
+            assert_eq!(ser, ser_original);
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn check_fixed_ascii_range_mut_silent(
+            bitmask_flag in any::<OLA>(),
+        ) {
+            let rng = AsciiRangeValue(100).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
+            let mut ser = Series::new(rng, iser);
+            let ser_original = ser.clone();
+            let res = check_range_mut_fixed_ascii_(&mut ser, 0, bitmask_flag, OLA::Silent);
+            let ok = ExceededRange::Range(rng.into()).as_ok_diag(2, false);
+            assert_eq!(res, Ok(ok));
+            assert_eq!(ser, ser_original);
+        }
+    }
+
+    // NOTE test character limit here by truncating to a 2-digit number where
+    // the input vector has a 3-digit number. Since truncation is active the
+    // character limit should not matter
+    proptest! {
+        #[test]
+        fn check_fixed_ascii_range_mut_twarn(
+            bitmask_flag in any::<OLA>(),
+        ) {
+            let rng = AsciiRangeValue(99).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
+            let mut ser = Series::new(rng, iser);
+            let iserf = InternalSeries::<u64, u64>::from(vec![1, 10, 99]);
+            let serf = Series::new(rng, iserf);
+            let res = check_range_mut_fixed_ascii_(&mut ser, 0, bitmask_flag, OLA::TruncateWarn);
+            let ok = ExceededRange::Range(rng.into()).into_ok_warn(2, 0.into(), true);
+            assert_eq!(res, Ok(ok));
+            assert_eq!(ser, serf);
+        }
+    }
+
+    // ditto
+    proptest! {
+        #[test]
+        fn check_fixed_ascii_range_mut_tsilent(
+            bitmask_flag in any::<OLA>(),
+        ) {
+            let rng = AsciiRangeValue(99).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
+            let mut ser = Series::new(rng, iser);
+            let iserf = InternalSeries::<u64, u64>::from(vec![1, 10, 99]);
+            let serf = Series::new(rng, iserf);
+            let res = check_range_mut_fixed_ascii_(&mut ser, 0, bitmask_flag, OLA::TruncateSilent);
+            let ok = ExceededRange::Range(rng.into()).as_ok_diag(2, true);
+            assert_eq!(res, Ok(ok));
+            assert_eq!(ser, serf);
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn check_fixed_ascii_range_mut_none(
+            bitmask_flag in any::<OLA>(),
+        ) {
+            let rng = AsciiRangeValue(100).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
+            let mut ser = Series::new(rng, iser);
+            let ser_original = ser.clone();
+            let res = check_range_mut_fixed_ascii_(&mut ser, 0, bitmask_flag, OLA::None);
+            assert_eq!(res, Ok(TruncateRangeOk::Nothing));
+            assert_eq!(ser, ser_original);
+        }
+    }
+
+    // special case, one value is above the character limit which should produce
+    // a specialized error for all non-truncated cases
+    proptest! {
+        #[test]
+        fn check_fixed_ascii_range_mut_chars(
+            bitmask_flag in any::<OLA>(),
+        ) {
+            let rng = AsciiRangeValue(99).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
+            let mut ser = Series::new(rng, iser);
+            let ser_original = ser.clone();
+            let res0 = check_range_mut_fixed_ascii_(&mut ser, 0, bitmask_flag, OLA::Error);
+            let res1 = check_range_mut_fixed_ascii_(&mut ser, 0, bitmask_flag, OLA::Warn);
+            let res2 = check_range_mut_fixed_ascii_(&mut ser, 0, bitmask_flag, OLA::Silent);
+            let res3 = check_range_mut_fixed_ascii_(&mut ser, 0, bitmask_flag, OLA::None);
+            let err = ExceededRange::Characters(rng.chars()).into_overrange_error(2, 0.into());
+            assert_eq!(res0, Err(err.clone()));
+            assert_eq!(res1, Err(err.clone()));
+            assert_eq!(res2, Err(err.clone()));
+            assert_eq!(res3, Err(err));
+            assert_eq!(ser, ser_original);
+        }
+    }
+
+    // Test delim ASCII range methods
+
+    fn check_range_delim_ascii_(
+        ser: &NativeSeries<DelimAsciiRange>,
+        i: usize,
+        bitmask_flag: TriFlag,
+        range_flag: TriFlag,
+    ) -> Result<Option<EventOverRangeError>, EventOverRangeError> {
+        ser.check_range(i.into(), bitmask_flag.into(), range_flag.into())
+    }
+
+    fn check_range_mut_delim_ascii_(
+        ser: &mut NativeSeries<DelimAsciiRange>,
+        i: usize,
+        bitmask: OLA,
+        range: OLA,
+    ) -> TruncateRangeResult {
+        ser.check_range_mut(i.into(), bitmask.into(), range.into())
+    }
+
+    proptest! {
+        #[test]
+        fn check_delim_ascii_range(
+            bitmask_flag in any::<TriFlag>(),
+            range_flag in any::<TriFlag>(),
+        ) {
+            let rng = AsciiRangeValue(100).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 100]);
+            let ser = Series::new(rng, iser);
+            let res = check_range_delim_ascii_(&ser, 0, bitmask_flag, range_flag);
+            assert_eq!(res, Ok(None));
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn check_delim_ascii_range_error(
+            bitmask_flag in any::<TriFlag>()
+        ) {
+            let rng = AsciiRangeValue(100).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
+            let ser = Series::new(rng, iser);
+            let res = check_range_delim_ascii_(&ser, 0, bitmask_flag, TriFlag::True);
+            let err = ExceededRange::Range(rng.into()).into_overrange_error(2, 0.into());
+            assert_eq!(res, Err(err))
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn check_delim_ascii_range_warn(
+            bitmask_flag in any::<TriFlag>()
+        ) {
+            let rng = AsciiRangeValue(100).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
+            let ser = Series::new(rng, iser);
+            let res = check_range_delim_ascii_(&ser, 0, bitmask_flag, TriFlag::False);
+            let err = ExceededRange::Range(rng.into()).into_overrange_error(2, 0.into());
+            assert_eq!(res, Ok(Some(err)))
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn check_delim_ascii_range_silent(
+            bitmask_flag in any::<TriFlag>()
+        ) {
+            let rng = AsciiRangeValue(100).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
+            let ser = Series::new(rng, iser);
+            let res = check_range_delim_ascii_(&ser, 0, bitmask_flag, TriFlag::Silent);
+            assert_eq!(res, Ok(None))
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn check_delim_ascii_range_mut(
+            bitmask_flag in any::<OLA>(),
+            range_flag in any::<OLA>(),
+        ) {
+            let rng = AsciiRangeValue(100).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 100]);
+            let mut ser = Series::new(rng, iser);
+            let ser_original = ser.clone();
+            let res = check_range_mut_delim_ascii_(&mut ser, 0, bitmask_flag, range_flag);
+            assert_eq!(res, Ok(TruncateRangeOk::Nothing));
+            assert_eq!(ser, ser_original);
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn check_delim_ascii_range_mut_error(
+            bitmask_flag in any::<OLA>(),
+        ) {
+            let rng = AsciiRangeValue(100).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
+            let mut ser = Series::new(rng, iser);
+            let ser_original = ser.clone();
+            let res = check_range_mut_delim_ascii_(&mut ser, 0, bitmask_flag, OLA::Error);
+            let err = ExceededRange::Range(rng.into()).into_overrange_error(2, 0.into());
+            assert_eq!(res, Err(err));
+            assert_eq!(ser, ser_original);
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn check_delim_ascii_range_mut_warn(
+            bitmask_flag in any::<OLA>(),
+        ) {
+            let rng = AsciiRangeValue(100).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
+            let mut ser = Series::new(rng, iser);
+            let ser_original = ser.clone();
+            let res = check_range_mut_delim_ascii_(&mut ser, 0, bitmask_flag, OLA::Warn);
+            let ok = ExceededRange::Range(rng.into()).into_ok_warn(2, 0.into(), false);
+            assert_eq!(res, Ok(ok));
+            assert_eq!(ser, ser_original);
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn check_delim_ascii_range_mut_silent(
+            bitmask_flag in any::<OLA>(),
+        ) {
+            let rng = AsciiRangeValue(100).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
+            let mut ser = Series::new(rng, iser);
+            let ser_original = ser.clone();
+            let res = check_range_mut_delim_ascii_(&mut ser, 0, bitmask_flag, OLA::Silent);
+            let ok = ExceededRange::Range(rng.into()).as_ok_diag(2, false);
+            assert_eq!(res, Ok(ok));
+            assert_eq!(ser, ser_original);
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn check_delim_ascii_range_mut_twarn(
+            bitmask_flag in any::<OLA>(),
+        ) {
+            let rng = AsciiRangeValue(100).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
+            let mut ser = Series::new(rng, iser);
+            let iserf = InternalSeries::<u64, u64>::from(vec![1, 10, 100]);
+            let serf = Series::new(rng, iserf);
+            let res = check_range_mut_delim_ascii_(&mut ser, 0, bitmask_flag, OLA::TruncateWarn);
+            let ok = ExceededRange::Range(rng.into()).into_ok_warn(2, 0.into(), true);
+            assert_eq!(res, Ok(ok));
+            assert_eq!(ser, serf);
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn check_delim_ascii_range_mut_tsilent(
+            bitmask_flag in any::<OLA>(),
+        ) {
+            let rng = AsciiRangeValue(100).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
+            let mut ser = Series::new(rng, iser);
+            let iserf = InternalSeries::<u64, u64>::from(vec![1, 10, 100]);
+            let serf = Series::new(rng, iserf);
+            let res = check_range_mut_delim_ascii_(&mut ser, 0, bitmask_flag, OLA::TruncateSilent);
+            let ok = ExceededRange::Range(rng.into()).as_ok_diag(2, true);
+            assert_eq!(res, Ok(ok));
+            assert_eq!(ser, serf);
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn check_delim_ascii_range_mut_none(
+            bitmask_flag in any::<OLA>(),
+        ) {
+            let rng = AsciiRangeValue(100).into();
+            let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
+            let mut ser = Series::new(rng, iser);
+            let ser_original = ser.clone();
+            let res = check_range_mut_delim_ascii_(&mut ser, 0, bitmask_flag, OLA::None);
+            assert_eq!(res, Ok(TruncateRangeOk::Nothing));
+            assert_eq!(ser, ser_original);
+        }
+    }
 }
 
 #[cfg(feature = "python")]

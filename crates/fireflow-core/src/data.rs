@@ -1352,6 +1352,26 @@ impl ExceededRange {
         OverrangeColumnResult::new(pos, self.range(), self.width(), truncated)
     }
 
+    fn into_warn_with_col(
+        self,
+        pos: usize,
+        i: MeasIndex,
+        col: OverrangeColumnResult,
+    ) -> TruncateRangeOk {
+        let w = self.into_overrange_error(pos, i);
+        TruncateRangeOk::Warning(col, w)
+    }
+
+    fn as_col_with_warn(
+        &self,
+        pos: usize,
+        truncated: bool,
+        w: EventOverRangeError,
+    ) -> TruncateRangeOk {
+        let col = self.as_overrange_column(pos, truncated);
+        TruncateRangeOk::Warning(col, w)
+    }
+
     fn into_ok_warn(self, pos: usize, i: MeasIndex, truncated: bool) -> TruncateRangeOk {
         self.into_overrange_error(pos, i).into_ok_warning(truncated)
     }
@@ -7473,24 +7493,14 @@ impl CheckRange for NativeSeries<FixedAsciiRange> {
         _: OverBitmaskAction,
         range_action: OverRangeAction,
     ) -> TruncateRangeResult {
-        // let chars = self.column_schema.chars();
         let rng = self.column_schema.value();
         let trng = rng.0.into();
         let soft_limit = u64::from(rng);
-        // let hard_limit = 10_u64.saturating_pow(u32::from(u8::from(chars))) - 1;
 
-        // let ec = ExceededRange::Characters(chars);
         let er = ExceededRange::Range(trng);
 
-        // TODO this has a similar issue to bitmask where the char limit will
-        // clamp instead of mask. If the char limit is 4 and we have a value
-        // like 10001, the final value should be 1...right?
-
-        // We don't have a separate flag for how over-character values should be
-        // handled here. We also probably shouldn't have one since this use-case
-        // is so narrow (nobody uses ASCII). Therefore, re-use the flag for
-        // range for the character limit, with the exception that character
-        // range will be checked even if flag is None.
+        // NOTE there is no separate flag for character limit. Likely nobody
+        // will notice because ASCII is so rare.
         match range_action.0.mode() {
             // Truncation needed. Character limit doesn't matter since
             // truncation will ensure this is never exceeded.
@@ -7597,7 +7607,17 @@ impl NativeSeries<FixedAsciiRange> {
         let ec = ExceededRange::Characters(chars);
         let er = ExceededRange::Range(trng);
 
+        // Check both the actual range (soft limit) and character number (hard
+        // limit). The hard limit does not need to be checked if the range is
+        // "saturated", that is, already has the maximum number of digits for
+        // its datatype (20 for u64). The character limit is impossible to
+        // exceed in this case because no u64 can be made with more characters
+        // by definition.
         match (range_flag.is_error(), chars.saturated()) {
+            // Error/warning needed and character limit is not saturated. Check
+            // in stages. If over the hard limit, emit an error no matter what.
+            // If not over hard limit, check the actual limit set by PnR and
+            // emit error accordingly.
             (Some(is_error), false) => {
                 if self.series.any_gt(&hard_limit) {
                     self.find_overrange_result_unchecked(i, &hard_limit, ec, true)
@@ -7607,8 +7627,13 @@ impl NativeSeries<FixedAsciiRange> {
                     Ok(None)
                 }
             }
+            // No error/warning, simply check the character limit.
             (None, false) => self.find_overrange_result(i, &hard_limit, ec, true),
+            // Character limit is saturated, simply check the soft limit and
+            // emit warning/error as needed.
             (Some(is_error), true) => self.find_overrange_result(i, &soft_limit, er, is_error),
+            // Character limit is saturated and no warning/error needed. Nothing
+            // to do.
             (None, true) => Ok(None),
         }
     }
@@ -7665,6 +7690,15 @@ where
     // 3. It is possible for a value that is over the bitmask to be under the
     //    range after it is masked, which means each time we apply the mask we
     //    need to additionally check if any range violations remain.
+    //
+    // 4. In keeping with 3, order of operations matters. We cannot truncate to
+    //    a range and assume this will make the same value as masking and then
+    //    truncating.
+    //
+    // 5. A common pattern to deal with both limits while maintaining
+    //    performance: a) test if anything above bitmask, if yes do something,
+    //    else b) test if bitmask and range are different AND anything above
+    //    range, if yes do something, if not return Nothing.
     #[allow(clippy::too_many_lines)]
     fn check_range_int_mut(
         &mut self,
@@ -7682,22 +7716,8 @@ where
         let bitmask_mode = bitmask_action.0.mode();
         let range_mode = range_action.0.mode();
 
-        let er = || ExceededRange::Range(self.column_schema.into());
-        let eb = || ExceededRange::from_bitmask(&self.column_schema);
-
-        let trunc_bitmask_warn_or_diag = |bitmask_pos, bitmask_is_warn| {
-            eb().into_warn_or_diag(bitmask_pos, i, true, bitmask_is_warn)
-        };
-
-        let trunc_bitmask_or_range_warn = |bitmask_is_warn, bitmask_pos, other_pos| {
-            if bitmask_is_warn {
-                eb().into_ok_warn(bitmask_pos, i, true)
-            } else {
-                let col = eb().as_overrange_column(bitmask_pos, true);
-                let w = er().into_overrange_error(other_pos, i);
-                TruncateRangeOk::Warning(col, w)
-            }
-        };
+        let er = self.exc_range();
+        let eb = self.exc_bitmask();
 
         match (bitmask_mode, range_mode) {
             // If truncating both bitmask and range, this is complicated because
@@ -7715,16 +7735,14 @@ where
                         // on which flag was set, giving priority to bitmask.
                         let range_pos = self.series.truncate(&int_upper);
                         let col = if range_pos < bitmask_pos {
-                            er().as_overrange_column(range_pos, true)
+                            er.as_overrange_column(range_pos, true)
                         } else {
-                            eb().as_overrange_column(bitmask_pos, true)
+                            eb.as_overrange_column(bitmask_pos, true)
                         };
                         if bitmask_is_warn {
-                            let w = eb().into_overrange_error(bitmask_pos, i);
-                            TruncateRangeOk::Warning(col, w)
+                            eb.into_warn_with_col(bitmask_pos, i, col)
                         } else if range_is_warn {
-                            let w = er().into_overrange_error(range_pos, i);
-                            TruncateRangeOk::Warning(col, w)
+                            er.into_warn_with_col(range_pos, i, col)
                         } else {
                             TruncateRangeOk::Diagnostic(col)
                         }
@@ -7733,19 +7751,11 @@ where
                         // masked values that exceed range. In this case range
                         // is not relevant; return warning/diagnostic for
                         // bitmask.
-                        if bitmask_is_warn {
-                            eb().into_ok_warn(bitmask_pos, i, true)
-                        } else {
-                            eb().as_ok_diag(bitmask_pos, true)
-                        }
+                        eb.into_warn_or_diag(bitmask_pos, i, true, bitmask_is_warn)
                     }
                 } else if bitmask > int_upper && self.series.any_gt(&int_upper) {
                     let range_pos = self.series.truncate(&int_upper);
-                    if range_is_warn {
-                        er().into_ok_warn(range_pos, i, true)
-                    } else {
-                        er().as_ok_diag(range_pos, true)
-                    }
+                    er.into_warn_or_diag(range_pos, i, true, range_is_warn)
                 } else {
                     TruncateRangeOk::Nothing
                 };
@@ -7756,7 +7766,7 @@ where
             // matter since range is less than bitmask, and anything less than
             // range will be truncated anyways.
             (_, OverLimitMode::Truncate(is_warn)) => {
-                Ok(self.truncate_warn(i, &int_upper, er(), is_warn))
+                Ok(self.truncate_warn(i, &int_upper, er, is_warn))
             }
 
             // If we want to truncate the bitmask and check the range, the
@@ -7771,7 +7781,7 @@ where
                                 // check does not matter; anything that needs to
                                 // be masked will automatically be under/at the
                                 // range.
-                                Ok(self.mask_warn_unchecked(i, &bitmask, eb(), bitmask_is_warn))
+                                Ok(self.mask_warn_unchecked(i, bitmask_is_warn))
                             } else if range_is_error {
                                 // Value is above bitmask but range is different
                                 // from bitmask and range violation is hard
@@ -7781,22 +7791,20 @@ where
                                 self.series
                                     .mask_and_cmp_error(bitmask, int_upper)
                                     .map(|bitmask_pos| {
-                                        trunc_bitmask_warn_or_diag(bitmask_pos, bitmask_is_warn)
+                                        eb.into_warn_or_diag(bitmask_pos, i, true, bitmask_is_warn)
                                     })
-                                    .map_err(|range_pos| er().into_overrange_error(range_pos, i))
+                                    .map_err(|range_pos| er.into_overrange_error(range_pos, i))
                             } else {
                                 // Same as previous block except that range
                                 // check is a warning. This is complicated
                                 // because that range and bitmask violation may
                                 // occur at different positions.
-                                let pos_res = self.series.mask_and_cmp(bitmask, int_upper);
-                                let ok = match pos_res {
+                                let ok = match self.mask_and_cmp() {
                                     // First masked value also exceeds range.
                                     // Return bitmask warning if warning flag is
                                     // set, otherwise range diagnostic.
-                                    MaskedRangeResult::Both(pos) => {
-                                        trunc_bitmask_or_range_warn(bitmask_is_warn, pos, pos)
-                                    }
+                                    MaskedRangeResult::Both(pos) => self
+                                        .trunc_bitmask_or_range_warn(i, bitmask_is_warn, pos, pos),
                                     // Value was masked and another value later
                                     // was over-range. Return bitmask warning at
                                     // fist position if warning flag is set,
@@ -7805,7 +7813,8 @@ where
                                     MaskedRangeResult::MaskThenRange {
                                         bitmask_pos,
                                         range_pos,
-                                    } => trunc_bitmask_or_range_warn(
+                                    } => self.trunc_bitmask_or_range_warn(
+                                        i,
                                         bitmask_is_warn,
                                         bitmask_pos,
                                         range_pos,
@@ -7813,7 +7822,7 @@ where
                                     // Only range was violated and nothing was
                                     // masked. Return diagnostic for range.
                                     MaskedRangeResult::RangeOnly(range_pos) => {
-                                        er().as_ok_diag(range_pos, false)
+                                        er.as_ok_diag(range_pos, false)
                                     }
                                     // Range was violated at an earlier position
                                     // than bitmask. Return range diagnostic.
@@ -7824,17 +7833,16 @@ where
                                         bitmask_pos,
                                     } => {
                                         if bitmask_is_warn {
-                                            let col = er().as_overrange_column(range_pos, false);
-                                            let w = eb().into_overrange_error(bitmask_pos, i);
-                                            TruncateRangeOk::Warning(col, w)
+                                            let col = er.as_overrange_column(range_pos, false);
+                                            eb.into_warn_with_col(bitmask_pos, i, col)
                                         } else {
-                                            er().into_ok_warn(range_pos, i, false)
+                                            er.into_ok_warn(range_pos, i, false)
                                         }
                                     }
                                     // Only mask was violated. Return warning or
                                     // diagnostic depending on flag.
                                     MaskedRangeResult::MaskOnly(bitmask_pos) => {
-                                        trunc_bitmask_warn_or_diag(bitmask_pos, bitmask_is_warn)
+                                        eb.into_warn_or_diag(bitmask_pos, i, true, bitmask_is_warn)
                                     }
                                 };
                                 Ok(ok)
@@ -7843,7 +7851,7 @@ where
                             // Nothing over bitmask but at least one value over
                             // range, find it and return warning or error
                             let rowi = self.find_overrange_unchecked(&int_upper).0;
-                            let err = er().into_overrange_error(rowi, i);
+                            let err = er.into_overrange_error(rowi, i);
                             if range_is_error {
                                 Err(err)
                             } else {
@@ -7855,7 +7863,7 @@ where
                     }
                     // Range check is non-existent. Mask all values and return
                     // warning or diagnostic depending on flag.
-                    None => Ok(self.mask_warn(i, &bitmask, eb(), bitmask_is_warn)),
+                    None => Ok(self.mask_warn(i, bitmask_is_warn)),
                 }
             }
 
@@ -7865,14 +7873,13 @@ where
                         // Bitmask and range are the same, so the range check
                         // does not matter; anything that needs to be masked
                         // will automatically be under/at the range.
-                        self.mask_warn_unchecked(i, &bitmask, eb(), bitmask_is_warn)
+                        self.mask_warn_unchecked(i, bitmask_is_warn)
                     } else {
-                        let pos_res = self.series.mask_and_cmp(bitmask, int_upper);
-                        match pos_res {
+                        match self.mask_and_cmp() {
                             // Only range was exceeded. Track its position and
                             // return diagnostic.
                             MaskedRangeResult::RangeOnly(range_pos) => {
-                                er().as_ok_diag(range_pos, true)
+                                er.as_ok_diag(range_pos, true)
                             }
                             // Only bitmask was exceeded and truncating resulted
                             // in a value that was less than range. Note its
@@ -7884,7 +7891,7 @@ where
                             MaskedRangeResult::MaskOnly(bitmask_pos)
                             | MaskedRangeResult::Both(bitmask_pos)
                             | MaskedRangeResult::MaskThenRange { bitmask_pos, .. } => {
-                                trunc_bitmask_warn_or_diag(bitmask_pos, bitmask_is_warn)
+                                eb.into_warn_or_diag(bitmask_pos, i, true, bitmask_is_warn)
                             }
                             // Range was exceeded before bitmask. Return
                             // diagnostic for range and also attach a warning
@@ -7893,10 +7900,9 @@ where
                                 bitmask_pos,
                                 range_pos,
                             } => {
-                                let col = er().as_overrange_column(range_pos, false);
+                                let col = er.as_overrange_column(range_pos, false);
                                 if bitmask_is_warn {
-                                    let w = eb().into_overrange_error(bitmask_pos, i);
-                                    TruncateRangeOk::Warning(col, w)
+                                    eb.into_warn_with_col(bitmask_pos, i, col)
                                 } else {
                                     TruncateRangeOk::Diagnostic(col)
                                 }
@@ -7904,7 +7910,7 @@ where
                         }
                     }
                 } else if bitmask > int_upper && self.series.any_gt(&int_upper) {
-                    self.find_diagnostic(&int_upper, &er())
+                    self.find_int_range_diagnostic_unchecked()
                 } else {
                     TruncateRangeOk::Nothing
                 };
@@ -7937,12 +7943,11 @@ where
                     Some(is_error) => {
                         if self.series.any_gt(&int_upper) {
                             let (rowi, x) = self.find_overrange_unchecked(&int_upper);
-                            let e = er().into_overrange_error(rowi, i);
+                            let e = er.into_overrange_error(rowi, i);
                             if is_error {
                                 Err(e)
                             } else if x > &bitmask && bitmask > int_upper {
-                                let col = eb().as_overrange_column(rowi, false);
-                                Ok(TruncateRangeOk::Warning(col, e))
+                                Ok(eb.as_col_with_warn(rowi, false, e))
                             } else {
                                 Ok(e.into_ok_warning(false))
                             }
@@ -7952,7 +7957,7 @@ where
                     }
                     // Range doesn't matter. Scan for bitmask and return first
                     // violation as diagnostic.
-                    None => Ok(self.find_diagnostic(&bitmask, &eb())),
+                    None => Ok(self.find_int_bitmask_diagnostic()),
                 }
             }
 
@@ -7967,7 +7972,7 @@ where
                                 // diagnostic case does not matter since an
                                 // error overrides it.
                                 let rowi = self.find_overrange_unchecked(&bitmask).0;
-                                Err(eb().into_overrange_error(rowi, i))
+                                Err(eb.into_overrange_error(rowi, i))
                             } else {
                                 // If bitmask violation is just a warning, this
                                 // is complicated because the range may have
@@ -7985,28 +7990,159 @@ where
                                 // bitmask violation at the second position.
                                 let (range_pos, x) = self.find_overrange_unchecked(&int_upper);
                                 if x > &bitmask {
-                                    Ok(eb().into_ok_warn(range_pos, i, false))
+                                    Ok(eb.into_ok_warn(range_pos, i, false))
                                 } else {
                                     let bitmask_pos = self.find_overrange_unchecked(&bitmask).0;
-                                    let w = eb().into_overrange_error(bitmask_pos, i);
-                                    let col = er().as_overrange_column(range_pos, false);
-                                    Ok(TruncateRangeOk::Warning(col, w))
+                                    let w = eb.into_overrange_error(bitmask_pos, i);
+                                    Ok(er.as_col_with_warn(range_pos, false, w))
                                 }
                             }
                         } else if bitmask > int_upper && self.series.any_gt(&int_upper) {
                             // If nothing exceeds bitmask but something exceeds
                             // range, this is simple because we only need to
                             // return a diagnostic for the range violation.
-                            Ok(self.find_diagnostic(&int_upper, &er()))
+                            Ok(self.find_int_range_diagnostic_unchecked())
                         } else {
                             Ok(TruncateRangeOk::Nothing)
                         }
                     }
                     // Scan for range and return first violation as diagnostic.
-                    None => Ok(self.find_diagnostic(&int_upper, &er())),
+                    None => Ok(self.find_int_range_diagnostic()),
                 }
             }
         }
+    }
+
+    fn exc_range(&self) -> ExceededRange
+    where
+        T: Copy,
+        Bitmask<T>: Into<TextRange>,
+    {
+        ExceededRange::Range(self.column_schema.into())
+    }
+
+    fn exc_bitmask(&self) -> ExceededRange
+    where
+        T: Copy + Into<u64>,
+        Bitmask<T>: Into<TextRange>,
+    {
+        ExceededRange::from_bitmask(&self.column_schema)
+    }
+
+    fn trunc_bitmask_or_range_warn(
+        &self,
+        i: MeasIndex,
+        bitmask_is_warn: bool,
+        bitmask_pos: usize,
+        other_pos: usize,
+    ) -> TruncateRangeOk
+    where
+        T: Copy + Into<u64>,
+        Bitmask<T>: Into<TextRange>,
+    {
+        if bitmask_is_warn {
+            self.exc_bitmask().into_ok_warn(bitmask_pos, i, true)
+        } else {
+            let col = self.exc_bitmask().as_overrange_column(bitmask_pos, true);
+            let w = self.exc_range().into_overrange_error(other_pos, i);
+            TruncateRangeOk::Warning(col, w)
+        }
+    }
+
+    fn find_int_bitmask_diagnostic(&self) -> TruncateRangeOk
+    where
+        T: Copy + Into<u64> + Into<T::Prim>,
+        Bitmask<T>: Into<TextRange>,
+        T::Prim: Copy + PartialOrd,
+    {
+        let bitmask = self.column_schema.bitmask().into();
+        let exceed = self.exc_bitmask();
+        if self.series.any_gt(&bitmask) {
+            self.find_int_diagnostic_unchecked(&bitmask, &exceed)
+        } else {
+            TruncateRangeOk::Nothing
+        }
+    }
+
+    fn find_int_range_diagnostic(&self) -> TruncateRangeOk
+    where
+        T: Copy + Into<u64> + Into<T::Prim>,
+        Bitmask<T>: Into<TextRange>,
+        T::Prim: Copy + PartialOrd,
+    {
+        let range = self.column_schema.value().into();
+        if self.series.any_gt(&range) {
+            self.find_int_range_diagnostic_unchecked()
+        } else {
+            TruncateRangeOk::Nothing
+        }
+    }
+
+    fn find_int_range_diagnostic_unchecked(&self) -> TruncateRangeOk
+    where
+        T: Copy + Into<u64> + Into<T::Prim>,
+        Bitmask<T>: Into<TextRange>,
+        T::Prim: Copy + PartialOrd,
+    {
+        let range = self.column_schema.value().into();
+        let exceed = self.exc_range();
+        self.find_int_diagnostic_unchecked(&range, &exceed)
+    }
+
+    fn find_int_diagnostic_unchecked(
+        &self,
+        limit: &T::Prim,
+        exceed: &ExceededRange,
+    ) -> TruncateRangeOk
+    where
+        <T as FCSRepr>::Prim: PartialOrd + Copy,
+    {
+        let rowi = self.find_overrange_unchecked(limit).0;
+        exceed.as_ok_diag(rowi, false)
+    }
+
+    fn mask(&mut self, mask: &T::Prim) -> Option<usize>
+    where
+        T::Prim: PartialOrd + BitAndAssign + Copy,
+    {
+        self.series.any_gt(mask).then(|| self.series.mask(mask))
+    }
+
+    fn mask_warn(&mut self, i: MeasIndex, is_warn: bool) -> TruncateRangeOk
+    where
+        T::Prim: PartialOrd + BitAndAssign + Copy,
+        T: Copy + Into<u64> + Into<T::Prim>,
+        Bitmask<T>: Into<TextRange>,
+    {
+        let bitmask = self.column_schema.bitmask().into();
+        let exceed = self.exc_bitmask();
+        Self::pos_ok(self.mask(&bitmask), i, exceed, is_warn)
+    }
+
+    fn mask_warn_unchecked(&mut self, i: MeasIndex, is_warn: bool) -> TruncateRangeOk
+    where
+        T::Prim: PartialOrd + BitAndAssign + Copy,
+        T: Copy + Into<u64> + Into<T::Prim>,
+        Bitmask<T>: Into<TextRange>,
+    {
+        let bitmask = self.column_schema.bitmask().into();
+        let exceed = self.exc_bitmask();
+        let rowi = self.series.mask(&bitmask);
+        if is_warn {
+            exceed.into_ok_warn(rowi, i, true)
+        } else {
+            exceed.as_ok_diag(rowi, true)
+        }
+    }
+
+    fn mask_and_cmp(&mut self) -> MaskedRangeResult
+    where
+        T::Prim: PartialOrd + BitAndAssign + Copy,
+        T: Copy + Into<T::Prim>,
+    {
+        let bitmask = self.column_schema.bitmask().into();
+        let int_upper = self.column_schema.value().into();
+        self.series.mask_and_cmp(bitmask, int_upper)
     }
 
     fn check_range_int_inner(
@@ -8202,22 +8338,6 @@ where
         }
     }
 
-    fn find_diagnostic(
-        &self,
-        limit: &<C::Native as FCSRepr>::Prim,
-        exceed: &ExceededRange,
-    ) -> TruncateRangeOk
-    where
-        <C::Native as FCSRepr>::Prim: PartialOrd + Copy,
-    {
-        if self.series.any_gt(limit) {
-            let rowi = self.find_overrange_unchecked(limit).0;
-            exceed.as_ok_diag(rowi, false)
-        } else {
-            TruncateRangeOk::Nothing
-        }
-    }
-
     fn truncate(&mut self, limit: &<C::Native as FCSRepr>::Prim) -> Option<usize>
     where
         <C::Native as FCSRepr>::Prim: PartialOrd + Copy,
@@ -8225,13 +8345,6 @@ where
         self.series
             .any_gt(limit)
             .then(|| self.series.truncate(limit))
-    }
-
-    fn mask(&mut self, mask: &<C::Native as FCSRepr>::Prim) -> Option<usize>
-    where
-        <C::Native as FCSRepr>::Prim: PartialOrd + BitAndAssign + Copy,
-    {
-        self.series.any_gt(mask).then(|| self.series.mask(mask))
     }
 
     fn truncate_warn(
@@ -8245,37 +8358,6 @@ where
         <C::Native as FCSRepr>::Prim: PartialOrd + Copy,
     {
         Self::pos_ok(self.truncate(limit), i, exceed, is_warn)
-    }
-
-    fn mask_warn(
-        &mut self,
-        i: MeasIndex,
-        limit: &<C::Native as FCSRepr>::Prim,
-        exceed: ExceededRange,
-        is_warn: bool,
-    ) -> TruncateRangeOk
-    where
-        <C::Native as FCSRepr>::Prim: PartialOrd + BitAndAssign + Copy,
-    {
-        Self::pos_ok(self.mask(limit), i, exceed, is_warn)
-    }
-
-    fn mask_warn_unchecked(
-        &mut self,
-        i: MeasIndex,
-        bitmask: &<C::Native as FCSRepr>::Prim,
-        exceed: ExceededRange,
-        is_warn: bool,
-    ) -> TruncateRangeOk
-    where
-        <C::Native as FCSRepr>::Prim: PartialOrd + BitAndAssign + Copy,
-    {
-        let rowi = self.series.mask(bitmask);
-        if is_warn {
-            exceed.into_ok_warn(rowi, i, true)
-        } else {
-            exceed.as_ok_diag(rowi, true)
-        }
     }
 
     fn pos_ok(

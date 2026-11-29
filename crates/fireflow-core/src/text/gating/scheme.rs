@@ -11,7 +11,8 @@ use crate::text::gating::{
     UniIndexForRegionError,
 };
 use crate::text::keyword_enum::{
-    DollarKey, Keyword0FromValue as _, OptRootKeyword, RegionKeyword, SplitKeyword,
+    DollarKey, Keyword0FromValue as _, OptRootKeyword, RefKeyword, RegionKeyword,
+    RegionWindowSplitKeyword, SplitKeyword,
 };
 use crate::text::keywords::{Gating, Par, RegionGateIndex, ValueToStdKey};
 use crate::text::lookup::{Diagnosed, OptKeyError, OptValue};
@@ -55,8 +56,8 @@ use {
 #[derive(Clone, PartialEq, AsRef, new)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct GatingScheme<I> {
-    #[as_ref(Option<Gating>)]
-    gating: Option<Gating>,
+    #[as_ref(Option<Gating<I>>)]
+    gating: Option<Gating<I>>,
     #[as_ref(HashMap<RegionIndex, Region<I>>)]
     regions: HashMap<RegionIndex, Region<I>>,
 }
@@ -65,10 +66,10 @@ pub struct GatingScheme<I> {
 #[derive(Display, Debug, Error, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 #[cfg_attr(feature = "python", bound(E: Into<Self>))]
-pub enum LookupGatingSchemeError<E> {
-    Link(DependentKeyError<Gating>),
-    Gating(OptKeyError<Gating>),
-    Region(LookupRegionError<E>),
+pub enum LookupGatingSchemeError<I, E> {
+    Link(DependentKeyError<Gating<I>>),
+    Gating(OptKeyError<Gating<I>>),
+    Region(LookupRegionError<I, E>),
 }
 
 /// Error when converting $GATING/$RnI/$RnW keywords to new version.
@@ -80,10 +81,10 @@ pub enum LookupGatingSchemeError<E> {
 /// no longer valid as described above.
 #[derive(From, Display, Debug, Error, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
-#[cfg_attr(feature = "python", bound(ConvertIndexForRegionError<I>: fmt::Display))]
-pub enum ConvertSchemeError<I> {
-    Region(ConvertIndexForRegionError<I>),
-    Scheme(DependentKeyError<Gating>),
+#[cfg_attr(feature = "python", bound(ConvertIndexForRegionError<J>: fmt::Display))]
+pub enum ConvertSchemeError<I, J> {
+    Region(ConvertIndexForRegionError<J>),
+    Scheme(DependentKeyError<Gating<I>>),
 }
 
 /// Error when converting 3.0./3.1 $RnI keywords to either 2.0 or 3.2
@@ -109,16 +110,20 @@ impl_functor!(
     GatingScheme,
     self,
     mut f,
-    GatingScheme::new(self.gating, self.regions.fmap(|ri| ri.fmap(&mut f)))
+    GatingScheme::new(
+        self.gating.map(Gating::phantom_into),
+        self.regions.fmap(|ri| ri.fmap(&mut f))
+    )
 );
 
 impl<I> GatingScheme<I> {
     pub fn try_new(
-        gating: Option<Gating>,
+        gating: Option<Gating<I>>,
         regions: HashMap<RegionIndex, Region<I>>,
-    ) -> Result<Self, DependentKeyError<Gating>> {
+    ) -> Result<Self, DependentKeyError<Gating<I>>> {
         if let Some(ris) = gating.as_ref().and_then(|g| {
-            g.region_indices()
+            g.inner
+                .region_indices()
                 .into_iter()
                 .filter(|ri| !regions.contains_key(ri))
                 .map(|ri| RegionKey::new(ri, RegionKeyId::I))
@@ -133,7 +138,7 @@ impl<I> GatingScheme<I> {
     }
 
     #[must_use]
-    pub fn split(self) -> (HashMap<RegionIndex, Region<I>>, Option<Gating>) {
+    pub fn split(self) -> (HashMap<RegionIndex, Region<I>>, Option<Gating<I>>) {
         (self.regions, self.gating)
     }
 
@@ -229,7 +234,7 @@ impl<I> GatingScheme<I> {
         // which in turn reference measurement indices that don't exist. If it
         // has any, rip it out and return it.
         self.gating = take(&mut self.gating).and_then(|g| {
-            let xs = g.region_indices();
+            let xs = g.inner.region_indices();
             let ys = xs.iter().copied().filter(|rni| bad_indices.contains(rni));
             if let Some(zs) = ys.try_into_nonempty_iter() {
                 let e = RemovedLink::Gating(zs.collect());
@@ -257,8 +262,8 @@ impl<I> GatingScheme<I> {
         conf: &C,
     ) -> DeferredWarningsAndErrors<
         Diagnosed<Self, TrimmedKeywords>,
-        LookupGatingSchemeError<LookupRegionIndexError<I>>,
-        LookupGatingSchemeError<LookupRegionIndexError<I>>,
+        LookupGatingSchemeError<I, LookupRegionIndexError<I>>,
+        LookupGatingSchemeError<I, LookupRegionIndexError<I>>,
     >
     where
         I: FromStr + LinkedMeasIndex + PartialEq + Copy,
@@ -325,6 +330,7 @@ impl<I> GatingScheme<I> {
         I: Copy,
         RegionGateIndex<I>: ValueToStdKey<Index = RegionIndex>,
         for<'a> RegionKeyword<'a>: From<SplitKeyword<RegionGateIndex<I>>>,
+        for<'a> RegionKeyword<'a>: From<RegionWindowSplitKeyword<'a, I>>,
     {
         for (ri, r) in self.regions {
             r.set_failure_flag(ri, kws, flag);
@@ -338,24 +344,26 @@ impl<I> GatingScheme<I> {
     where
         I: Copy,
         RegionGateIndex<I>: ValueToStdKey<Index = RegionIndex>,
-        RegionKeyword<'a>: From<SplitKeyword<RegionGateIndex<I>>>,
+        RegionKeyword<'a>:
+            From<SplitKeyword<RegionGateIndex<I>>> + From<RegionWindowSplitKeyword<'a, I>>,
+        OptRootKeyword<'a>: From<RefKeyword<'a, Gating<I>>>,
     {
         let gating = self.gating.as_ref().map(OptRootKeyword::from_ref);
         self.regions
             .iter()
             .flat_map(|(ri, r)| r.opt_keywords(*ri))
-            .map(OptRootKeyword::from)
+            .map(OptRootKeyword::GateRegion)
             .chain(gating)
     }
 
-    pub(crate) fn convert_indices<J0, J1>(
+    pub(crate) fn convert_indices<I0, J>(
         self,
         flag: AllowLoss,
-    ) -> DeferredSwitchableErrors<GatingScheme<J0>, AllowLoss, ConvertSchemeError<J1>>
+    ) -> DeferredSwitchableErrors<GatingScheme<I0>, AllowLoss, ConvertSchemeError<I0, J>>
     where
         I: Copy,
-        J0: TryFrom<I, Error = UniIndexForRegionError<J1>>,
-        AnyIndexForRegionError<J1>: From<J0::Error> + From<BiIndexForRegionError<J1>>,
+        I0: TryFrom<I, Error = UniIndexForRegionError<J>>,
+        AnyIndexForRegionError<J>: From<UniIndexForRegionError<J>> + From<BiIndexForRegionError<J>>,
     {
         // ASSUME region indices will still be unique in new hash table
         let mut regions = HashMap::new();
@@ -372,7 +380,7 @@ impl<I> GatingScheme<I> {
             .map(ConvertIndexForRegionError)
             .map(ConvertSchemeError::from);
         SwitchableErrorsResult::new_switchable_iter3((), (), es, flag).and_then_switchable(|()| {
-            GatingScheme::try_new(self.gating, regions)
+            GatingScheme::try_new(self.gating.map(Gating::phantom_into), regions)
                 .map_err(ConvertSchemeError::from)
                 .into_nowarn()
                 .set_err_value(GatingScheme::default())

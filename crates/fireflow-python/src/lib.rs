@@ -449,7 +449,7 @@ impl<'py> FromPyObject<'_, 'py> for PyAppliedGates2_0 {
         let (gated_measurements, regions, gating): (
             PyGatedMeasurements,
             PyRegionMapping<PyRegion2_0>,
-            Option<kws::Gating>,
+            Option<kws::Gating2_0>,
         ) = obj.extract()?;
         let scheme = gating::scheme::GatingScheme::try_new(gating, regions.into())?;
         Ok(gating::AppliedGates2_0::try_new(gated_measurements.into(), scheme)?.into())
@@ -478,7 +478,7 @@ impl<'py> FromPyObject<'_, 'py> for PyAppliedGates3_0 {
         let (gated_measurements, regions, gating): (
             PyGatedMeasurements,
             PyRegionMapping<PyRegion3_0>,
-            Option<kws::Gating>,
+            Option<kws::Gating3_0>,
         ) = obj.extract()?;
         let scheme = gating::scheme::GatingScheme::try_new(gating, regions.into())?;
         Ok(gating::AppliedGates3_0::try_new(Vec::from(gated_measurements), scheme)?.into())
@@ -504,7 +504,7 @@ impl<'py> IntoPyObject<'py> for PyAppliedGates3_0 {
 impl<'py> FromPyObject<'_, 'py> for PyAppliedGates3_2 {
     type Error = PyErr;
     fn extract(obj: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
-        let (regions, gating): (PyRegionMapping<PyRegion3_2>, Option<kws::Gating>) =
+        let (regions, gating): (PyRegionMapping<PyRegion3_2>, Option<kws::Gating3_2>) =
             obj.extract()?;
         Ok(gating::AppliedGates3_2::try_new(gating, regions.into())?.into())
     }

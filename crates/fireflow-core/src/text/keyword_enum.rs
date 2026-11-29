@@ -11,7 +11,7 @@ use crate::text::spillover::Spillover;
 use crate::text::timestamps::FCSDate;
 use crate::types::shortname::Shortname;
 
-use fireflow_types::index::{BiMeasIndex, MeasIndex, RegionIndex};
+use fireflow_types::index::{BiMeasIndex, GateIndex, MeasIndex, RegionIndex};
 use fireflow_types::keys::nonstd::{DollarWrap, NonStdKey};
 use fireflow_types::keys::raw_std::RawStdKey;
 use fireflow_types::keys::{PseudoNonStdKey, StdKey};
@@ -252,7 +252,9 @@ pub enum OptRootKeyword<'a> {
     Begindatetime(SplitKeyword<BeginDateTime>),
     Enddatetime(SplitKeyword<EndDateTime>),
     Gate(SplitKeyword<kws::Gate>),
-    Gating(RefKeyword<'a, kws::Gating>),
+    Gating2_0(RefKeyword<'a, kws::Gating2_0>),
+    Gating3_0(RefKeyword<'a, kws::Gating3_0>),
+    Gating3_2(RefKeyword<'a, kws::Gating3_2>),
     Comp(RefKeyword<'a, kws::Compensation3_0>),
     Unicode(RefKeyword<'a, kws::Unicode>),
     Abrt(SplitKeyword<kws::Abrt>),
@@ -428,7 +430,9 @@ pub enum RegionKeyword<'a> {
     GateIndex2_0(SplitKeyword<kws::RegionGateIndex2_0>),
     GateIndex3_0(SplitKeyword<kws::RegionGateIndex3_0>),
     GateIndex3_2(SplitKeyword<kws::RegionGateIndex3_2>),
-    Window(RegionWindowSplitKeyword<'a>),
+    Window2_0(RegionWindowSplitKeyword<'a, GateIndex>),
+    Window3_0(RegionWindowSplitKeyword<'a, kws::MeasOrGateIndex>),
+    Window3_2(RegionWindowSplitKeyword<'a, kws::PrefixedMeasIndex>),
 }
 
 /// A pseudo-non-standard keyword.
@@ -457,8 +461,8 @@ pub type NonZeroU32Keyword<T> = NonZeroU32Keyword_<DollarKey<T>>;
 pub type NEStringKeyword_<'a, K> = SplitKeyword_<K, &'a NEStr>;
 pub type NonZeroU32Keyword_<K> = SplitKeyword_<K, NonZeroU32>;
 
-pub type RegionWindowSplitKeyword<'a> =
-    SplitKeyword_<DollarKey<kws::RegionWindow>, kws::RegionWindowRef<'a>>;
+pub type RegionWindowSplitKeyword<'a, I> =
+    SplitKeyword_<DollarKey<kws::RegionWindow<I>>, kws::RegionWindowRef<'a>>;
 
 /// Error when a metaroot keyword will be lost when converting versions
 #[derive(From, Display, Debug, PartialEq, Clone)]
@@ -1045,33 +1049,35 @@ impl HasDelim for GateMeasKeyword<'_> {
 }
 
 impl OptRootKeyword<'_> {
-    pub(crate) fn as_loss_error(
-        &self,
-        current_version: Version,
-        target_version: Version,
-    ) -> Option<AnyMetarootKeyLossError> {
+    /// Return error for keyword if it is incompatible with the target version.
+    ///
+    /// This only filters based on the keyword type itself and not the value of
+    /// the type. For instance, $VOL is represented by the [`Vol`] type and is
+    /// incompatible with FCS 2.0 and 3.0.
+    ///
+    /// Some keywords have marker types to afix their versions. For examples,
+    /// [`Gating2_0`] and [`Gating3_2`] both encode the $GATING keyword but are
+    /// mutually incompatible with FCS 2.0 and 3.0 due to the keywords that link
+    /// to them.
+    ///
+    /// Filtering based on values will be done elsewhere.
+    pub(crate) fn as_loss_error(&self, target_version: Version) -> Option<AnyMetarootKeyLossError> {
         let go_region = |kw: &RegionKeyword<'_>| {
-            let (i, is_index) = match kw {
+            let (i, is_2_0, is_index) = match kw {
                 // If $RnI in refers to $Gn* and $Pn* in 2.0 and 3.2
                 // respectively, which means they are totally incompatible and
                 // can be dropped outright
-                RegionKeyword::GateIndex2_0(k) => (k.key.index(), true),
-                RegionKeyword::GateIndex3_2(k) => (k.key.index(), true),
-                // $RnI in 3.0/3.1 is different since they can refer to either
-                // $Gn* or $Pn*; It is easier to simply deal with these when
-                // trying to transform the version of the entire gating object
-                // since the regions need to be rewritten anyways to keep
-                // regions which still have valid links.
-                RegionKeyword::GateIndex3_0(_) => return None,
+                RegionKeyword::GateIndex2_0(k) => (k.key.index(), true, true),
+                RegionKeyword::GateIndex3_2(k) => (k.key.index(), false, true),
                 // $RnW follows the same pattern as above since it is always
                 // paired with an $RnI, and pairs with matching 'n' must be
                 // dropped together.
-                RegionKeyword::Window(k) => match current_version {
-                    Version::FCS2_0 | Version::FCS3_2 => (k.key.index(), false),
-                    _ => return None,
-                },
+                RegionKeyword::Window2_0(k) => (k.key.index(), true, false),
+                RegionKeyword::Window3_2(k) => (k.key.index(), false, false),
+                // These might be compatible with any version based on their
+                // values. To be dealt with elsewhere.
+                RegionKeyword::GateIndex3_0(_) | RegionKeyword::Window3_0(_) => return None,
             };
-            let is_2_0 = current_version == Version::FCS2_0;
             let match_target = if is_2_0 {
                 Version::FCS3_2
             } else {
@@ -1080,51 +1086,57 @@ impl OptRootKeyword<'_> {
             (target_version == match_target)
                 .then_some(RegionLossError::new(is_2_0, is_index, i).into())
         };
-        let ret = match self {
+
+        macro_rules! go {
+            ($kw:expr) => {
+                (!$kw.contains_version(target_version)).then_some(KeyLossError_($kw.key).into())
+            };
+        }
+
+        match self {
             Self::GateMeas(kw) => match kw {
-                GateMeasKeyword::Scale(x) => KeyLossError_(x.key).into(),
-                GateMeasKeyword::Shortname(x) => KeyLossError_(x.key).into(),
-                GateMeasKeyword::PercentEmitted(x) => KeyLossError_(x.key).into(),
-                GateMeasKeyword::Range(x) => KeyLossError_(x.key).into(),
-                GateMeasKeyword::DetectorVoltage(x) => KeyLossError_(x.key).into(),
-                GateMeasKeyword::Filter(x) => KeyLossError_(x.key).into(),
-                GateMeasKeyword::Longname(x) => KeyLossError_(x.key).into(),
-                GateMeasKeyword::DetectorType(x) => KeyLossError_(x.key).into(),
+                GateMeasKeyword::Scale(x) => go!(x),
+                GateMeasKeyword::Shortname(x) => go!(x),
+                GateMeasKeyword::PercentEmitted(x) => go!(x),
+                GateMeasKeyword::Range(x) => go!(x),
+                GateMeasKeyword::DetectorVoltage(x) => go!(x),
+                GateMeasKeyword::Filter(x) => go!(x),
+                GateMeasKeyword::Longname(x) => go!(x),
+                GateMeasKeyword::DetectorType(x) => go!(x),
             },
-            Self::Gate(kw) => KeyLossError_(kw.key).into(),
-            Self::Dfc(kw) => KeyLossError_(kw.key).into(),
-            Self::UnstainedCenters(kw) => KeyLossError_(kw.key).into(),
-            Self::UnstainedInfo(kw) => KeyLossError_(kw.key).into(),
-            Self::CSMode(kw) => KeyLossError_(kw.key).into(),
-            Self::CSVFlag(kw) => KeyLossError_(kw.key).into(),
-            Self::CSVBits(kw) => KeyLossError_(kw.key).into(),
-            Self::CSTot(kw) => KeyLossError_(kw.key).into(),
-            Self::Begindatetime(kw) => KeyLossError_(kw.key).into(),
-            Self::Enddatetime(kw) => KeyLossError_(kw.key).into(),
-            Self::Comp(kw) => KeyLossError_(kw.key).into(),
-            Self::Unicode(kw) => KeyLossError_(kw.key).into(),
-            Self::Vol(kw) => KeyLossError_(kw.key).into(),
-            Self::LastModified(kw) => KeyLossError_(kw.key).into(),
-            Self::Originality(kw) => KeyLossError_(kw.key).into(),
-            Self::LastModifier(kw) => KeyLossError_(kw.key).into(),
-            Self::Spillover(kw) => KeyLossError_(kw.key).into(),
-            Self::Flowrate(kw) => KeyLossError_(kw.key).into(),
-            Self::Carrierid(kw) => KeyLossError_(kw.key).into(),
-            Self::Carriertype(kw) => KeyLossError_(kw.key).into(),
-            Self::Locationid(kw) => KeyLossError_(kw.key).into(),
-            Self::Plateid(kw) => KeyLossError_(kw.key).into(),
-            Self::Platename(kw) => KeyLossError_(kw.key).into(),
-            Self::Wellid(kw) => KeyLossError_(kw.key).into(),
-            Self::Cytsn(kw) => KeyLossError_(kw.key).into(),
-            Self::GateRegion(kw) => return go_region(kw),
-            // $GATING follows the same pattern as $RnI/$RnW above
-            Self::Gating(_) => match (current_version, target_version) {
-                (Version::FCS2_0, Version::FCS3_2) | (Version::FCS3_2, Version::FCS2_0) => {
-                    let is_2_0 = current_version == Version::FCS2_0;
-                    GatingLossError::new(is_2_0).into()
-                }
-                _ => return None,
-            },
+            Self::Gate(kw) => go!(kw),
+            Self::Dfc(kw) => go!(kw),
+            Self::UnstainedCenters(kw) => go!(kw),
+            Self::UnstainedInfo(kw) => go!(kw),
+            Self::CSMode(kw) => go!(kw),
+            Self::CSVFlag(kw) => go!(kw),
+            Self::CSVBits(kw) => go!(kw),
+            Self::CSTot(kw) => go!(kw),
+            Self::Begindatetime(kw) => go!(kw),
+            Self::Enddatetime(kw) => go!(kw),
+            Self::Comp(kw) => go!(kw),
+            Self::Unicode(kw) => go!(kw),
+            Self::Vol(kw) => go!(kw),
+            Self::LastModified(kw) => go!(kw),
+            Self::Originality(kw) => go!(kw),
+            Self::LastModifier(kw) => go!(kw),
+            Self::Spillover(kw) => go!(kw),
+            Self::Flowrate(kw) => go!(kw),
+            Self::Carrierid(kw) => go!(kw),
+            Self::Carriertype(kw) => go!(kw),
+            Self::Locationid(kw) => go!(kw),
+            Self::Plateid(kw) => go!(kw),
+            Self::Platename(kw) => go!(kw),
+            Self::Wellid(kw) => go!(kw),
+            Self::Cytsn(kw) => go!(kw),
+            Self::GateRegion(kw) => go_region(kw),
+            // $GATING in 2.0/3.2 follows the same pattern as $RnI/$RnW above
+            Self::Gating2_0(_) => {
+                (target_version == Version::FCS3_2).then_some(GatingLossError::new(true).into())
+            }
+            Self::Gating3_2(_) => {
+                (target_version == Version::FCS2_0).then_some(GatingLossError::new(false).into())
+            }
             // All of these are shared b/t versions and therefore cannot cause
             // loss when converting. Note $MODE is valid in all versions but its
             // value is constrained in 3.2; this is dealt with elsewhere
@@ -1149,9 +1161,12 @@ impl OptRootKeyword<'_> {
             | Self::Proj(_)
             | Self::Smno(_)
             | Self::Src(_)
-            | Self::Sys(_) => return None,
-        };
-        Some(ret)
+            | Self::Sys(_)
+            // $GATING in 3.0/3.1 might be compatible with any version depending
+            // on the value of the $RnI keywords it references. This will be
+            // assessed elsewhere.
+            | Self::Gating3_0(_) => None,
+        }
     }
 }
 

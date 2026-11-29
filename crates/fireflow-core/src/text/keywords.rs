@@ -12,7 +12,8 @@ use crate::text::display::{LinearDisplay, NewLinearDisplayError};
 use crate::text::keyword_enum::DollarKey;
 use crate::text::lookup::{
     Diagnosed, FromStrDelim, FromStrWith, FromStrWithResult, MissingKeyError, OptKeyError,
-    ParseKeyError, ReqKeyError, ReqKeyErrorInner, ReqValue as _, Trimmed, impl_from_str_with_delim,
+    OptValue, ParseKeyError, ReqKeyError, ReqKeyErrorInner, ReqValue as _, Trimmed,
+    impl_from_str_with_delim,
 };
 use crate::text::named_vec::{NameMapping, NamedSet, NamedSetMembership};
 use crate::text::optional::OptionalZST;
@@ -66,6 +67,7 @@ use bytemuck::TransparentWrapper as _;
 use chrono::{NaiveDateTime, Timelike as _};
 use derive_more::{Add, AsMut, AsRef, Display, From, FromStr, Into, Sub};
 use derive_new::new;
+use derive_where::derive_where;
 use hashbrown::HashMap;
 use itertools::Itertools as _;
 use ndarray::Array2;
@@ -73,6 +75,7 @@ use num_traits::{Bounded, One as _, ToPrimitive as _, Zero as _};
 use thiserror::Error;
 
 use std::collections::HashSet;
+use std::marker::PhantomData;
 use std::mem::take;
 use std::num::{NonZeroU8, NonZeroUsize, ParseFloatError, ParseIntError};
 use std::str::FromStr;
@@ -2110,18 +2113,28 @@ pub enum PrefixedMeasIndexError {
 ///
 /// This is meant to be used internally to construct a higher-level abstraction
 /// over the gating keywords.
+#[derive(new, Clone, Debug, PartialEq)]
+pub struct RegionWindow<I> {
+    pub(crate) inner: RegionWindowInner,
+    pub(crate) _index: PhantomData<I>,
+}
+
+pub type RegionWindow2_0 = RegionWindow<GateIndex>;
+pub type RegionWindow3_0 = RegionWindow<MeasOrGateIndex>;
+pub type RegionWindow3_2 = RegionWindow<PrefixedMeasIndex>;
+
 #[derive(Clone, Debug, PartialEq)]
-pub enum RegionWindow {
+pub enum RegionWindowInner {
     Univariate(UniGate),
     Bivariate(NEVec<Vertex>),
 }
 
-impl<'a> ToDisplayNE<'a> for RegionWindow {
+impl<'a, I> ToDisplayNE<'a> for RegionWindow<I> {
     type NE = NEAlt<ToNE<&'a UniGate>, NEDelim<&'a NESlice<ToNE<Vertex>>>>;
     fn to_ne(&'a self) -> Self::NE {
-        match self {
-            Self::Univariate(x) => NEAlt::Left(ToNE(x)),
-            Self::Bivariate(x) => {
+        match &self.inner {
+            RegionWindowInner::Univariate(x) => NEAlt::Left(ToNE(x)),
+            RegionWindowInner::Bivariate(x) => {
                 let xs = ToNE::on_inner_slice(x.as_nonempty_slice());
                 NEAlt::Right(NEDelim::new(';', xs))
             }
@@ -2181,7 +2194,7 @@ impl<'a> ToDisplayNE<'a> for UniGate {
     }
 }
 
-impl FromStrWith for RegionWindow {
+impl<I> FromStrWith for RegionWindow<I> {
     type Err = RegionWindowError;
     type Payload<'a> = ();
     type Diagnostic = Trimmed;
@@ -2215,7 +2228,7 @@ impl FromStrWith for RegionWindow {
     }
 }
 
-impl RegionWindow {
+impl<I> RegionWindow<I> {
     fn from_iter_inner<'a>(
         original: &NEStr,
         ss: impl Iterator<Item = &'a str>,
@@ -2226,7 +2239,8 @@ impl RegionWindow {
             let ne_head = NEStr::try_new(head).ok_or(RegionWindowError::Format)?;
             if it.by_ref().peek().is_none() {
                 let (res, trimmed) = UniGate::from_str_delim(ne_head, trim_whitespace);
-                res.map(RegionWindow::Univariate)
+                res.map(RegionWindowInner::Univariate)
+                    .map(Self::new)
                     .map(|x| Diagnosed::new(x, trimmed))
             } else {
                 let mut was_trimmed = false;
@@ -2240,7 +2254,8 @@ impl RegionWindow {
                     })
                     .collect::<Result<_, _>>()?;
                 let d = was_trimmed.then(|| original.to_owned());
-                Ok(Diagnosed::new(Self::Bivariate(ys), d))
+                let ret = Self::new(RegionWindowInner::Bivariate(ys));
+                Ok(Diagnosed::new(ret, d))
             }
         } else {
             // this will happen if the input string is empty
@@ -2291,18 +2306,38 @@ pub enum RegionWindowError {
     Format,
 }
 
+#[derive(new)]
+#[derive_where(Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct Gating<I> {
+    pub(crate) inner: GatingInner,
+    pub(crate) _index: PhantomData<I>,
+}
+
+pub type Gating2_0 = Gating<GateIndex>;
+pub type Gating3_0 = Gating<MeasOrGateIndex>;
+pub type Gating3_2 = Gating<PrefixedMeasIndex>;
+
+impl<'a, I> ToDisplayNE<'a> for Gating<I> {
+    type NE = ToNE<&'a GatingInner>;
+
+    fn to_ne(&'a self) -> Self::NE {
+        ToNE(&self.inner)
+    }
+}
+
 /// The value of the $GATING key (3.0-3.2)
 #[derive(Clone, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-#[cfg_attr(feature = "python", derive(FromPyString, IntoPyNEString))]
-pub enum Gating {
+pub enum GatingInner {
     Region(RegionIndex),
     Not(Box<Self>),
     And(Box<Self>, Box<Self>),
     Or(Box<Self>, Box<Self>),
 }
 
-impl<'a> ToDisplayNE<'a> for Gating {
+impl<'a> ToDisplayNE<'a> for GatingInner {
     type NE = NEAlt<
         NEAlt<NEConcat<char, ToNE<RegionIndex>>, NEConcat3<&'static NEStr, &'a Box<Self>, char>>,
         NEConcat5<char, &'a Box<Self>, &'static NEStr, &'a Box<Self>, char>,
@@ -2327,7 +2362,13 @@ impl<'a> ToDisplayNE<'a> for Gating {
     }
 }
 
-impl Gating {
+impl<I> Gating<I> {
+    pub(crate) fn phantom_into<X>(self) -> Gating<X> {
+        Gating::new(self.inner)
+    }
+}
+
+impl GatingInner {
     pub(crate) fn region_indices(&self) -> NEVec<RegionIndex> {
         let mut xs = match self {
             Self::Region(x) => NEVec::new(*x),
@@ -2343,11 +2384,12 @@ impl Gating {
     }
 }
 
-impl FromStr for Gating {
+impl<I> FromStr for Gating<I> {
     type Err = GatingError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        GatingToken::from_str(s)
+        let inner = GatingToken::from_str(s)?;
+        Ok(Self::new(inner))
     }
 }
 
@@ -2369,7 +2411,7 @@ pub enum GatingToken {
 }
 
 impl GatingToken {
-    fn from_str(s: &str) -> Result<Gating, GatingError> {
+    fn from_str(s: &str) -> Result<GatingInner, GatingError> {
         if s.is_ascii() {
             // SAFETY: we checked that the input is Ascii
             let res = unsafe { Self::tokenize_ascii_str(s.as_bytes()) };
@@ -2423,7 +2465,7 @@ impl GatingToken {
         Ok(acc)
     }
 
-    fn match_expression(tokens: &[Self]) -> Result<Gating, GatingError> {
+    fn match_expression(tokens: &[Self]) -> Result<GatingInner, GatingError> {
         if let Some((t, ts)) = tokens.split_first() {
             match t {
                 Self::LParen => {
@@ -2434,8 +2476,8 @@ impl GatingToken {
                         Err(GatingError::MissingParen)
                     }
                 }
-                Self::Not => Ok(Gating::Not(Box::new(Self::match_expression(ts)?))),
-                Self::Region(r) => Self::extend_expression(Gating::Region(*r), ts),
+                Self::Not => Ok(GatingInner::Not(Box::new(Self::match_expression(ts)?))),
+                Self::Region(r) => Self::extend_expression(GatingInner::Region(*r), ts),
                 e => Err(GatingError::InvalidExprToken(*e)),
             }
         } else {
@@ -2461,7 +2503,7 @@ impl GatingToken {
         None
     }
 
-    fn extend_expression(new: Gating, rest: &[Self]) -> Result<Gating, GatingError> {
+    fn extend_expression(new: GatingInner, rest: &[Self]) -> Result<GatingInner, GatingError> {
         if let Some((t, ts)) = rest.split_first() {
             let is_and = match t {
                 Self::And => true,
@@ -2471,9 +2513,9 @@ impl GatingToken {
             let right = Box::new(Self::match_expression(ts)?);
             let left = Box::new(new);
             if is_and {
-                Ok(Gating::And(left, right))
+                Ok(GatingInner::And(left, right))
             } else {
-                Ok(Gating::Or(left, right))
+                Ok(GatingInner::Or(left, right))
             }
         } else {
             Ok(new)
@@ -3452,15 +3494,26 @@ kw_opt_gate_other!(GateShortname, N);
 kw_opt_gate_string!(GateLongname, S);
 kw_opt_gate_string!(GateDetectorType, T);
 kw_opt_gate_other!(GateDetectorVoltage, V);
-kw_opt_meta!(Gating, Gating, Option<Self>);
 
-impl ValueToStdKey for RegionWindow {
+impl<I> ValueToStdKey for Gating<I> {
+    type Index = ();
+    type Id = RootKey;
+    const STD: Self::Id = RootKey::Gating;
+}
+
+impl<I> OptValue for Gating<I> {
+    type Outer = Option<Self>;
+}
+
+impl<I> ValueToStdKey for RegionWindow<I> {
     type Index = RegionIndex;
     type Id = RegionKeyId;
     const STD: Self::Id = RegionKeyId::W;
 }
 
-opt!(RegionWindow, Option<Self>);
+impl<I> OptValue for RegionWindow<I> {
+    type Outer = Option<Self>;
+}
 
 macro_rules! impl_region_index {
     ($t:ident) => {
@@ -4586,11 +4639,11 @@ mod tests {
     #[test]
     fn rnw() {
         let conf = EvaledReadStdKeywordsConfig::default();
-        assert_from_to_str_with::<RegionWindow>(ne_str!("1,1"), (), &conf);
-        assert_from_to_str_with::<RegionWindow>(ne_str!("1,1;2,3;5,8;13,21"), (), &conf);
+        assert_from_to_str_with::<RegionWindow2_0>(ne_str!("1,1"), (), &conf);
+        assert_from_to_str_with::<RegionWindow2_0>(ne_str!("1,1;2,3;5,8;13,21"), (), &conf);
         macro_rules! go {
             ($s:expr) => {
-                RegionWindow::from_str_with(ne_str!($s), (), &conf)
+                RegionWindow2_0::from_str_with(ne_str!($s), (), &conf)
             };
         }
         assert_eq!(go!("1"), Err(RegionWindowError::Format));
@@ -4605,31 +4658,31 @@ mod tests {
         let v = ne_str!("1, 1 ; 2, 2");
         let mut conf = EvaledReadStdKeywordsConfig::default();
         assert_matches!(
-            RegionWindow::from_str_with(v, (), &conf),
+            RegionWindow2_0::from_str_with(v, (), &conf),
             Err(RegionWindowError::Num(_))
         );
         conf.trim_intra_value_whitespace = true.into();
-        assert_from_to_str_almost_with::<RegionWindow>(v, "1,1;2,2", (), &conf);
+        assert_from_to_str_almost_with::<RegionWindow2_0>(v, "1,1;2,2", (), &conf);
     }
 
     proptest! {
         #[test]
         fn gating_one(s in "R[1-9]{1,19}") {
-            assert_from_to_str::<Gating>(s.as_str());
+            assert_from_to_str::<Gating2_0>(s.as_str());
         }
     }
 
     proptest! {
         #[test]
         fn gating_nested_and(s in "[. ]*R1[. ]+AND[. ]+\\([. ]*R2[. ]+OR[. ]+R3[. ]*\\)[. ]*") {
-            assert_from_to_str_almost::<Gating>(s.as_str(), "(R1 AND (R2 OR R3))");
+            assert_from_to_str_almost::<Gating2_0>(s.as_str(), "(R1 AND (R2 OR R3))");
         }
     }
 
     proptest! {
         #[test]
         fn gating_nested_not(s in "[. ]*\\([. ]*\\(NOT[. ]+R1[. ]*\\)[. ]+AND[. ]+R2[. ]*\\)[. ]*") {
-            assert_from_to_str_almost::<Gating>(s.as_str(), "((NOT R1) AND R2)");
+            assert_from_to_str_almost::<Gating2_0>(s.as_str(), "((NOT R1) AND R2)");
         }
     }
 
@@ -4638,7 +4691,7 @@ mod tests {
         fn gating_nested_not2(
             s in "[. ]*\\([. ]*\\([. ]*NOT[. ]+R1\\)[. ]+AND[. ]+\\([. ]*NOT[. ]+R2[. ]*\\)[. ]*\\)[. ]*"
         ) {
-            assert_from_to_str_almost::<Gating>(s.as_str(), "((NOT R1) AND (NOT R2))");
+            assert_from_to_str_almost::<Gating2_0>(s.as_str(), "((NOT R1) AND (NOT R2))");
         }
     }
 
@@ -4647,32 +4700,35 @@ mod tests {
         fn gating_not(
             s in "[. ]*\\([. ]*NOT[. ]+R1[. ]+\\)[. ]*"
         ) {
-            assert_from_to_str_almost::<Gating>(s.as_str(), "(NOT R1)");
+            assert_from_to_str_almost::<Gating2_0>(s.as_str(), "(NOT R1)");
         }
     }
 
     #[test]
     fn gating_blank_error() {
-        assert_eq!(Gating::from_str(""), Err(GatingError::EmptyExpr));
+        assert_eq!(Gating2_0::from_str(""), Err(GatingError::EmptyExpr));
     }
 
     #[test]
     fn gating_bad_token_error() {
         assert_eq!(
-            Gating::from_str("NAND R1"),
+            Gating2_0::from_str("NAND R1"),
             Err(GatingError::BadToken("NAND".into()))
         );
     }
 
     #[test]
     fn gating_missing_right_paren_error() {
-        assert_eq!(Gating::from_str("(NOT R1"), Err(GatingError::MissingParen));
+        assert_eq!(
+            Gating2_0::from_str("(NOT R1"),
+            Err(GatingError::MissingParen)
+        );
     }
 
     #[test]
     fn gating_missing_left_paren_error() {
         assert_eq!(
-            Gating::from_str("NOT R1)"),
+            Gating2_0::from_str("NOT R1)"),
             Err(GatingError::InvalidBinaryToken(GatingToken::RParen))
         );
     }
@@ -4680,14 +4736,14 @@ mod tests {
     #[test]
     fn gating_missing_left_paren_and_error() {
         assert_eq!(
-            Gating::from_str("AND R1)"),
+            Gating2_0::from_str("AND R1)"),
             Err(GatingError::InvalidExprToken(GatingToken::And))
         );
     }
 
     #[test]
     fn gating_missing_missing_right_and_error() {
-        assert_eq!(Gating::from_str("R1 AND"), Err(GatingError::EmptyExpr));
+        assert_eq!(Gating2_0::from_str("R1 AND"), Err(GatingError::EmptyExpr));
     }
 
     #[test]
@@ -5033,8 +5089,8 @@ mod python {
     use crate::types::shortname::{NoCommaNEString, Shortname};
 
     use super::{
-        ByteOrd2_0, Calibration3_1, Calibration3_2, Display, IndexPair, OpticalScaleFix, Scale,
-        TemporalScaleFix, Trigger, UniGate, Unicode, Vertex,
+        ByteOrd2_0, Calibration3_1, Calibration3_2, Display, Gating, IndexPair, OpticalScaleFix,
+        Scale, TemporalScaleFix, Trigger, UniGate, Unicode, Vertex,
     };
 
     use fireflow_types::keywords::{
@@ -5043,12 +5099,13 @@ mod python {
         TEMPORAL_SCALE_DIAGNOSTIC_TRIMMED,
     };
     use fireflow_types::ranged_float::PositiveFloat;
-    use nonempty::{NEStr, NEString, NEVec};
+    use nonempty::{DisplayableNE as _, NEStr, NEString, NEVec};
 
     use pyo3::conversion::IntoPyObjectExt as _;
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
-    use pyo3::types::PyTuple;
+    use pyo3::types::{PyString, PyTuple};
+    use std::convert::Infallible;
     use std::num::NonZeroU8;
 
     // $BYTEORD is a list of integers
@@ -5284,6 +5341,24 @@ mod python {
 
         fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
             (self.x, self.y).into_pyobject(py)
+        }
+    }
+
+    // $GATING is stored as a raw string
+    impl<'py, I> FromPyObject<'_, 'py> for Gating<I> {
+        type Error = PyErr;
+        fn extract(obj: Borrowed<'_, 'py, PyAny>) -> Result<Self, Self::Error> {
+            Ok(obj.extract::<&str>()?.parse::<Self>()?)
+        }
+    }
+
+    impl<'py, I> IntoPyObject<'py> for Gating<I> {
+        type Target = PyString;
+        type Output = Bound<'py, Self::Target>;
+        type Error = Infallible;
+
+        fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
+            self.as_ne_string().into_pyobject(py)
         }
     }
 

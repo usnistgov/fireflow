@@ -12447,7 +12447,7 @@ mod tests {
             let ser = Series::new(rng, iser);
             let res = check_range_float_(&ser, 0, bitmask_flag, TriFlag::True);
             let err = ExceededRange::Range(rng.into()).into_overrange_error(2, 0.into());
-            assert_eq!(res, Err(err))
+            assert_eq!(res, Err(err));
         }
     }
 
@@ -12461,7 +12461,7 @@ mod tests {
             let ser = Series::new(rng, iser);
             let res = check_range_float_(&ser, 0, bitmask_flag, TriFlag::False);
             let err = ExceededRange::Range(rng.into()).into_overrange_error(2, 0.into());
-            assert_eq!(res, Ok(Some(err)))
+            assert_eq!(res, Ok(Some(err)));
         }
     }
 
@@ -12474,7 +12474,7 @@ mod tests {
             let iser = InternalSeries::<f32, f32>::from(vec![1.0, 10.0, 100.0]);
             let ser = Series::new(rng, iser);
             let res = check_range_float_(&ser, 0, bitmask_flag, TriFlag::Silent);
-            assert_eq!(res, Ok(None))
+            assert_eq!(res, Ok(None));
         }
     }
 
@@ -12635,7 +12635,7 @@ mod tests {
             let ser = Series::new(rng, iser);
             let res = check_range_fixed_ascii_(&ser, 0, bitmask_flag, TriFlag::True);
             let err = ExceededRange::Range(rng.into()).into_overrange_error(2, 0.into());
-            assert_eq!(res, Err(err))
+            assert_eq!(res, Err(err));
         }
     }
 
@@ -12649,7 +12649,7 @@ mod tests {
             let ser = Series::new(rng, iser);
             let res = check_range_fixed_ascii_(&ser, 0, bitmask_flag, TriFlag::False);
             let err = ExceededRange::Range(rng.into()).into_overrange_error(2, 0.into());
-            assert_eq!(res, Ok(Some(err)))
+            assert_eq!(res, Ok(Some(err)));
         }
     }
 
@@ -12662,7 +12662,7 @@ mod tests {
             let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
             let ser = Series::new(rng, iser);
             let res = check_range_fixed_ascii_(&ser, 0, bitmask_flag, TriFlag::Silent);
-            assert_eq!(res, Ok(None))
+            assert_eq!(res, Ok(None));
         }
     }
 
@@ -12679,7 +12679,7 @@ mod tests {
             let ser = Series::new(rng, iser);
             let res = check_range_fixed_ascii_(&ser, 0, bitmask_flag, range_flag);
             let err = ExceededRange::Characters(rng.chars()).into_overrange_error(2, 0.into());
-            assert_eq!(res, Err(err))
+            assert_eq!(res, Err(err));
         }
     }
 
@@ -12868,7 +12868,7 @@ mod tests {
             let ser = Series::new(rng, iser);
             let res = check_range_delim_ascii_(&ser, 0, bitmask_flag, TriFlag::True);
             let err = ExceededRange::Range(rng.into()).into_overrange_error(2, 0.into());
-            assert_eq!(res, Err(err))
+            assert_eq!(res, Err(err));
         }
     }
 
@@ -12882,7 +12882,7 @@ mod tests {
             let ser = Series::new(rng, iser);
             let res = check_range_delim_ascii_(&ser, 0, bitmask_flag, TriFlag::False);
             let err = ExceededRange::Range(rng.into()).into_overrange_error(2, 0.into());
-            assert_eq!(res, Ok(Some(err)))
+            assert_eq!(res, Ok(Some(err)));
         }
     }
 
@@ -12895,7 +12895,7 @@ mod tests {
             let iser = InternalSeries::<u64, u64>::from(vec![1, 10, 101]);
             let ser = Series::new(rng, iser);
             let res = check_range_delim_ascii_(&ser, 0, bitmask_flag, TriFlag::Silent);
-            assert_eq!(res, Ok(None))
+            assert_eq!(res, Ok(None));
         }
     }
 

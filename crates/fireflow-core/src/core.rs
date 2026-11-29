@@ -75,8 +75,8 @@ use crate::text::gating::{
 };
 use crate::text::keyword_enum::{
     AnyKeyword, AnyMetarootKeyLossError, AnyTemporalToOpticalKeyLossError, AsKeywordPair as _,
-    DollarKey, HasMembership as _, Keyword0FromValue as _, Keyword1FromValue as _, NonStdKeyword,
-    OptKeyword, OptMeasKeyword, OptRootKeyword, PseudoNonStdKeyword, ReqKeyword, ReqMeasKeyword,
+    DollarKey, Keyword0FromValue as _, Keyword1FromValue as _, NonStdKeyword, OptKeyword,
+    OptMeasKeyword, OptRootKeyword, PseudoNonStdKeyword, ReqKeyword, ReqMeasKeyword,
     ReqRootKeyword, SplitKeyword, SplitKeyword_, StdOrNonStdOptRootKeyword,
 };
 use crate::text::keywords::{
@@ -2718,12 +2718,10 @@ pub trait ConvertFromMetaroot<M: VersionedRootMeta>: Sized + VersionedRootMeta {
     fn convert_from_metaroot_inner(value: M, flag: AllowLoss) -> MetarootConvertResult<Self>;
 
     fn convert_from_metaroot(value: M, flag: AllowLoss) -> MetarootConvertResult<Self> {
-        let current_version = M::Ver::as_version();
         let target_version = Self::Ver::as_version();
         let es: Vec<_> = value
             .keywords_opt_inner()
-            .filter(|x| !x.contains_version(target_version))
-            .filter_map(|k| k.as_loss_error(current_version, target_version))
+            .filter_map(|k| k.as_loss_error(target_version))
             .collect();
         let res = Self::convert_from_metaroot_inner(value, flag);
         res.extend_warnings_or_errors3(

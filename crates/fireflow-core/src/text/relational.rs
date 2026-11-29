@@ -33,8 +33,8 @@ use crate::macros::def_summary;
 use crate::std_index::index::StdLookupTx;
 use crate::text::keyword_enum::{DollarKey, DollarKey_};
 use crate::text::keywords::{
-    Compensation3_0, Dfc, Gating, MeasOrGateIndex, Par, PrefixedMeasIndex, RegionGateIndex,
-    RegionWindow, Trigger, UnstainedCenters, ValueToStdKey,
+    Compensation3_0, Dfc, Gating2_0, MeasOrGateIndex, Par, PrefixedMeasIndex, RegionGateIndex,
+    RegionWindow2_0, Trigger, UnstainedCenters, ValueToStdKey,
 };
 use crate::text::spillover::Spillover;
 use crate::types::shortname::Shortname;
@@ -250,8 +250,9 @@ pub struct RemovedGateLink {
 pub enum BrokenOrDependentLinkError {
     Indexed(BrokenIndexedLinkError),
     Named(BrokenNamedLinkError),
-    Gating(DependentKeyError<Gating>),
-    Window(DependentKeyError<RegionWindow>),
+    // TODO this is confusing
+    Gating(DependentKeyError<Gating2_0>),
+    Window(DependentKeyError<RegionWindow2_0>),
 }
 
 #[derive(From, Display, Debug, Error, PartialEq, Clone)]
@@ -400,7 +401,7 @@ impl RemovedLink {
                 kws.set_failure_flag(&RegionKeyId::I.to_std(&x.region_index), flag);
                 kws.set_failure_flag(&RegionKeyId::W.to_std(&x.region_index), flag);
             }
-            Self::Gating(_) => go::<Gating>(kws, flag),
+            Self::Gating(_) => go::<Gating2_0>(kws, flag),
             Self::Comp2_0(xs) => {
                 for k in xs {
                     kws.set_failure_flag(&DollarWrap(k.key.into()), flag);
@@ -435,7 +436,7 @@ impl RemovedLink {
                     let k1 = RegionKeyId::W.to_std(&ri);
                     [k0, k1]
                 });
-                let e = DependentKeyError::<Gating>::new1(ks.collect());
+                let e = DependentKeyError::<Gating2_0>::new1(ks.collect());
                 es.push(e.into());
             }
             Self::Comp2_0(xs) => {
@@ -535,7 +536,7 @@ impl RemovedGateLink {
         let region_key = DollarWrap(IndexedKey::new(ri, RegionKeyId::I).into());
         let k = DollarKey::new(ri);
         let e0 = KeyToIndexLinkError::new(self.meas_indices.into(), k);
-        let e1 = DependentKeyError::<RegionWindow>::new2(ri, NEVec::new(region_key));
+        let e1 = DependentKeyError::<RegionWindow2_0>::new2(ri, NEVec::new(region_key));
         [BrokenIndexedLinkError::from(e0).into(), e1.into()].into_iter()
     }
 }

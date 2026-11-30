@@ -1495,10 +1495,10 @@ pub struct TotOverflowError {
 /// This happens if $TOT is less than the true number of values in DATA.
 #[derive(Debug, Error, PartialEq, Clone)]
 #[error(
-    "Parsing ended in column {c} and row {r} (1-indexed), \
+    "Parsing ended in column {c} and row {r} (0-indexed), \
      where expected number of rows and columns is {nrows} and {ncols}",
-    c = self.col + 1,
-    r = self.row + 1
+    c = self.col,
+    r = self.row
 
 )]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
@@ -1523,10 +1523,10 @@ pub enum ReadDelimAsciiWithoutRowsError {
 /// This happens if $TOT is less than the true number of values in DATA.
 #[derive(Debug, Error, PartialEq, Clone)]
 #[error(
-    "Parsing ended in column {c} and row {r} (1-indexed), \
+    "Parsing ended in column {c} and row {r} (0-indexed), \
      where expected number of columns is {ncols} ($TOT/number of rows not given)",
-    c = self.col + 1,
-    r = self.row + 1
+    c = self.col,
+    r = self.row
 
 )]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]

@@ -2107,7 +2107,7 @@ where
     {
         if let Some(ne_offsets) = offsets.as_nonempty_mut() {
             // define start using absolute coordinates
-            let start_pos = ne_offsets.begin_abs();
+            let start_pos = ne_offsets.abs_begin();
             self.normalize();
             // read dataframe
             self.read_df_inner(reader, start_pos, tot, ne_offsets, conf)

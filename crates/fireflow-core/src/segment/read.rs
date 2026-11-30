@@ -772,7 +772,7 @@ pub(crate) trait IsOffsetPair {
 
     /// The length of the slice
     fn nbytes(&self) -> u64 {
-        self.end() - self.begin()
+        self.as_offset_pair().nbytes()
     }
 
     /// Get the overlap between two offset pairs.
@@ -1794,8 +1794,7 @@ impl NonEmptyOffsetsInner {
     where
         R: Read + Seek,
     {
-        let absolute_begin = self.pair.begin() + self.dataset_offset.0;
-        reader.seek(SeekFrom::Start(absolute_begin))?;
+        reader.seek(SeekFrom::Start(self.abs_begin()))?;
         // This will emit an IO error if the segment runs off the end of the
         // file. IO errors are not exactly pretty for the user, so this should
         // be checked elsewhere to give the user a more instructive message
@@ -1805,8 +1804,8 @@ impl NonEmptyOffsetsInner {
 
     /// Read bytes within this segment using mmap
     pub(crate) fn read_contents_mmap<'a>(&self, mmap: &'a Mmap) -> &'a [u8] {
-        let absolute_begin = (self.pair.begin() + self.dataset_offset.0).u64_to_usize();
-        let absolute_end = (self.end() + self.dataset_offset.0).u64_to_usize();
+        let absolute_begin = self.abs_begin().u64_to_usize();
+        let absolute_end = self.abs_end().u64_to_usize();
         // These should not change even if the file is modified during a read.
         // In that case the memory map will be totally invalid (user be warned).
         // If the segment boundaries are outside the length of a valid memory
@@ -1816,17 +1815,31 @@ impl NonEmptyOffsetsInner {
         assert!(absolute_end <= mmap.len(), "end after memmap end");
         &mmap[absolute_begin..absolute_end]
     }
+
+    pub(crate) fn abs_begin(&self) -> u64 {
+        self.pair
+            .begin()
+            .checked_add(self.dataset_offset.0)
+            .expect("absolute begin is validated to fit in u64")
+    }
+
+    pub(crate) fn abs_end(&self) -> u64 {
+        self.pair
+            .end()
+            .checked_add(self.dataset_offset.0)
+            .expect("absolute begin is validated to fit in u64")
+    }
 }
 
 // Implement methods for non-empty read-only offset wrapper
 
 impl<I, S> NonEmptyOffsets<I, S> {
     pub(crate) fn abs_begin(&self) -> u64 {
-        self.inner().dataset_offset.0 + self.begin()
+        self.inner().abs_begin()
     }
 
     pub(crate) fn abs_end(&self) -> u64 {
-        self.inner().dataset_offset.0 + self.end()
+        self.inner().abs_end()
     }
 
     /// Read bytes within this segment using [`Read`].
@@ -1876,8 +1889,8 @@ impl<I, S> NonEmptyOffsets<I, S> {
 // Implement methods for non-empty read-write offset wrapper
 
 impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
-    pub(crate) fn begin_abs(&self) -> u64 {
-        self.begin() + self.inner().dataset_offset.0
+    pub(crate) fn abs_begin(&self) -> u64 {
+        self.inner().abs_begin()
     }
 
     #[allow(clippy::unused_self, reason = "needed for coherence")]

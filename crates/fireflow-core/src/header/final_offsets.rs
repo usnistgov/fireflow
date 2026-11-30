@@ -577,12 +577,23 @@ enum AnyHeaderOffsetsMut<'a> {
 }
 
 impl IsOffsetPair for AnyHeaderOffsetsMut<'_> {
+    type NBytes = NonZeroU64;
+
     fn as_offset_pair(&self) -> ByteOffsets {
         match self {
             Self::Text(s) => s.as_offset_pair(),
             Self::Data(s) => s.as_offset_pair(),
             Self::Analysis(s) => s.as_offset_pair(),
             Self::Other(s, _) => s.as_offset_pair(),
+        }
+    }
+
+    fn nbytes(&self) -> NonZeroU64 {
+        match self {
+            Self::Text(s) => s.nbytes(),
+            Self::Data(s) => s.nbytes(),
+            Self::Analysis(s) => s.nbytes(),
+            Self::Other(s, _) => s.nbytes(),
         }
     }
 }

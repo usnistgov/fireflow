@@ -106,7 +106,7 @@
 // * series: The data for a measurement.
 // * width: The value of $PnB
 
-use crate::convert::{InstantExt as _, U64Ext as _, UsizeExt as _};
+use crate::convert::{InstantExt as _, NonZeroU64Ext as _, U64Ext as _, UsizeExt as _};
 use crate::io::{AnyReader, AnyReader_};
 use crate::logging::{
     Error2, Error3, ErrorGroup, ErrorsResult, IOAnonErrorGroup, IOErrorGroup, IOResult,
@@ -186,7 +186,7 @@ use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::iter;
 use std::marker::PhantomData;
 use std::mem;
-use std::num::NonZeroU8;
+use std::num::{NonZeroU8, NonZeroU64, NonZeroUsize};
 use std::ops::{BitAndAssign, Shr};
 use std::time::{Duration, Instant};
 
@@ -1168,17 +1168,17 @@ pub enum EventWidthError {
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 pub struct UnevenEventWidthError {
     event_width: u64,
-    nbytes: u64,
+    nbytes: NonZeroU64,
     remainder: u64,
 }
 
 /// Error when fixed layout is empty which precludes computing event number.
 #[derive(Error, Debug, new, PartialEq, Clone)]
-#[error("DATA segment is {event_width} bytes but event width is zero")]
+#[error("DATA segment is {nbytes} bytes long but event width is zero")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 pub struct ZeroEventWidthError {
-    event_width: u64,
+    nbytes: NonZeroU64,
 }
 
 /// Intermediate result of looking up measurement keywords.
@@ -1487,7 +1487,7 @@ pub enum ReadDelimWithRowsAsciiError {
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 pub struct TotOverflowError {
     tot: Tot,
-    nbytes: usize,
+    nbytes: NonZeroUsize,
 }
 
 /// Error when reading [`DelimAsciiDataSchema`] where resulting dataframe is ragged.
@@ -3484,7 +3484,7 @@ where
     where
         TotType: IsTot,
     {
-        let nbytes = offsets.nbytes().u64_to_usize();
+        let nbytes = offsets.nbytes().nz_u64_to_nz_usize();
         let flag = conf.allow_tot_mismatch;
 
         let to_df = |data: Vec<_>| {
@@ -3528,11 +3528,9 @@ where
                         .into_log()
                 },
             )
-        } else if nbytes > 0 {
+        } else {
             let e = ReadAsciiError::from(ReadDelimAsciiError::from(ReadDelimNoColumnError));
             LogResult::new_err(IOErrorGroup::new_pure_one(e.into()))
-        } else {
-            LogResult::new_ok(to_diag(DataFrame::default(), None))
         }
     }
 }
@@ -3542,7 +3540,7 @@ pub(crate) fn read_delim_with_rows<R: Read + Seek>(
     start_pos: u64,
     ranges: &NESlice<DelimAsciiRange>,
     tot: Tot,
-    nbytes: usize,
+    nbytes: NonZeroUsize,
     flag: AllowTotMismatch,
 ) -> WarningAndIOGroupResult<
     (Vec<Vec<u64>>, bool),
@@ -3557,11 +3555,11 @@ pub(crate) fn read_delim_with_rows<R: Read + Seek>(
                 clippy::unbuffered_bytes,
                 reason = "rare use case, efficiency not a concern"
             )]
-            read_delim_with_rows_from_iter(ranges, r.bytes().take(nbytes), nbytes, tot, flag)
+            read_delim_with_rows_from_iter(ranges, r.bytes().take(nbytes.get()), nbytes, tot, flag)
         }
         AnyReader_::Mmap(r) => {
             let p0 = start_pos.u64_to_usize();
-            let p1 = p0 + nbytes;
+            let p1 = p0 + nbytes.get();
             let bytes = r[p0..p1].iter().copied().map(Ok);
             read_delim_with_rows_from_iter(ranges, bytes, nbytes, tot, flag)
         }
@@ -3572,7 +3570,7 @@ pub(crate) fn read_delim_without_rows<R: Read + Seek>(
     reader: &mut AnyReader_<R>,
     start_pos: u64,
     ranges: &NESlice<DelimAsciiRange>,
-    nbytes: usize,
+    nbytes: NonZeroUsize,
 ) -> IOResult<Vec<Vec<u64>>, ReadDelimAsciiWithoutRowsError> {
     reader.at_pos_(
         start_pos,
@@ -3581,10 +3579,10 @@ pub(crate) fn read_delim_without_rows<R: Read + Seek>(
                 clippy::unbuffered_bytes,
                 reason = "rare use case, efficiency not a concern"
             )]
-            read_delim_without_rows_from_iter(ranges, r.bytes().take(nbytes))
+            read_delim_without_rows_from_iter(ranges, r.bytes().take(nbytes.get()))
         },
         |r, p0| {
-            let p1 = p0 + nbytes;
+            let p1 = p0 + nbytes.get();
             let bytes = r[p0..p1].iter().copied().map(Ok);
             read_delim_without_rows_from_iter(ranges, bytes)
         },
@@ -3594,7 +3592,7 @@ pub(crate) fn read_delim_without_rows<R: Read + Seek>(
 pub(crate) fn read_delim_with_rows_from_iter(
     ranges: &NESlice<DelimAsciiRange>,
     bytes: impl IntoIterator<Item = io::Result<u8>>,
-    nbytes: usize,
+    nbytes: NonZeroUsize,
     tot: Tot,
     flag: AllowTotMismatch,
 ) -> WarningAndIOGroupResult<
@@ -3605,7 +3603,7 @@ pub(crate) fn read_delim_with_rows_from_iter(
 > {
     // Check $TOT first to see if it can fit into DATA at all. If not there is
     // no point in allocating memory to parse something.
-    if tot.0 > nbytes {
+    if tot.0 > nbytes.get() {
         let e = TotOverflowError::new(tot, nbytes);
         let ee = ReadDelimWithRowsAsciiError::TotOverflow(e);
         return LogResult::new_err(IOErrorGroup::new_pure_one(ee));
@@ -9403,9 +9401,9 @@ impl<C, F, I, L, M, const ORD: bool> Layout<C, F, I, L, M, ORD> {
     {
         let n = offsets.nbytes();
         let w = self.event_width().usize_to_u64();
-        if let Some(total_events) = n.checked_div(w) {
+        if let Some(total_events) = n.get().checked_div(w) {
             let limit = conf.data_remainder_limit;
-            let remainder = n.checked_rem(w).expect("division was checked above");
+            let remainder = n.get().checked_rem(w).expect("division was checked above");
             let out = ComputedRowsResult::new(total_events, w, remainder);
             // If within remainder limit, truncate offset and return without
             // error

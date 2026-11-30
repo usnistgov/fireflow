@@ -1,3 +1,4 @@
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::time::{Duration, Instant};
 
 pub(crate) trait U32Ext: Sized {
@@ -15,6 +16,16 @@ pub(crate) trait U64Ext: Sized {
     fn u64_to_usize(self) -> usize {
         let x = self.into_u64();
         usize::try_from(x).unwrap_or_else(|_| panic!("could not convert {x} to usize"))
+    }
+}
+
+pub(crate) trait NonZeroU64Ext: Sized {
+    fn into_nz_u64(self) -> NonZeroU64;
+
+    fn nz_u64_to_nz_usize(self) -> NonZeroUsize {
+        let x = self.into_nz_u64().get().u64_to_usize();
+        // SAFETY the input is non-zero
+        unsafe { NonZeroUsize::new_unchecked(x) }
     }
 }
 
@@ -41,6 +52,12 @@ impl U32Ext for u32 {
 
 impl U64Ext for u64 {
     fn into_u64(self) -> u64 {
+        self
+    }
+}
+
+impl NonZeroU64Ext for NonZeroU64 {
+    fn into_nz_u64(self) -> NonZeroU64 {
         self
     }
 }

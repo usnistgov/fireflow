@@ -751,6 +751,8 @@ pub type OptOffsetsWithDefaultWarning<T> =
 /// For a given pair X,Y, X is the offset of the first byte, and Y is the offset
 /// immediately after the last byte.
 pub(crate) trait IsOffsetPair {
+    type NBytes;
+
     /// Return offsets as validated pair.
     fn as_offset_pair(&self) -> ByteOffsets;
 
@@ -773,9 +775,7 @@ pub(crate) trait IsOffsetPair {
     }
 
     /// The length of the slice
-    fn nbytes(&self) -> u64 {
-        self.as_offset_pair().nbytes()
-    }
+    fn nbytes(&self) -> Self::NBytes;
 
     /// Get the overlap between two offset pairs.
     ///
@@ -795,32 +795,58 @@ pub(crate) trait IsOffsetPair {
     ///
     /// If `other` is less than beginning of this offset, return entire
     /// length of segment if non-empty.
-    fn tail_overlap_offset(&self, other: u64) -> Option<NonZeroU64> {
-        NonZeroU64::new(self.end().saturating_sub(other).min(self.nbytes()))
+    fn tail_overlap_offset(&self, other: u64) -> Option<NonZeroU64>
+    where
+        Self::NBytes: Into<u64>,
+    {
+        NonZeroU64::new(self.end().saturating_sub(other).min(self.nbytes().into()))
     }
 }
 
 impl<N> IsOffsetPair for NamedOffsets<N> {
+    type NBytes = u64;
     fn as_offset_pair(&self) -> ByteOffsets {
         self.pair
+    }
+
+    fn nbytes(&self) -> u64 {
+        self.pair.nbytes()
     }
 }
 
 impl<I, S> IsOffsetPair for NonEmptyOffsets<I, S> {
+    type NBytes = NonZeroU64;
+
     fn as_offset_pair(&self) -> ByteOffsets {
         self.inner().as_offset_pair()
+    }
+
+    fn nbytes(&self) -> NonZeroU64 {
+        self.inner().nbytes()
     }
 }
 
 impl<I, S> IsOffsetPair for NonEmptyOffsetsMut<'_, I, S> {
+    type NBytes = NonZeroU64;
+
     fn as_offset_pair(&self) -> ByteOffsets {
         self.inner().as_offset_pair()
+    }
+
+    fn nbytes(&self) -> NonZeroU64 {
+        self.inner().nbytes()
     }
 }
 
 impl IsOffsetPair for NonEmptyOffsetsInner {
+    type NBytes = NonZeroU64;
+
     fn as_offset_pair(&self) -> ByteOffsets {
         self.pair.as_maybe_empty()
+    }
+
+    fn nbytes(&self) -> NonZeroU64 {
+        self.pair.nbytes()
     }
 }
 
@@ -1675,7 +1701,7 @@ impl<I, S> Offsets<I, S> {
         // the first byte in a segment, and the second number points to the last
         // byte, therefore 0,0 means "0 is both the first and last byte, which
         // also means there is one byte".
-        self.as_nonempty().map_or(0, |s| s.nbytes())
+        self.as_nonempty().map_or(0, |s| s.nbytes().get())
     }
 
     fn try_new(

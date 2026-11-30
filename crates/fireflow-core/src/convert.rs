@@ -4,7 +4,8 @@ pub(crate) trait U32Ext: Sized {
     fn into_u32(self) -> u32;
 
     fn u32_to_usize(self) -> usize {
-        usize::try_from(self.into_u32()).expect("overflow")
+        let x = self.into_u32();
+        usize::try_from(x).unwrap_or_else(|_| panic!("could not convert {x} to usize"))
     }
 }
 
@@ -12,7 +13,8 @@ pub(crate) trait U64Ext: Sized {
     fn into_u64(self) -> u64;
 
     fn u64_to_usize(self) -> usize {
-        usize::try_from(self.into_u64()).expect("overflow")
+        let x = self.into_u64();
+        usize::try_from(x).unwrap_or_else(|_| panic!("could not convert {x} to usize"))
     }
 }
 
@@ -20,7 +22,8 @@ pub(crate) trait UsizeExt: Sized {
     fn into_usize(self) -> usize;
 
     fn usize_to_u64(self) -> u64 {
-        u64::try_from(self.into_usize()).expect("overflow")
+        let x = self.into_usize();
+        u64::try_from(x).unwrap_or_else(|_| panic!("could not convert {x} to u64"))
     }
 }
 

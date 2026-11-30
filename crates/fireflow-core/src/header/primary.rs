@@ -29,7 +29,7 @@ pub(crate) struct PrimaryHeaderOffsets {
 #[display(
     "{} segment offsets with begin offset of {} is within first {HEADER_LEN} bytes of dataset.",
     self.0.name,
-    self.0.begin,
+    self.0.pair.begin(),
 )]
 #[display(bound(N: fmt::Display))]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]

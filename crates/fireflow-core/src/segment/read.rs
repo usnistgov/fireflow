@@ -1,6 +1,7 @@
 //! Types and methods to deal with offsets when reading FCS files.
 
 use super::KeyedOffsets;
+use super::offset_pair::{NEOffsetPair, OffsetPair};
 
 use crate::api::HeaderAndSuppOffsets;
 use crate::convert::U64Ext as _;
@@ -159,11 +160,9 @@ pub type TextToHeaderOrSuppOffsetsOverlap =
 /// nothing.
 #[derive(Clone, Copy, Debug, new, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-// TODO seal this and validate that begin+length won't overflow
 pub struct NamedOffsets<N> {
     pub(crate) name: N,
-    pub(crate) begin: u64,
-    pub(crate) length: u64,
+    pub(crate) pair: OffsetPair,
 }
 
 impl_kind1!(pub NamedOffsetsFamily, NamedOffsets);
@@ -172,7 +171,7 @@ impl_functor_once!(
     NamedOffsets,
     self,
     mut f,
-    NamedOffsets::new(f(self.name), self.begin, self.length)
+    NamedOffsets::new(f(self.name), self.pair)
 );
 
 /// The name for a HEADER segment.
@@ -296,7 +295,7 @@ impl<I, S> NewOffsetsConfig<I, S> {
     }
 }
 
-/// A mutable reference to offsets which are guaranteed to be non-empty.
+/// A reference to offsets which are guaranteed to be non-empty.
 ///
 /// This needs to wrap the entire struct since one of the operations this will
 /// permit will be truncating offsets, possibly down to empty.
@@ -325,15 +324,11 @@ enum InnerOffsets {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 struct NonEmptyOffsetsInner {
-    /// First coordinate (zero indexed)
+    /// Offset coordinates
     ///
-    /// Validated to not overflow given the dataset offset.
-    begin: u64,
-
-    /// Length of segment in bytes, possibly after truncation.
-    ///
-    /// Validated to not overflow given the begin offset and dataset offset.
-    length: NonZeroU64,
+    /// Validated to not overflow given the dataset offset in addition to
+    /// the checks done for this type.
+    pair: NEOffsetPair,
 
     /// The length of the original segment as written in the FCS file.
     ///
@@ -433,7 +428,7 @@ pub(crate) struct OverflowResult<N> {
 #[display(
     "{} segment offsets with begin offset of {} is within HEADER region ({header_len} bytes).",
     self.offsets.name,
-    self.offsets.begin,
+    self.offsets.pair.begin(),
 )]
 #[display(bound(N: fmt::Display))]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
@@ -449,8 +444,8 @@ pub struct InHeaderError<N> {
 #[display(
     "{} segment offsets (begin = {}, length = {}) exceeds {} ({})",
     self.0.offsets.name,
-    self.0.offsets.begin,
-    self.0.offsets.length,
+    self.0.offsets.pair.begin(),
+    self.0.offsets.pair.nbytes(),
     if self.0.bound_is_nextdata { "$NEXTDATA" } else { "EOF" },
     self.0.dataset_len
 )]
@@ -575,11 +570,11 @@ impl fmt::Display for NewOffsetPairError {
     "{} segment offsets (begin = {}, length = {}) overlaps with {} segment \
      offsets (begin = {}, length = {}) by {} bytes",
     self.0.offsets0.name,
-    self.0.offsets0.begin,
-    self.0.offsets0.length,
+    self.0.offsets0.pair.begin(),
+    self.0.offsets0.pair.nbytes(),
     self.0.offsets1.name,
-    self.0.offsets1.begin,
-    self.0.offsets1.length,
+    self.0.offsets1.pair.begin(),
+    self.0.offsets1.pair.nbytes(),
     self.0.overlap,
 )]
 #[display(bound(N0: fmt::Display, N1: fmt::Display))]
@@ -754,11 +749,18 @@ pub type OptOffsetsWithDefaultWarning<T> =
 /// For a given pair X,Y, X is the offset of the first byte, and Y is the offset
 /// immediately after the last byte.
 pub(crate) trait IsOffsetPair {
+    /// Return offsets as validated pair.
+    fn as_offset_pair(&self) -> OffsetPair;
+
     /// The first position
-    fn begin(&self) -> u64;
+    fn begin(&self) -> u64 {
+        self.as_offset_pair().begin()
+    }
 
     /// The second position
-    fn end(&self) -> u64;
+    fn end(&self) -> u64 {
+        self.as_offset_pair().end()
+    }
 
     /// First and second offsets as used as a slice.
     ///
@@ -797,44 +799,26 @@ pub(crate) trait IsOffsetPair {
 }
 
 impl<N> IsOffsetPair for NamedOffsets<N> {
-    fn begin(&self) -> u64 {
-        self.begin
-    }
-
-    fn end(&self) -> u64 {
-        self.begin + self.length
+    fn as_offset_pair(&self) -> OffsetPair {
+        self.pair
     }
 }
 
 impl<I, S> IsOffsetPair for NonEmptyOffsets<I, S> {
-    fn begin(&self) -> u64 {
-        self.inner().begin()
-    }
-
-    fn end(&self) -> u64 {
-        self.inner().end()
+    fn as_offset_pair(&self) -> OffsetPair {
+        self.inner().as_offset_pair()
     }
 }
 
 impl<I, S> IsOffsetPair for NonEmptyOffsetsMut<'_, I, S> {
-    fn begin(&self) -> u64 {
-        self.inner().begin()
-    }
-
-    fn end(&self) -> u64 {
-        self.inner().end()
+    fn as_offset_pair(&self) -> OffsetPair {
+        self.inner().as_offset_pair()
     }
 }
 
 impl IsOffsetPair for NonEmptyOffsetsInner {
-    fn begin(&self) -> u64 {
-        self.begin
-    }
-
-    fn end(&self) -> u64 {
-        self.begin
-            .checked_add(self.length.get())
-            .expect("this is validated to not overflow")
+    fn as_offset_pair(&self) -> OffsetPair {
+        self.pair.as_maybe_empty()
     }
 }
 
@@ -1512,7 +1496,7 @@ pub(crate) trait HasOneName<N> {
     where
         Self: IsOffsetPair,
     {
-        NamedOffsets::new(self.segname1(), self.begin(), self.nbytes())
+        NamedOffsets::new(self.segname1(), self.as_offset_pair())
     }
 }
 
@@ -1772,13 +1756,12 @@ impl InnerOffsets {
 }
 
 impl NonEmptyOffsetsInner {
-    fn try_new(begin: u64, length: NonZeroU64, dataset_offset: DatasetOffset) -> Option<Self> {
-        let abs_begin = dataset_offset.0.checked_add(begin)?;
-        let _ = abs_begin.checked_add(length.get())?;
+    fn try_new(begin: u64, nbytes: NonZeroU64, dataset_offset: DatasetOffset) -> Option<Self> {
+        let pair = NEOffsetPair::try_new(begin, nbytes)?;
+        let _ = dataset_offset.0.checked_add(pair.end())?;
         let new = Self {
-            begin,
-            length,
-            original_length: length,
+            pair,
+            original_length: nbytes,
             dataset_offset,
         };
         Some(new)
@@ -1786,23 +1769,22 @@ impl NonEmptyOffsetsInner {
 
     #[cfg(test)]
     fn new_dummy(len: u64) -> Option<Self> {
-        NonZeroU64::new(len).map(|length| Self {
-            begin: 0,
-            length,
-            original_length: length,
+        NonZeroU64::new(len).map(|nbytes| Self {
+            pair: NEOffsetPair::new_dummy(nbytes),
+            original_length: nbytes,
             dataset_offset: DatasetOffset(0),
         })
     }
 
     /// Return the number of bytes in this segment
     fn nbytes(&self) -> NonZeroU64 {
-        self.length
+        self.pair.nbytes()
     }
 
     /// Return length by which the segment was already truncated.
     pub(crate) fn truncated_len(&self) -> u64 {
         let o = self.original_length.get();
-        let l = self.length.get();
+        let l = self.pair.nbytes().get();
         o.checked_sub(l)
             .unwrap_or_else(|| panic!("original length ({o}) should be >= length ({l})"))
     }
@@ -1812,7 +1794,7 @@ impl NonEmptyOffsetsInner {
     where
         R: Read + Seek,
     {
-        let absolute_begin = self.begin + self.dataset_offset.0;
+        let absolute_begin = self.pair.begin() + self.dataset_offset.0;
         reader.seek(SeekFrom::Start(absolute_begin))?;
         // This will emit an IO error if the segment runs off the end of the
         // file. IO errors are not exactly pretty for the user, so this should
@@ -1823,7 +1805,7 @@ impl NonEmptyOffsetsInner {
 
     /// Read bytes within this segment using mmap
     pub(crate) fn read_contents_mmap<'a>(&self, mmap: &'a Mmap) -> &'a [u8] {
-        let absolute_begin = (self.begin + self.dataset_offset.0).u64_to_usize();
+        let absolute_begin = (self.pair.begin() + self.dataset_offset.0).u64_to_usize();
         let absolute_end = (self.end() + self.dataset_offset.0).u64_to_usize();
         // These should not change even if the file is modified during a read.
         // In that case the memory map will be totally invalid (user be warned).
@@ -1879,8 +1861,8 @@ impl<I, S> NonEmptyOffsets<I, S> {
     where
         I: AreNamedOffsets<N>,
     {
-        let inner = self.inner();
-        NamedOffsets::new(I::segname(args), inner.begin, inner.length.get())
+        let inner = self.inner().pair;
+        NamedOffsets::new(I::segname(args), inner.as_maybe_empty())
     }
 
     fn inner(&self) -> &NonEmptyOffsetsInner {
@@ -1920,7 +1902,7 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
         );
         if let Some(n) = self.tail_overlap_offset(offset) {
             let to_truncate = n.saturating_add(self.inner().truncated_len());
-            let trunc_limit = limit.min(self.inner().length.get());
+            let trunc_limit = limit.min(self.inner().pair.nbytes().get());
             (to_truncate.get() > trunc_limit).then_some(to_truncate)
         } else {
             None
@@ -1952,15 +1934,14 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
         let truncated_len = self.tail_overlap_offset(other.begin())?;
         let named1 = other.as_named1();
         let n0 = self.segname(args0);
-        let b0 = self.begin();
         let ret = match self.truncate(truncated_len.get(), limit) {
-            Ok(new_len) => {
-                let named0 = NamedOffsets::new(n0, b0, new_len);
+            Ok(new_pair) => {
+                let named0 = NamedOffsets::new(n0, new_pair);
                 let overlap = OffsetsOverlap::new(named0, named1, truncated_len);
                 OverlapResult::new(overlap, true)
             }
             Err(old) => {
-                let named0 = NamedOffsets::new(n0, b0, old.nbytes());
+                let named0 = NamedOffsets::new(n0, old.as_offset_pair());
                 let overlap = OffsetsOverlap::new(named0, named1, truncated_len);
                 OverlapResult::new(overlap, false)
             }
@@ -2010,14 +1991,13 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
     {
         let truncated_len = self.tail_overlap_offset(other)?;
         let name = self.segname(args);
-        let begin = self.begin();
         let ret = match self.truncate(truncated_len.get(), limit) {
-            Ok(new_len) => {
-                let named = NamedOffsets::new(name, begin, new_len);
+            Ok(new_pair) => {
+                let named = NamedOffsets::new(name, new_pair);
                 OverflowResult::new(named, truncated_len, true)
             }
             Err(old) => {
-                let named = NamedOffsets::new(name, old.begin(), old.nbytes());
+                let named = NamedOffsets::new(name, old.as_offset_pair());
                 OverflowResult::new(named, truncated_len, false)
             }
         };
@@ -2026,28 +2006,27 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
 
     /// Subtract n bytes off the end of this offset
     ///
-    /// Ensure that the truncated length won't be more than `limit`.
+    /// Will ensure that the truncated length won't be more than `limit`.
     ///
-    /// Return new length if successful, otherwise `self` unchanged.
-    pub(crate) fn truncate(self, n: u64, limit: u64) -> Result<u64, Self> {
+    /// Return new (possibly empty) pair if successful, otherwise `self`
+    /// unchanged if requested truncation is larger than limit or is larger than
+    /// the offset pair.
+    pub(crate) fn truncate(self, n: u64, limit: u64) -> Result<OffsetPair, Self> {
         let InnerOffsets::NonEmpty(mut ne) = mem::take(&mut self.0.inner) else {
             panic!("offsets should always be non-empty in this struct")
         };
-        let to_truncate = (ne.truncated_len() + n).min(ne.length.get());
+        let to_truncate = (ne.truncated_len() + n).min(ne.pair.nbytes().get());
         if to_truncate <= limit
-            && let Some(diff) = ne.length.get().checked_sub(n)
+            && let Ok(pair_res) = ne.pair.truncate(n)
         {
-            let new_length = if let Some(new_length) = NonZeroU64::new(diff) {
-                // Amount of truncation is within limit and new length is > 0,
-                // set new length
-                ne.length = new_length;
+            let new_pair = if let Some(ne_pair) = pair_res {
+                ne.pair = ne_pair;
                 self.0.inner = InnerOffsets::NonEmpty(ne);
-                new_length.get()
+                ne_pair.as_maybe_empty()
             } else {
-                // Entire length was truncated and offset is now empty
-                0
+                OffsetPair::new_empty(ne.begin())
             };
-            return Ok(new_length);
+            return Ok(new_pair);
         }
         // Amount to truncate is larger than offset pair length or exceeds
         // allowed limit, return unchanged
@@ -2647,6 +2626,7 @@ mod python {
         SuppTextOffsetsName, TextOffsetsName,
     };
 
+    use crate::segment::offset_pair::OffsetPair;
     use crate::types::read_state::DatasetOffset;
 
     use fireflow_types::python as py;
@@ -2887,8 +2867,14 @@ mod python {
     {
         type Error = PyErr;
         fn extract(obj: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
-            let (name, begin, length) = obj.extract::<(N, u64, u64)>()?;
-            Ok(Self::new(name, begin, length))
+            let (name, begin, nbytes) = obj.extract::<(N, u64, u64)>()?;
+            if let Some(pair) = OffsetPair::try_new(begin, nbytes) {
+                Ok(Self::new(name, pair))
+            } else {
+                Err(PyOverflowError::new_err(
+                    "ending offset must fit within a u64",
+                ))
+            }
         }
     }
 
@@ -2901,7 +2887,7 @@ mod python {
         type Error = PyErr;
 
         fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
-            (self.name, self.begin, self.length).into_pyobject(py)
+            (self.name, self.pair.begin(), self.pair.nbytes()).into_pyobject(py)
         }
     }
 }

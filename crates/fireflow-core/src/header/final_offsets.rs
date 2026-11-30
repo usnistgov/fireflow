@@ -2,6 +2,7 @@ use crate::convert::UsizeExt as _;
 use crate::core::{DatasetOffsets, OthersReader, TEXTOffsetsOrigin};
 use crate::logging::{DeferredErrors, ErrorGroup, ErrorsResult, LogResult};
 use crate::macros::def_summary;
+use crate::segment::offset_pair::OffsetPair;
 use crate::segment::read::{
     AreNamedOffsets, DatasetOverflowError, HasOneName, HasRegion, HasSource, HeaderAnalysisOffsets,
     HeaderDataOffsets, HeaderOffsetPairOverlapOverlapError, HeaderOffsetsName,
@@ -242,8 +243,7 @@ impl FinalHeaderOffsets {
                     Ok(res.overflow.get())
                 } else {
                     let e = PrimaryTEXTOverflowError::new(
-                        res.offsets.begin,
-                        res.offsets.length,
+                        res.offsets.pair,
                         reader.dataset_offset(),
                         reader.inner().file_len(),
                         res.overflow,
@@ -577,21 +577,12 @@ enum AnyHeaderOffsetsMut<'a> {
 }
 
 impl IsOffsetPair for AnyHeaderOffsetsMut<'_> {
-    fn begin(&self) -> u64 {
+    fn as_offset_pair(&self) -> OffsetPair {
         match self {
-            Self::Text(s) => s.begin(),
-            Self::Data(s) => s.begin(),
-            Self::Analysis(s) => s.begin(),
-            Self::Other(s, _) => s.begin(),
-        }
-    }
-
-    fn end(&self) -> u64 {
-        match self {
-            Self::Text(s) => s.end(),
-            Self::Data(s) => s.end(),
-            Self::Analysis(s) => s.end(),
-            Self::Other(s, _) => s.end(),
+            Self::Text(s) => s.as_offset_pair(),
+            Self::Data(s) => s.as_offset_pair(),
+            Self::Analysis(s) => s.as_offset_pair(),
+            Self::Other(s, _) => s.as_offset_pair(),
         }
     }
 }
@@ -654,15 +645,16 @@ impl AnyHeaderOffsetsMut<'_> {
 /// doesn't exist until primary TEXT is read.
 #[derive(Debug, Error, new, PartialEq, Clone)]
 #[error(
-    "primary TEXT offsets offsets (begin = {begin}, length = {length}) exceed \
+    "primary TEXT offsets offsets (begin = {begin}, length = {nbytes}) exceed \
      file length {file_len} by {overflow} bytes given dataset offset of \
-     {dataset_offset}"
+     {dataset_offset}",
+    begin = self.pair.begin(),
+    nbytes = self.pair.nbytes(),
 )]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 pub struct PrimaryTEXTOverflowError {
-    begin: u64,
-    length: u64,
+    pair: OffsetPair,
     dataset_offset: DatasetOffset,
     file_len: u64,
     overflow: NonZeroU64,

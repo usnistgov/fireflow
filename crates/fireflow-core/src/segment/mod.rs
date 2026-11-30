@@ -1,3 +1,4 @@
+pub mod offset_pair;
 pub mod read;
 pub(crate) mod write;
 

@@ -39,7 +39,9 @@ impl OffsetPair {
     }
 
     pub(crate) fn end(&self) -> u64 {
-        self.begin + self.nbytes
+        self.begin
+            .checked_add(self.nbytes)
+            .expect("ending offset is validated to fit in a u64")
     }
 
     pub(crate) fn nbytes(&self) -> u64 {
@@ -63,7 +65,9 @@ impl NEOffsetPair {
     }
 
     pub(crate) fn end(&self) -> u64 {
-        self.begin + self.nbytes.get()
+        self.begin
+            .checked_add(self.nbytes.get())
+            .expect("ending offset is validated to fit in a u64")
     }
 
     pub(crate) fn nbytes(&self) -> NonZeroU64 {

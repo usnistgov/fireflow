@@ -2,7 +2,6 @@ use crate::convert::UsizeExt as _;
 use crate::core::{DatasetOffsets, OthersReader, TEXTOffsetsOrigin};
 use crate::logging::{DeferredErrors, ErrorGroup, ErrorsResult, LogResult};
 use crate::macros::def_summary;
-use crate::segment::offset_pair::OffsetPair;
 use crate::segment::read::{
     AreNamedOffsets, DatasetOverflowError, HasOneName, HasRegion, HasSource, HeaderAnalysisOffsets,
     HeaderDataOffsets, HeaderOffsetPairOverlapOverlapError, HeaderOffsetsName,
@@ -12,6 +11,7 @@ use crate::segment::read::{
     OverlapResult, PrimaryTextOffsets, SuppTextOffsetsName, SuppToHeaderOffsetsOverlap,
     SupplementalTextOffsets, TEXTOffsets, TextOffsetsName, TextToHeaderOffsetsOverlap,
 };
+use crate::types::byte_offsets::ByteOffsets;
 use crate::types::read_state::{DatasetOffset, HeaderReader, TEXTReader};
 
 use fireflow_types::config::{OverlapCorrectionLimit, ReadOffsetConfig};
@@ -267,17 +267,17 @@ impl FinalHeaderOffsets {
         reader: &TEXTReader,
         conf: &ReadOffsetConfig,
     ) -> ErrorsResult<Vec<HeaderOffsetsOverflow>, (), DatasetOverflowError<HeaderOffsetsName>> {
-        let bounds = reader.dataset_bounds();
-        let dataset_len = bounds.len.0;
+        let bounds = reader.dataset_offsets();
+        let dataset_nbytes = bounds.offsets.nbytes();
         let limit = conf.dataset_overflow_limit;
         let mut overlaps = vec![];
         let mut errors = vec![];
         for ne in self.as_mut_nonempty_offsets_no_text() {
-            if let Some(res) = ne.tail_overlap_offset_and_truncate(dataset_len, limit.0) {
+            if let Some(res) = ne.tail_overlap_offset_and_truncate(dataset_nbytes, limit.0) {
                 let o = OffsetsOverflow::new(
                     res.offsets,
                     res.overflow,
-                    dataset_len,
+                    dataset_nbytes,
                     bounds.from_nextdata,
                 );
                 if res.truncated {
@@ -577,7 +577,7 @@ enum AnyHeaderOffsetsMut<'a> {
 }
 
 impl IsOffsetPair for AnyHeaderOffsetsMut<'_> {
-    fn as_offset_pair(&self) -> OffsetPair {
+    fn as_offset_pair(&self) -> ByteOffsets {
         match self {
             Self::Text(s) => s.as_offset_pair(),
             Self::Data(s) => s.as_offset_pair(),
@@ -654,7 +654,7 @@ impl AnyHeaderOffsetsMut<'_> {
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 pub struct PrimaryTEXTOverflowError {
-    pair: OffsetPair,
+    pair: ByteOffsets,
     dataset_offset: DatasetOffset,
     file_len: u64,
     overflow: NonZeroU64,

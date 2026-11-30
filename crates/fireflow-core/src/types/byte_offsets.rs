@@ -1,34 +1,42 @@
+//! Types representing sequences of bytes in a file.
+//!
+//! These are validated internally to prevent overflow errors.
+
 use std::num::NonZeroU64;
 
 #[cfg(feature = "serde")]
 use serde::Serialize;
 
-/// A pair of offsets which represent a possibly-empty data segment.
+/// A pair of offsets which represent a possibly-empty byte sequence in a file.
 ///
 /// It is validated such that the ending offset is guaranteed to fit in a u64.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-pub(crate) struct OffsetPair {
+pub(crate) struct ByteOffsets {
     begin: u64,
     nbytes: u64,
 }
 
-/// A pair of offsets which represent a non-empty data segment.
+/// A pair of offsets which represent a non-empty byte sequence in a file.
 ///
 /// It is validated such that the ending offset is guaranteed to fit in a u64.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-pub(crate) struct NEOffsetPair {
+pub(crate) struct NEByteOffsets {
     begin: u64,
     nbytes: NonZeroU64,
 }
 
-impl OffsetPair {
+impl ByteOffsets {
     pub(crate) fn new_empty(begin: u64) -> Self {
         Self { begin, nbytes: 0 }
     }
 
-    #[cfg(feature = "python")]
+    pub(crate) fn try_new_with_file_len(begin: u64, file_len: u64) -> Option<Self> {
+        let nbytes = file_len.checked_sub(begin)?;
+        Some(Self { begin, nbytes })
+    }
+
     pub(crate) fn try_new(begin: u64, nbytes: u64) -> Option<Self> {
         let _ = begin.checked_add(nbytes)?;
         Some(Self { begin, nbytes })
@@ -49,7 +57,7 @@ impl OffsetPair {
     }
 }
 
-impl NEOffsetPair {
+impl NEByteOffsets {
     #[cfg(test)]
     pub(crate) fn new_dummy(nbytes: NonZeroU64) -> Self {
         Self { begin: 0, nbytes }
@@ -74,8 +82,8 @@ impl NEOffsetPair {
         self.nbytes
     }
 
-    pub(crate) fn as_maybe_empty(&self) -> OffsetPair {
-        OffsetPair {
+    pub(crate) fn as_maybe_empty(&self) -> ByteOffsets {
+        ByteOffsets {
             begin: self.begin,
             nbytes: self.nbytes.get(),
         }

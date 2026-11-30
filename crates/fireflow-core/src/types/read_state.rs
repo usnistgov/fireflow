@@ -5,6 +5,7 @@ use crate::logging::{
     IOErrorGroup, LogResult, SwitchableErrorResult, WarningAndIOGroupResult, io_to_log,
 };
 use crate::text::keywords::Nextdata;
+use crate::types::byte_offsets::ByteOffsets;
 use crate::types::string_or_bytes::StringOrBytes;
 
 use fireflow_types::{
@@ -31,10 +32,10 @@ use {
 };
 
 /// Read state after HEADER is parsed.
-pub type HeaderReader = DatasetReader<AnyReader, ()>;
+pub type HeaderReader = DatasetReader<AnyReader, DatasetOffset>;
 
 /// Read state after HEADER and TEXT are parsed.
-pub type TEXTReader = DatasetReader<AnyReader, DatasetLenFromNextdata>;
+pub type TEXTReader = DatasetReader<AnyReader, DatasetOffsetsFromNextdata>;
 
 /// The live CRC of the file as it is being written.
 pub struct WriteFCSDigest {
@@ -70,6 +71,13 @@ pub struct DatasetOffsetError {
     file_len: u64,
 }
 
+#[derive(Debug, Display, Error, PartialEq, Clone, From)]
+#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
+pub enum HeaderReaderWithDatasetLenError {
+    Overflow(DatasetOffsetsOverflowError),
+    EOF(DatasetLenEOFError),
+}
+
 #[derive(new, Error, Debug, PartialEq, Clone)]
 #[error(
     "dataset offset ({dataset_offset}) + new length ({dataset_len}) \
@@ -81,6 +89,15 @@ pub struct DatasetLenEOFError {
     dataset_offset: DatasetOffset,
     dataset_len: DatasetLen,
     file_len: u64,
+}
+
+#[derive(new, Error, Debug, PartialEq, Clone)]
+#[error("dataset offset ({dataset_offset}) + new length ({dataset_len}) could not fit in u64")]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(feature = "python", pyerr(py::ConfigError))]
+pub struct DatasetOffsetsOverflowError {
+    dataset_offset: DatasetOffset,
+    dataset_len: DatasetLen,
 }
 
 /// Error when computing or testing the CRC.
@@ -112,7 +129,7 @@ pub struct FailedChecksumError {
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum NewTEXTReaderError {
     Header(DatasetOffsetError),
-    TEXT(DatasetLenEOFError),
+    TEXT(HeaderReaderWithDatasetLenError),
 }
 
 /// State pertinent to reading a dataset.
@@ -128,19 +145,13 @@ pub struct DatasetReader<R, D> {
 
 /// Read-only data pertinent to reading a dataset.
 pub struct ReadDatasetState<D> {
-    /// The starting offset of the current FCS dataset.
+    /// The offset(s) for the bytes in the file.
     ///
-    /// This will almost always be zero unless there are multiple datasets in
-    /// the file.
-    dataset_start: DatasetOffset,
-
-    /// The length of the current dataset (if available).
-    ///
-    /// This will almost always be equal to the length of the entire file.
-    ///
-    /// This is only known once $NEXTDATA is read, thus this only applies after
-    /// TEXT is read.
-    dataset_len: D,
+    /// This should either be a datatype representing one offset (the start of
+    /// the dataset, almost always 0 unless there are multiple datasets in the
+    /// file) or a pair of offsets once TEXT is read and we have $NEXTDATA which
+    /// should indicate how big the dataset is.
+    inner: D,
 
     /// The time that the top-level caller started.
     start_time: Instant,
@@ -148,8 +159,8 @@ pub struct ReadDatasetState<D> {
 
 /// The upper boundary of a dataset in an FCS file.
 #[derive(Clone, Copy, new)]
-pub struct DatasetLenFromNextdata {
-    pub(crate) len: DatasetLen,
+pub struct DatasetOffsetsFromNextdata {
+    pub(crate) offsets: ByteOffsets,
     pub(crate) from_nextdata: bool,
 }
 
@@ -159,6 +170,11 @@ pub(crate) struct TestCRCOutput {
     pub(crate) computed_crc: Option<u16>,
     pub(crate) read_time: Duration,
     pub(crate) read_end: Instant,
+}
+
+/// Helper trait to get the beginning dataset offset for each reader type.
+pub(crate) trait HasDatasetBegin {
+    fn begin(&self) -> DatasetOffset;
 }
 
 impl HeaderReader {
@@ -172,8 +188,7 @@ impl HeaderReader {
             return Err(DatasetOffsetError::new(dataset_offset, fl));
         }
         let state = ReadDatasetState {
-            dataset_start: dataset_offset,
-            dataset_len: (),
+            inner: dataset_offset,
             start_time,
         };
         Ok(Self {
@@ -182,21 +197,21 @@ impl HeaderReader {
         })
     }
 
-    pub(crate) fn into_text_reader_nextdata(self, nd: Nextdata) -> TEXTReader {
-        self.with_dataset_length(DatasetLen(u64::from(nd)), true)
+    pub(crate) fn into_text_reader_nextdata(
+        self,
+        nd: Nextdata,
+    ) -> Result<TEXTReader, HeaderReaderWithDatasetLenError> {
+        self.try_with_dataset_length(DatasetLen(u64::from(nd)), true)
     }
 
     // this should only be called if $NEXTDATA is 0 or missing (if allowed)
     pub(crate) fn into_text_reader_no_nextdata(self) -> TEXTReader {
-        let f = self.inner.file_len();
-        let d = self.state.dataset_start;
-        let dl = f
-            .checked_sub(d.0)
-            .expect("dataset offset should not exceed file length");
-        let dataset_bounds = DatasetLenFromNextdata::new(DatasetLen(dl), false);
+        let file_len = self.inner.file_len();
+        let dataset_begin = self.state.inner.0;
+        let offsets = ByteOffsets::try_new_with_file_len(dataset_begin, file_len)
+            .expect("dataset begin offset should be less than file length");
         let state = ReadDatasetState {
-            dataset_start: self.state.dataset_start,
-            dataset_len: dataset_bounds,
+            inner: DatasetOffsetsFromNextdata::new(offsets, false),
             start_time: self.state.start_time,
         };
         DatasetReader {
@@ -207,44 +222,45 @@ impl HeaderReader {
 
     pub(crate) fn local_file_len(&self) -> u64 {
         let f = self.inner.file_len();
-        let d = self.state.dataset_start;
-        f.checked_sub(d.0)
+        let d = self.state.inner.0;
+        f.checked_sub(d)
             .unwrap_or_else(|| panic!("dataset offset ({d}) exceeds file length ({f})"))
     }
 
     fn maybe_with_dataset_length(
         self,
         dataset_len: Option<DatasetLen>,
-    ) -> Result<TEXTReader, DatasetLenEOFError> {
+    ) -> Result<TEXTReader, HeaderReaderWithDatasetLenError> {
         if let Some(dl) = dataset_len {
-            let f = self.inner.file_len();
-            let d = self.state.dataset_start;
-            if d.0 + dl.0 <= f {
-                Ok(self.with_dataset_length(dl, false))
-            } else {
-                Err(DatasetLenEOFError::new(d, dl, f))
-            }
+            self.try_with_dataset_length(dl, false)
         } else {
             Ok(self.into_text_reader_no_nextdata())
         }
     }
 
-    fn with_dataset_length(self, dataset_len: DatasetLen, from_nextdata: bool) -> TEXTReader {
-        let f = self.inner.file_len();
-        let d = self.state.dataset_start;
-        assert!(
-            d.0 + dataset_len.0 <= f,
-            "dataset offset ({d}) + dataset length ({dataset_len}), exceeds file length ({f})"
-        );
-        let dataset_bounds = DatasetLenFromNextdata::new(dataset_len, from_nextdata);
-        let state = ReadDatasetState {
-            dataset_start: self.state.dataset_start,
-            dataset_len: dataset_bounds,
-            start_time: self.state.start_time,
-        };
-        DatasetReader {
-            inner: self.inner,
-            state,
+    fn try_with_dataset_length(
+        self,
+        dataset_len: DatasetLen,
+        from_nextdata: bool,
+    ) -> Result<TEXTReader, HeaderReaderWithDatasetLenError> {
+        let file_len = self.inner.file_len();
+        let dataset_begin = self.state.inner;
+        if let Some(offsets) = ByteOffsets::try_new(dataset_begin.0, dataset_len.0) {
+            if offsets.end() <= self.inner.file_len() {
+                let file_offsets = DatasetOffsetsFromNextdata::new(offsets, from_nextdata);
+                let state = ReadDatasetState {
+                    inner: file_offsets,
+                    start_time: self.state.start_time,
+                };
+                Ok(DatasetReader {
+                    inner: self.inner,
+                    state,
+                })
+            } else {
+                Err(DatasetLenEOFError::new(dataset_begin, dataset_len, file_len).into())
+            }
+        } else {
+            Err(DatasetOffsetsOverflowError::new(dataset_begin, dataset_len).into())
         }
     }
 }
@@ -308,21 +324,30 @@ impl TEXTReader {
     }
 
     fn read_crc(&mut self, crc_start: u64, next_dataset_abs_offset: u64) -> io::Result<CRCOutput> {
-        let abs_crc_start = self.state.dataset_start.0 + crc_start;
+        let begin = self.state.inner.offsets.begin();
+        let abs_crc_begin = begin
+            .checked_add(crc_start)
+            .expect("CRC start offset should be a valid u64");
         let remaining = next_dataset_abs_offset
-            .checked_sub(abs_crc_start)
+            .checked_sub(abs_crc_begin)
             .expect("CRC start should be within dataset boundaries");
         let to_read = remaining.min(CRC_LEN.into());
         let buf = match &mut self.inner {
             AnyReader::Buffered(r) => {
-                r.seek(io::SeekFrom::Start(abs_crc_start))?;
+                r.seek(io::SeekFrom::Start(abs_crc_begin))?;
                 let mut buf = vec![];
                 r.take(to_read).read_to_end(&mut buf)?;
                 buf
             }
             AnyReader::Mmap(r) => {
-                let p0 = abs_crc_start.u64_to_usize();
-                let p1 = p0 + to_read.u64_to_usize();
+                let p0 = abs_crc_begin.u64_to_usize();
+                let p1 = abs_crc_begin
+                    .checked_add(to_read)
+                    .expect(
+                        "CRC start + bytes to read should be less than file \
+                         length and should also be a valid u64",
+                    )
+                    .u64_to_usize();
                 r.as_ref()[p0..p1].to_vec()
             }
         };
@@ -346,12 +371,13 @@ impl TEXTReader {
         let mut digest = Digest::new(FCS_CRC);
         match &mut self.inner {
             AnyReader::Buffered(r) => {
-                r.seek(io::SeekFrom::Start(self.state.dataset_start.0))?;
+                r.seek(io::SeekFrom::Start(self.state.inner.offsets.begin()))?;
                 io::copy(&mut r.take(crc_start), &mut digest)?;
             }
             AnyReader::Mmap(r) => {
-                let p0 = self.state.dataset_start.0.u64_to_usize();
-                let p1 = p0 + crc_start.u64_to_usize();
+                let offsets = self.state.inner.offsets;
+                let p0 = offsets.begin().u64_to_usize();
+                let p1 = offsets.end().u64_to_usize();
                 digest.write_all(&r.as_ref()[p0..p1])?;
             }
         }
@@ -359,8 +385,8 @@ impl TEXTReader {
         Ok(crc)
     }
 
-    pub(crate) fn dataset_bounds(&self) -> &DatasetLenFromNextdata {
-        &self.state.dataset_len
+    pub(crate) fn dataset_offsets(&self) -> &DatasetOffsetsFromNextdata {
+        &self.state.inner
     }
 }
 
@@ -387,8 +413,11 @@ impl<R, D> DatasetReader<R, D> {
         &mut self.inner
     }
 
-    pub(crate) fn dataset_offset(&self) -> DatasetOffset {
-        self.state.dataset_start
+    pub(crate) fn dataset_offset(&self) -> DatasetOffset
+    where
+        D: HasDatasetBegin,
+    {
+        self.state.inner.begin()
     }
 }
 
@@ -426,6 +455,18 @@ impl WriteFCSDigest {
             0
         };
         write!(h, "{x:0>8}")
+    }
+}
+
+impl HasDatasetBegin for DatasetOffset {
+    fn begin(&self) -> DatasetOffset {
+        Self(self.0)
+    }
+}
+
+impl HasDatasetBegin for DatasetOffsetsFromNextdata {
+    fn begin(&self) -> DatasetOffset {
+        DatasetOffset(self.offsets.begin())
     }
 }
 

@@ -30,7 +30,7 @@ use crate::types::ascii_uint::UintZeroPad20;
 use crate::types::bitmask::BitmaskValue;
 use crate::types::compensation::{Compensation, NewCompError};
 use crate::types::finite_float::{DecimalToFloatError, FiniteFloat};
-use crate::types::read_state::{HeaderReader, TEXTReader};
+use crate::types::read_state::{HeaderReader, HeaderReaderWithDatasetLenError, TEXTReader};
 use crate::types::shortname::{NoCommaNEString, Shortname};
 use crate::types::unaligned::{U24, U40, U48, U56};
 
@@ -146,7 +146,6 @@ impl Nextdata {
     where
         C: AsRef<ReadFlatTEXTInnerConfig>,
     {
-        let dso = reader.dataset_offset().0;
         Self::lookup_ro_inner(index, conf.as_ref())
             .map_errors(LookupNextdataError::from)
             .and_then_nowarn_commutative(|nextdata| {
@@ -156,7 +155,6 @@ impl Nextdata {
                 // was read.
                 let res = if let Some(nd) = nextdata {
                     let n = u64::from(nd);
-                    let f = reader.inner().file_len();
                     if n == 0 {
                         Ok(reader.into_text_reader_no_nextdata())
                     } else if let Some(ptext_end) = primary_text.as_nonempty().map(|t| t.end())
@@ -167,16 +165,10 @@ impl Nextdata {
                     {
                         let e = NextdataInPrimaryError(nd, ptext_end);
                         Err(LookupNextdataError::PrimaryTEXT(e))
-                    } else if let Some(abs_next) = n.checked_add(dso) {
-                        if abs_next >= f {
-                            let e = NextdataEOFError(nd, f);
-                            Err(LookupNextdataError::FileLength(e))
-                        } else {
-                            Ok(reader.into_text_reader_nextdata(nd))
-                        }
                     } else {
-                        let e = NextdataOverflowError(nd, dso);
-                        Err(LookupNextdataError::Overflow(e))
+                        reader
+                            .into_text_reader_nextdata(nd)
+                            .map_err(LookupNextdataError::from)
                     }
                 } else {
                     Ok(reader.into_text_reader_no_nextdata())
@@ -223,8 +215,7 @@ impl Nextdata {
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum LookupNextdataError {
     Parse(ReadNextdataError),
-    FileLength(NextdataEOFError),
-    Overflow(NextdataOverflowError),
+    FromHeader(HeaderReaderWithDatasetLenError),
     PrimaryTEXT(NextdataInPrimaryError),
 }
 
@@ -237,28 +228,6 @@ pub enum ParseNextdataError {
     Int(ParseIntError),
     Negative(NegativeNextdataError),
 }
-
-/// Error when $NEXTDATA exceeds EOF.
-#[derive(Debug, Error, PartialEq, Clone)]
-#[error(
-    "$NEXTDATA ({}) exceeds file length ({})",
-    self.0.as_displayable(),
-    self.1
-)]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
-#[cfg_attr(feature = "python", pyerr(py::ParseKeyError))]
-pub struct NextdataEOFError(Nextdata, u64);
-
-/// Error when $NEXTDATA leads to overflow given the dataset offset.
-#[derive(Debug, Error, PartialEq, Clone)]
-#[error(
-    "$NEXTDATA ({}) in dataset at offset {} cannot fit in u64.",
-    self.0.as_displayable(),
-    self.1
-)]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
-#[cfg_attr(feature = "python", pyerr(py::ParseKeyError))]
-pub struct NextdataOverflowError(Nextdata, u64);
 
 /// Error when $NEXTDATA exceeds EOF.
 #[derive(Debug, Error, PartialEq, Clone)]

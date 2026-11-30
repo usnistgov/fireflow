@@ -7716,9 +7716,9 @@ impl DatasetDiagnostics {
             (coord, Instant::now())
         } else {
             let coord = reader
-                .dataset_bounds()
+                .dataset_offsets()
                 .from_nextdata
-                .then_some(reader.dataset_offset().0 + reader.dataset_bounds().len.0)
+                .then_some(reader.dataset_offsets().offsets.end())
                 .map(DatasetOffset);
             (coord, read_intra_dark_end)
         };

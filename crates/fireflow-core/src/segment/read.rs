@@ -1,7 +1,6 @@
 //! Types and methods to deal with offsets when reading FCS files.
 
 use super::KeyedOffsets;
-use super::offset_pair::{NEOffsetPair, OffsetPair};
 
 use crate::api::HeaderAndSuppOffsets;
 use crate::convert::U64Ext as _;
@@ -23,7 +22,10 @@ use crate::text::lookup::{
 };
 use crate::types::ascii_uint::{ParseFixedUintError, UintSpacePad20, ascii_str_from_bytes};
 use crate::types::buf_file::read_exact_owned;
-use crate::types::read_state::{DatasetOffset, DatasetReader, HeaderReader, TEXTReader};
+use crate::types::byte_offsets::{ByteOffsets, NEByteOffsets};
+use crate::types::read_state::{
+    DatasetOffset, DatasetReader, HasDatasetBegin, HeaderReader, TEXTReader,
+};
 use crate::types::string_or_bytes::NEStringOrBytes;
 
 use fireflow_types::config::{
@@ -162,7 +164,7 @@ pub type TextToHeaderOrSuppOffsetsOverlap =
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct NamedOffsets<N> {
     pub(crate) name: N,
-    pub(crate) pair: OffsetPair,
+    pub(crate) pair: ByteOffsets,
 }
 
 impl_kind1!(pub NamedOffsetsFamily, NamedOffsets);
@@ -328,7 +330,7 @@ struct NonEmptyOffsetsInner {
     ///
     /// Validated to not overflow given the dataset offset in addition to
     /// the checks done for this type.
-    pair: NEOffsetPair,
+    pair: NEByteOffsets,
 
     /// The length of the original segment as written in the FCS file.
     ///
@@ -750,7 +752,7 @@ pub type OptOffsetsWithDefaultWarning<T> =
 /// immediately after the last byte.
 pub(crate) trait IsOffsetPair {
     /// Return offsets as validated pair.
-    fn as_offset_pair(&self) -> OffsetPair;
+    fn as_offset_pair(&self) -> ByteOffsets;
 
     /// The first position
     fn begin(&self) -> u64 {
@@ -799,25 +801,25 @@ pub(crate) trait IsOffsetPair {
 }
 
 impl<N> IsOffsetPair for NamedOffsets<N> {
-    fn as_offset_pair(&self) -> OffsetPair {
+    fn as_offset_pair(&self) -> ByteOffsets {
         self.pair
     }
 }
 
 impl<I, S> IsOffsetPair for NonEmptyOffsets<I, S> {
-    fn as_offset_pair(&self) -> OffsetPair {
+    fn as_offset_pair(&self) -> ByteOffsets {
         self.inner().as_offset_pair()
     }
 }
 
 impl<I, S> IsOffsetPair for NonEmptyOffsetsMut<'_, I, S> {
-    fn as_offset_pair(&self) -> OffsetPair {
+    fn as_offset_pair(&self) -> ByteOffsets {
         self.inner().as_offset_pair()
     }
 }
 
 impl IsOffsetPair for NonEmptyOffsetsInner {
-    fn as_offset_pair(&self) -> OffsetPair {
+    fn as_offset_pair(&self) -> ByteOffsets {
         self.pair.as_maybe_empty()
     }
 }
@@ -874,6 +876,7 @@ pub(crate) trait KeyedSegmentInner: KeyedOffsets + HasRegion {
         i128: From<Self::B> + From<Self::E>,
         Self::B: Copy,
         Self::E: Copy,
+        D: HasDatasetBegin,
     {
         let new_conf = NewOffsetsConfig::from_read_config(corr, reader.dataset_offset(), conf);
         let raw = OriginalOffsets::new(x0, x1);
@@ -920,6 +923,7 @@ where
         i128: From<Self::B> + From<Self::E>,
         Self::B: Copy,
         Self::E: Copy,
+        D: HasDatasetBegin,
     {
         match pair {
             Ok((x0, x1)) => {
@@ -1204,6 +1208,7 @@ where
         i128: From<Self::B> + From<Self::E>,
         Self::B: Copy,
         Self::E: Copy,
+        D: HasDatasetBegin,
     {
         match pair {
             Ok(None) => None,
@@ -1757,7 +1762,7 @@ impl InnerOffsets {
 
 impl NonEmptyOffsetsInner {
     fn try_new(begin: u64, nbytes: NonZeroU64, dataset_offset: DatasetOffset) -> Option<Self> {
-        let pair = NEOffsetPair::try_new(begin, nbytes)?;
+        let pair = NEByteOffsets::try_new(begin, nbytes)?;
         let _ = dataset_offset.0.checked_add(pair.end())?;
         let new = Self {
             pair,
@@ -1770,7 +1775,7 @@ impl NonEmptyOffsetsInner {
     #[cfg(test)]
     fn new_dummy(len: u64) -> Option<Self> {
         NonZeroU64::new(len).map(|nbytes| Self {
-            pair: NEOffsetPair::new_dummy(nbytes),
+            pair: NEByteOffsets::new_dummy(nbytes),
             original_length: nbytes,
             dataset_offset: DatasetOffset(0),
         })
@@ -1976,13 +1981,17 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
         C: AsRef<ReadOffsetConfig>,
         I: AreNamedOffsets<N>,
     {
-        let bounds = reader.dataset_bounds();
-        let dataset_len = bounds.len.0;
+        let bounds = reader.dataset_offsets();
+        let dataset_nbytes = bounds.offsets.nbytes();
         let oconf: &ReadOffsetConfig = conf.as_ref();
         let limit = oconf.dataset_overflow_limit;
-        if let Some(res) = self.tail_overlap_offset_and_truncate(dataset_len, limit.0, args) {
-            let o =
-                OffsetsOverflow::new(res.offsets, res.overflow, dataset_len, bounds.from_nextdata);
+        if let Some(res) = self.tail_overlap_offset_and_truncate(dataset_nbytes, limit.0, args) {
+            let o = OffsetsOverflow::new(
+                res.offsets,
+                res.overflow,
+                dataset_nbytes,
+                bounds.from_nextdata,
+            );
             if res.truncated {
                 Ok(Some(o))
             } else {
@@ -2024,7 +2033,7 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
     /// Return new (possibly empty) pair if successful, otherwise `self`
     /// unchanged if requested truncation is larger than limit or is larger than
     /// the offset pair.
-    pub(crate) fn truncate(self, n: u64, limit: u64) -> Result<OffsetPair, Self> {
+    pub(crate) fn truncate(self, n: u64, limit: u64) -> Result<ByteOffsets, Self> {
         let InnerOffsets::NonEmpty(mut ne) = mem::take(&mut self.0.inner) else {
             panic!("offsets should always be non-empty in this struct")
         };
@@ -2037,7 +2046,7 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
                 self.0.inner = InnerOffsets::NonEmpty(ne);
                 ne_pair.as_maybe_empty()
             } else {
-                OffsetPair::new_empty(ne.begin())
+                ByteOffsets::new_empty(ne.begin())
             };
             return Ok(new_pair);
         }
@@ -2639,7 +2648,7 @@ mod python {
         SuppTextOffsetsName, TextOffsetsName,
     };
 
-    use crate::segment::offset_pair::OffsetPair;
+    use crate::types::byte_offsets::ByteOffsets;
     use crate::types::read_state::DatasetOffset;
 
     use fireflow_types::python as py;
@@ -2881,7 +2890,7 @@ mod python {
         type Error = PyErr;
         fn extract(obj: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
             let (name, begin, nbytes) = obj.extract::<(N, u64, u64)>()?;
-            if let Some(pair) = OffsetPair::try_new(begin, nbytes) {
+            if let Some(pair) = ByteOffsets::try_new(begin, nbytes) {
                 Ok(Self::new(name, pair))
             } else {
                 Err(PyOverflowError::new_err(

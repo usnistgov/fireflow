@@ -2698,18 +2698,18 @@ impl<I, L, M, const ORD: bool> LayoutSize
 {
     fn nbytes(&self) -> u64 {
         let n = self.nrows() * self.width();
-        if n == 0 {
-            return 0;
+        if let Some(ndelim) = n.checked_sub(1) {
+            let go = |col: &NativeSeries<DelimAsciiRange>| -> u64 {
+                col.as_ref()
+                    .iter()
+                    .map(|&x| u64::from(u8::from(Chars::from_u64(x))))
+                    .sum()
+            };
+            let ndigits: u64 = self.container.as_ref().iter().map(go).sum();
+            ndigits + ndelim.usize_to_u64()
+        } else {
+            0
         }
-        let ndelim = n - 1;
-        let go = |col: &NativeSeries<DelimAsciiRange>| -> u64 {
-            col.as_ref()
-                .iter()
-                .map(|&x| u64::from(u8::from(Chars::from_u64(x))))
-                .sum()
-        };
-        let ndigits: u64 = self.container.as_ref().iter().map(go).sum();
-        ndigits + ndelim.usize_to_u64()
     }
 }
 
@@ -3767,22 +3767,25 @@ impl<const ORD: bool, TotType, Dtype> DataFrameWriteOps
         _: &WriteDatasetInnerConfig,
     ) -> io::Result<()> {
         let df = &self.container;
-        let ncols = df.ncols();
         let nrows = df.nrows();
 
         let mut go = |bs: &[u8]| {
             digest.update(bs);
             h.write_all(bs)
         };
+        let mut first = true;
         for row_idx in 0..nrows {
-            for (col_idx, col) in df.iter().enumerate() {
+            for col in df.iter() {
+                // write delimiter before all but first value
+                if first {
+                    first = false;
+                } else {
+                    // delimiter is hardcoded as space
+                    go(b" ")?;
+                }
                 let xs = col.as_ref();
                 let s = xs[row_idx].to_string();
                 go(s.as_bytes())?;
-                // write delimiter after all but last value
-                if !(row_idx == nrows - 1 && col_idx == ncols - 1) {
-                    go(&[32])?; // 32 = space in ASCII
-                }
             }
         }
 
@@ -9402,7 +9405,7 @@ impl<C, F, I, L, M, const ORD: bool> Layout<C, F, I, L, M, ORD> {
         let w = self.event_width().usize_to_u64();
         if let Some(total_events) = n.checked_div(w) {
             let limit = conf.data_remainder_limit;
-            let remainder = n % w;
+            let remainder = n.checked_rem(w).expect("division was checked above");
             let out = ComputedRowsResult::new(total_events, w, remainder);
             // If within remainder limit, truncate offset and return without
             // error

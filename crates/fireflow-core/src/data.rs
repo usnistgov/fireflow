@@ -805,7 +805,7 @@ pub struct DataSchemaDiagnostics {
 /// Diagnostic output from reading DATA segment
 #[derive(new, Default, Debug)]
 pub(crate) struct PreEventsDiagnostics {
-    pub(crate) event_width: Option<u64>,
+    pub(crate) event_width: Option<NonZeroU64>,
     pub(crate) event_data_remainder: Option<u64>,
     pub(crate) tot_event_mismatch: Option<bool>,
 }
@@ -1167,7 +1167,7 @@ pub enum EventWidthError {
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 pub struct UnevenEventWidthError {
-    event_width: u64,
+    event_width: NonZeroU64,
     nbytes: NonZeroU64,
     remainder: u64,
 }
@@ -1848,7 +1848,7 @@ pub struct ScaleColumnDatatypeMismatchError {
 #[derive(new)]
 struct ComputedRowsResult {
     total_events: u64,
-    event_width: u64,
+    event_width: NonZeroU64,
     remainder: u64,
 }
 
@@ -9400,18 +9400,21 @@ impl<C, F, I, L, M, const ORD: bool> Layout<C, F, I, L, M, ORD> {
         L: Clone,
     {
         let n = offsets.nbytes();
-        let w = self.event_width().usize_to_u64();
-        if let Some(total_events) = n.get().checked_div(w) {
+        if let Some(nzw) = NonZeroU64::new(self.event_width().usize_to_u64()) {
             let limit = conf.data_remainder_limit;
-            let remainder = n.get().checked_rem(w).expect("division was checked above");
-            let out = ComputedRowsResult::new(total_events, w, remainder);
+            let total_events = n.get().nz_div(nzw);
+            let remainder = n.get().nz_rem(nzw);
+            let out = ComputedRowsResult::new(total_events, nzw, remainder);
             // If within remainder limit, truncate offset and return without
             // error
+            //
+            // TODO how does this truncation propagate out to the final offsets
+            // being returned to the user?
             if offsets.truncate(remainder, limit.0).is_ok() {
                 return LogResult::new_ok(out);
             }
             let is_ok = remainder == 0;
-            let e = UnevenEventWidthError::new(w, n, remainder);
+            let e = UnevenEventWidthError::new(nzw, n, remainder);
             let flag = conf.allow_uneven_event_width;
             SwitchableErrorResult::new_switchable_ok_if3(is_ok, out, (), e, flag)
                 .switchable_into_non_commutative()

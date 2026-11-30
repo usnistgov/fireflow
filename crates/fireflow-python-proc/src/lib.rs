@@ -1804,8 +1804,8 @@ pub fn impl_py_read_dataset_diagnostics(input: TokenStream) -> TokenStream {
 
     let event_width = DocArgROIvar::new_ivar_ro(
         "event_width",
-        PyOpt::new1(RsInt::U64),
-        "The width of one event in bytes (if not ASCII delimited).",
+        PyOpt::new1(RsInt::NonZeroU64),
+        "The width of one event in bytes (if not ASCII delimited and non-zero).",
         |_, _| quote!(self.0.event_width.clone()),
     );
 

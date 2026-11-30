@@ -17,6 +17,14 @@ pub(crate) trait U64Ext: Sized {
         let x = self.into_u64();
         usize::try_from(x).unwrap_or_else(|_| panic!("could not convert {x} to usize"))
     }
+
+    fn nz_div(self, d: NonZeroU64) -> u64 {
+        self.into_u64() / d.get()
+    }
+
+    fn nz_rem(self, d: NonZeroU64) -> u64 {
+        self.into_u64() % d.get()
+    }
 }
 
 pub(crate) trait NonZeroU64Ext: Sized {
@@ -24,7 +32,7 @@ pub(crate) trait NonZeroU64Ext: Sized {
 
     fn nz_u64_to_nz_usize(self) -> NonZeroUsize {
         let x = self.into_nz_u64().get().u64_to_usize();
-        // SAFETY the input is non-zero
+        // SAFETY: the input is non-zero
         unsafe { NonZeroUsize::new_unchecked(x) }
     }
 }

@@ -845,8 +845,8 @@ pub struct StdDatasetFromKwsOutput {
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[allow(clippy::too_many_arguments)]
 pub struct DatasetDiagnostics {
-    /// The width of one event in bytes (if not ASCII delimited).
-    pub event_width: Option<u64>,
+    /// The width of one event in bytes (if not ASCII delimited and non-zero).
+    pub event_width: Option<NonZeroU64>,
 
     /// The remainder after dividing length of DATA by event width.
     ///

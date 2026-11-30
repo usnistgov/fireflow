@@ -25,7 +25,6 @@ use itertools::Itertools as _;
 use thiserror::Error;
 
 use std::borrow::Cow;
-use std::cmp::Ordering::{Equal, Greater, Less};
 use std::collections::HashSet;
 use std::convert::Infallible;
 use std::fmt;
@@ -342,6 +341,17 @@ pub struct InputLengthError {
 /// Used to indicate if a key was an optical key in errors or other consumers.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct KeyIsOptical(pub(crate) bool);
+
+enum Split2Index {
+    LeftCenter(usize),
+    Right(usize),
+}
+
+enum Split3Index {
+    Left(usize),
+    Center,
+    Right(usize),
+}
 
 // Implement methods for NamedVec
 
@@ -791,11 +801,10 @@ impl<K, U, V> NamedVec<K, U, V> {
         let i = self.check_element_index(index, true)?;
         let l = &self.left;
         let r = &self.center_right.as_ref();
-        let left_len = l.len();
-        let ret = match i.cmp(&left_len) {
-            Less => Element::NonCenter(&l[i]),
-            Equal => Element::Center(&r.expect("index was checked").center),
-            Greater => Element::NonCenter(&r.expect("index was checked").right[i - left_len - 1]),
+        let ret = match self.split3_index(i) {
+            Split3Index::Left(li) => Element::NonCenter(&l[li]),
+            Split3Index::Center => Element::Center(&r.expect("index was checked").center),
+            Split3Index::Right(ri) => Element::NonCenter(&r.expect("index was checked").right[ri]),
         };
         Ok(ret.bimap_once(|p| (&p.key, &p.value), |p| (&p.key, &p.value)))
     }
@@ -871,14 +880,15 @@ impl<K, U, V> NamedVec<K, U, V> {
             self.check_inserted_key(&key, index).is_ok(),
             "Name is not unique"
         );
-        let i = usize::from(index);
         let p = Pair::new(key, value);
-        let ln = self.left.len();
-        match i.cmp(&ln) {
-            Less | Equal => self.left.insert(i, p),
-            Greater => {
-                let r = self.center_right.as_mut().expect("no center/right present");
-                r.right.insert(i - ln - 1, p);
+        match self.split2_index(usize::from(index)) {
+            Split2Index::LeftCenter(li) => self.left.insert(li, p),
+            Split2Index::Right(ri) => {
+                let r = self
+                    .center_right
+                    .as_mut()
+                    .expect("center/right should be present");
+                r.right.insert(ri, p);
             }
         }
     }
@@ -905,20 +915,20 @@ impl<K, U, V> NamedVec<K, U, V> {
     where
         K: Pointed<Shortname>,
     {
-        let i = usize::from(index);
-        let ln = self.left.len();
-        match i.cmp(&ln) {
-            Less => Element::NonCenter(mem::replace(&mut self.left[i].value, value)),
-            Equal => {
+        match self.split3_index(usize::from(index)) {
+            Split3Index::Left(li) => {
+                Element::NonCenter(mem::replace(&mut self.left[li].value, value))
+            }
+            Split3Index::Center => {
                 let r = mem::take(&mut self.center_right).expect("index out of bounds");
                 let key = K::wrap(r.center.key);
                 self.left.push(Pair::new(key, value));
                 self.left.extend(r.right);
                 Element::Center(r.center.value)
             }
-            Greater => {
+            Split3Index::Right(ri) => {
                 let r = self.center_right.as_mut().expect("index out of bounds");
-                let ret = mem::replace(&mut r.right[i - ln - 1].value, value);
+                let ret = mem::replace(&mut r.right[ri].value, value);
                 Element::NonCenter(ret)
             }
         }
@@ -966,10 +976,9 @@ impl<K, U, V> NamedVec<K, U, V> {
         {
             return Err(RenameError::NonUnique(NamePresentError { name: k }));
         }
-        let ln = self.left.len();
-        let old = match i.cmp(&ln) {
-            Less => mem::replace(&mut self.left[i].key, key),
-            Equal => {
+        let old = match self.split3_index(i) {
+            Split3Index::Left(li) => mem::replace(&mut self.left[li].key, key),
+            Split3Index::Center => {
                 let ck = &mut self
                     .center_right
                     .as_mut()
@@ -978,10 +987,8 @@ impl<K, U, V> NamedVec<K, U, V> {
                     .key;
                 K::wrap(mem::replace(ck, k.clone()))
             }
-            Greater => {
-                let rk = &mut self.center_right.as_mut().expect("index was checked").right
-                    [i - ln - 1]
-                    .key;
+            Split3Index::Right(ri) => {
+                let rk = &mut self.center_right.as_mut().expect("index was checked").right[ri].key;
                 mem::replace(rk, key)
             }
         };
@@ -1085,18 +1092,16 @@ impl<K, U, V> NamedVec<K, U, V> {
         K: MightHave<Shortname>,
     {
         self.check_removed_key(index)?;
-        let i = self.check_element_index(index, true)?;
-        let nleft = self.left.len();
-        let ret = match i.cmp(&nleft) {
-            Less => Element::NonCenter(self.left.remove(i)),
-            Equal => {
+        let ret = match self.split3_index(self.check_element_index(index, true)?) {
+            Split3Index::Left(li) => Element::NonCenter(self.left.remove(li)),
+            Split3Index::Center => {
                 let r = mem::take(&mut self.center_right).expect("index was checked");
                 self.left.extend(r.right);
                 Element::Center(r.center)
             }
-            Greater => {
+            Split3Index::Right(ri) => {
                 let r = self.center_right.as_mut().expect("index was checked");
-                Element::NonCenter(r.right.remove(i - nleft - 1))
+                Element::NonCenter(r.right.remove(ri))
             }
         };
         Ok(ret)
@@ -1850,6 +1855,14 @@ impl<K, U, V> NamedVec<K, U, V> {
                     .expect("index points to existing name")
             })
     }
+
+    fn split2_index(&self, i: usize) -> Split2Index {
+        Split2Index::new(i, self.left.len())
+    }
+
+    fn split3_index(&self, i: usize) -> Split3Index {
+        Split3Index::new(i, self.left.len())
+    }
 }
 
 // Implement methods for NamedSet
@@ -2137,9 +2150,9 @@ impl<K, U, V> SplitVec<K, U, V> {
         K: MightHave<Shortname>,
     {
         let nleft = self.left.len();
-        match index.cmp(&nleft) {
-            Less => {
-                let split_left = PairedSplit::from_paired(self.left, index)?;
+        match Split3Index::new(index, self.left.len()) {
+            Split3Index::Left(li) => {
+                let split_left = PairedSplit::from_paired(self.left, li)?;
                 let stable = LeftSplitStable::new(
                     split_left.left,
                     split_left.selected_name,
@@ -2151,10 +2164,9 @@ impl<K, U, V> SplitVec<K, U, V> {
                 let split = LeftSplit::new(split_left.selected_value, self.center.value, stable);
                 Some(PartialSplit::Left(split))
             }
-            Equal => Some(PartialSplit::Center(self)),
-            Greater => {
-                let right_index = index - nleft - 1;
-                let split_right = PairedSplit::from_paired(self.right, right_index)?;
+            Split3Index::Center => Some(PartialSplit::Center(self)),
+            Split3Index::Right(ri) => {
+                let split_right = PairedSplit::from_paired(self.right, ri)?;
                 let stable = RightSplitStable::new(
                     self.left,
                     self.center.key,
@@ -2184,6 +2196,32 @@ impl<K, V> PairedSplit<K, V> {
             selected_value: p.value,
             right: it.collect(),
         })
+    }
+}
+
+// Misc impls
+
+impl Split2Index {
+    fn new(i: usize, left_len: usize) -> Self {
+        if let Some(ri) = i.checked_sub(left_len).and_then(|x| x.checked_sub(1)) {
+            Self::Right(ri)
+        } else {
+            Self::LeftCenter(i)
+        }
+    }
+}
+
+impl Split3Index {
+    fn new(i: usize, left_len: usize) -> Self {
+        if let Some(c) = i.checked_sub(left_len) {
+            if let Some(ri) = c.checked_sub(1) {
+                Self::Right(ri)
+            } else {
+                Self::Center
+            }
+        } else {
+            Self::Left(i)
+        }
     }
 }
 

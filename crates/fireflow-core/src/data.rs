@@ -4149,7 +4149,7 @@ where
     let mut columns: Vec<_> = ranges.iter().map(|r| fcol(r, nrows)).collect();
     let (col_offsets, row_nbytes) = column_offsets(ranges, fwidth);
 
-    let dims = buffer_nbytes.byte_dims(nrows, row_nbytes);
+    let dims = buffer_nbytes.var_width_dims(nrows, row_nbytes);
 
     let mut buffer = vec![0_u8; dims.nbytes_divisible.get()];
 
@@ -4202,7 +4202,7 @@ where
     let mut columns: Vec<_> = ranges.iter().map(|r| fcol(r, nrows)).collect();
     let (col_offsets, row_nbytes) = column_offsets(ranges, fwidth);
 
-    let dims = buffer_nbytes.byte_dims(nrows, row_nbytes);
+    let dims = buffer_nbytes.var_width_dims(nrows, row_nbytes);
 
     let buffer = &mmap[start_pos..start_pos + row_nbytes.get() * nrows.get()];
     let mut it = buffer.chunks_exact(dims.nbytes_divisible.get());
@@ -4543,7 +4543,7 @@ where
     if let Some((nrows_, cols_)) = matrix_dimensions(columns) {
         let (col_offsets, row_nbytes) = column_offsets(cols_, fwidth);
 
-        let dims = buffer_nbytes.byte_dims(nrows_, row_nbytes);
+        let dims = buffer_nbytes.var_width_dims(nrows_, row_nbytes);
 
         let mut go = |buffer: &mut [u8], buf_start_row: usize, buf_end_row: usize| {
             for (c, col_offset) in columns.iter().zip(&col_offsets) {
@@ -8526,7 +8526,7 @@ where
         .take(ncols.get())
         .collect();
 
-    let dims = buffer_nbytes.value_dims::<LEN>(nrows, ncols);
+    let dims = buffer_nbytes.matrix_dims::<LEN>(nrows, ncols);
 
     // A buffer of buffers where each sub-buffers is the exact size of one value
     // in the matrix. Using sub-arrays like this is convenient for accessing
@@ -8575,7 +8575,7 @@ where
         .take(ncols.get())
         .collect();
 
-    let dims = buffer_nbytes.value_dims::<LEN>(nrows, ncols);
+    let dims = buffer_nbytes.matrix_dims::<LEN>(nrows, ncols);
 
     let buffer = &mmap[start_pos..start_pos + nrows.get() * dims.row_nbytes.get()];
     // SAFETY: the length of the buffer is a product of LEN, therefore it is
@@ -8742,7 +8742,7 @@ where
 
     if let Some((nrows_, cols_)) = matrix_dimensions(columns) {
         let ncols = cols_.len();
-        let dims = buffer_nbytes.value_dims::<LEN>(nrows_, ncols);
+        let dims = buffer_nbytes.matrix_dims::<LEN>(nrows_, ncols);
 
         let mut buffer = vec![[0_u8; LEN]; dims.nvalues_divisible.get()];
 

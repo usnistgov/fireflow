@@ -30,22 +30,63 @@ impl Default for RowBufferSize {
     }
 }
 
+/// Critical dimensions used for accessing the row buffer via bytes.
+///
+/// This assumes that data to be read is row-major binary values where the
+/// widths of each column are not necessarily the same.
+///
+/// The data is to be read using a fixed number of rows that fill a buffer up to
+/// [`Self::RowBufferSize`] bytes. Anything that does not fit in this buffer is
+/// called the "remainder" and will be read from a partially filled buffer.
 #[derive(Debug)]
-pub struct RowBufferByteDims {
+pub struct RowBufferVarWidthDims {
+    /// The number of bytes in one row of the buffer (given a width in bytes).
     pub rows_per_buffer: NonZeroUsize,
+    /// The size of the buffer that covers all rows.
+    ///
+    /// Is the product of the row width in bytes and [`Self::rows_per_buffer`].
     pub nbytes_divisible: NonZeroUsize,
+    /// The number of rows that do not fully fill one buffer.
+    ///
+    /// This is equivalent to number of rows % [`Self::rows_per_buffer`].
     pub remainder_nrows: usize,
+    /// The number of bytes covered by [`Self::remainder_nrows`].
     pub remainder_nbytes: usize,
+    /// The first row for which the remaining data will not fill the buffer.
+    ///
+    /// Equal to total rows - [`Self::remainder_nrows`].
     pub first_remainder_row: usize,
 }
 
+/// Critical dimensions used for accessing the row buffer via values.
+///
+/// This assumes that data to be read is row-major binary values where the
+/// widths of each column is the same width.
+///
+/// The data is to be read using a
+/// fixed number of rows that fill a buffer up to [`Self::RowBufferSize`] bytes.
+/// Anything that does not fit in this buffer is called the "remainder" and will
+/// be read from a partially filled buffer.
 #[derive(Debug)]
-pub struct RowBufferValueDims {
+pub struct RowBufferMatrixDims {
+    /// The width of one row in the buffer.
     pub row_nbytes: NonZeroUsize,
+    /// The number of bytes in one row of the buffer (given
+    /// [`Self::row_nbytes`]).
     pub rows_per_buffer: NonZeroUsize,
+    /// The number of values of the buffer that covers all rows.
+    ///
+    /// Is the product of the number of columns and [`Self::rows_per_buffer`].
     pub nvalues_divisible: NonZeroUsize,
+    /// The number of rows that do not fully fill one buffer.
+    ///
+    /// This is equivalent to number of rows % [`Self::rows_per_buffer`].
     pub remainder_nrows: usize,
+    /// The number of values covered by [`Self::remainder_nrows`].
     pub remainder_nvalues: usize,
+    /// The first row for which the remaining data will not fill the buffer.
+    ///
+    /// Equal to total rows - [`Self::remainder_nrows`].
     pub first_remainder_row: usize,
 }
 
@@ -96,7 +137,11 @@ impl RowBufferSize {
     }
 
     #[must_use]
-    pub fn byte_dims(&self, nrows: NonZeroUsize, row_nbytes: NonZeroUsize) -> RowBufferByteDims {
+    pub fn var_width_dims(
+        &self,
+        nrows: NonZeroUsize,
+        row_nbytes: NonZeroUsize,
+    ) -> RowBufferVarWidthDims {
         let rows_per_buffer = self.rows_per_buffer(row_nbytes);
         let nbytes_divisible = rows_per_buffer.checked_mul(row_nbytes).expect(
             "the max for this is limited by 'row_nbytes' since the number of bytes \
@@ -108,8 +153,11 @@ impl RowBufferSize {
         let remainder_nbytes = remainder_nrows
             .checked_mul(row_nbytes.get())
             .expect("this will always be less than the row buffer size");
-        let first_remainder_row = nrows.get() - remainder_nrows;
-        RowBufferByteDims {
+        let first_remainder_row = nrows.get().checked_sub(remainder_nrows).expect(
+            "'remainder_rows' will never be larger than 'nrows' \
+             since it was computed with modulo",
+        );
+        RowBufferVarWidthDims {
             rows_per_buffer,
             nbytes_divisible,
             remainder_nrows,
@@ -119,24 +167,31 @@ impl RowBufferSize {
     }
 
     #[must_use]
-    pub fn value_dims<const LEN: usize>(
+    pub fn matrix_dims<const LEN: usize>(
         &self,
         nrows: NonZeroUsize,
         ncols: NonZeroUsize,
-    ) -> RowBufferValueDims {
+    ) -> RowBufferMatrixDims {
         const { assert!(LEN > 0, "LEN must be nonzero") };
         let len = NonZeroUsize::new(LEN).unwrap();
         let row_nbytes = len
             .checked_mul(ncols)
             .expect("event width is unlikely to be bigger than usize");
         let rows_per_buffer = self.rows_per_buffer(row_nbytes);
-        let nvalues_divisible = rows_per_buffer.checked_mul(ncols).expect("");
+        let nvalues_divisible = rows_per_buffer.checked_mul(ncols).expect(
+            "see logic for 'nbytes_divisible' in Self::byte_dims; \
+             the same argument applies except that 'ncols' will always \
+             be less than 'row_nbytes' so this will never overflow",
+        );
         let remainder_nrows = nrows.get().nz_rem(rows_per_buffer);
         let remainder_nvalues = remainder_nrows
             .checked_mul(ncols.get())
             .expect("this will always be less than the row buffer size");
-        let first_remainder_row = nrows.get() - remainder_nrows;
-        RowBufferValueDims {
+        let first_remainder_row = nrows.get().checked_sub(remainder_nrows).expect(
+            "'remainder_rows' will never be larger than 'nrows' \
+             since it was computed with modulo",
+        );
+        RowBufferMatrixDims {
             row_nbytes,
             rows_per_buffer,
             nvalues_divisible,

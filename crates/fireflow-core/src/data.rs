@@ -2107,11 +2107,9 @@ where
         <Self as DataSchemaToEmptyDataFrame>::DfTarget: DataFrameCheckRanges,
     {
         if let Some(ne_offsets) = offsets.as_nonempty_mut() {
-            // define start using absolute coordinates
-            let start_pos = ne_offsets.abs_begin();
             self.normalize();
             // read dataframe
-            self.read_df_inner(reader, start_pos, tot, ne_offsets, conf)
+            self.read_df_inner(reader, tot, ne_offsets, conf)
                 .map_pure_errors(ReadCheckedDataframeError::from)
                 .map_commutative_warnings(ReadCheckedDataframeWarning::from)
                 .and_then_commutative(|mut res| {
@@ -3222,7 +3220,6 @@ pub trait DataSchemaReadOps<T>: Sized + DataSchemaToEmptyDataFrame {
     fn read_into<X, R>(
         &self,
         reader: &mut AnyReader_<R>,
-        start_pos: u64,
         tot: T,
         offsets: AnyNonEmptyDataOffsets<'_>,
         conf: &ReadDatasetConfig,
@@ -3232,14 +3229,13 @@ pub trait DataSchemaReadOps<T>: Sized + DataSchemaToEmptyDataFrame {
         T: IsTot,
         Self::DfTarget: Into<X>,
     {
-        self.read_df_inner(reader, start_pos, tot, offsets, conf)
+        self.read_df_inner(reader, tot, offsets, conf)
             .map_ok_value(Functor::fmap_into)
     }
 
     fn read_df_inner<R>(
         &self,
         reader: &mut AnyReader_<R>,
-        start_pos: u64,
         tot: T,
         offsets: AnyNonEmptyDataOffsets<'_>,
         conf: &ReadDatasetConfig,
@@ -3258,7 +3254,6 @@ impl DataSchemaReadOps<Identity<Tot>> for DataSchema3_2 {
     fn read_df_inner<R: Read + Seek>(
         &self,
         reader: &mut AnyReader_<R>,
-        start_pos: u64,
         tot: Identity<Tot>,
         offsets: AnyNonEmptyDataOffsets<'_>,
         conf: &ReadDatasetConfig,
@@ -3269,8 +3264,8 @@ impl DataSchemaReadOps<Identity<Tot>> for DataSchema3_2 {
         (),
     > {
         match self {
-            Self::NonMixed(x) => x.read_into(reader, start_pos, tot, offsets, conf),
-            Self::Mixed(x) => x.read_into(reader, start_pos, tot, offsets, conf),
+            Self::NonMixed(x) => x.read_into(reader, tot, offsets, conf),
+            Self::Mixed(x) => x.read_into(reader, tot, offsets, conf),
         }
     }
 }
@@ -3289,7 +3284,6 @@ where
     fn read_df_inner<R: Read + Seek>(
         &self,
         reader: &mut AnyReader_<R>,
-        start_pos: u64,
         tot: TotType,
         offsets: AnyNonEmptyDataOffsets<'_>,
         conf: &ReadDatasetConfig,
@@ -3302,7 +3296,7 @@ where
     where
         TotType: IsTot,
     {
-        match_any_datatype!(self, x, x.read_into(reader, start_pos, tot, offsets, conf))
+        match_any_datatype!(self, x, x.read_into(reader, tot, offsets, conf))
     }
 }
 
@@ -3316,7 +3310,6 @@ where
     fn read_df_inner<R: Read + Seek>(
         &self,
         reader: &mut AnyReader_<R>,
-        start_pos: u64,
         tot: Identity<Tot>,
         offsets: AnyNonEmptyDataOffsets<'_>,
         conf: &ReadDatasetConfig,
@@ -3326,7 +3319,7 @@ where
         ReadDataframeError,
         (),
     > {
-        match_any_endian_uint!(self, x, x.read_into(reader, start_pos, tot, offsets, conf))
+        match_any_endian_uint!(self, x, x.read_into(reader, tot, offsets, conf))
     }
 }
 
@@ -3340,7 +3333,6 @@ where
     fn read_df_inner<R: Read + Seek>(
         &self,
         reader: &mut AnyReader_<R>,
-        start_pos: u64,
         tot: TotType,
         offsets: AnyNonEmptyDataOffsets<'_>,
         conf: &ReadDatasetConfig,
@@ -3353,7 +3345,7 @@ where
     where
         TotType: IsTot,
     {
-        match_any_ascii!(self, x, x.read_into(reader, start_pos, tot, offsets, conf))
+        match_any_ascii!(self, x, x.read_into(reader, tot, offsets, conf))
     }
 }
 
@@ -3380,7 +3372,6 @@ where
     fn read_df_inner<R: Read + Seek>(
         &self,
         reader: &mut AnyReader_<R>,
-        start_pos: u64,
         tot: TotType,
         offsets: AnyNonEmptyDataOffsets<'_>,
         conf: &ReadDatasetConfig,
@@ -3393,7 +3384,7 @@ where
     where
         TotType: IsTot,
     {
-        match_any_uint!(self, x, x.read_into(reader, start_pos, tot, offsets, conf))
+        match_any_uint!(self, x, x.read_into(reader, tot, offsets, conf))
     }
 }
 
@@ -3409,7 +3400,6 @@ where
     fn read_df_inner<R: Read + Seek>(
         &self,
         reader: &mut AnyReader_<R>,
-        start_pos: u64,
         tot: TotType,
         offsets: AnyNonEmptyDataOffsets<'_>,
         conf: &ReadDatasetConfig,
@@ -3422,6 +3412,8 @@ where
     where
         TotType: IsTot,
     {
+        // define start using absolute coordinates
+        let start_pos = offsets.abs_begin();
         self.compute_nrows(offsets, conf)
             .map_non_commutative_warnings(ReadDataframeWarning::from)
             .non_commutative_into_commutative()
@@ -3472,7 +3464,6 @@ where
     fn read_df_inner<R: Read + Seek>(
         &self,
         reader: &mut AnyReader_<R>,
-        start_pos: u64,
         tot: TotType,
         offsets: AnyNonEmptyDataOffsets<'_>,
         conf: &ReadDatasetConfig,
@@ -3485,7 +3476,6 @@ where
     where
         TotType: IsTot,
     {
-        let nbytes = offsets.nbytes().nz_u64_to_nz_usize();
         let flag = conf.allow_tot_mismatch;
 
         let to_df = |data: Vec<_>| {
@@ -3504,10 +3494,10 @@ where
 
         if let Some(rs) = NESlice::try_from_slice(&self.container[..]) {
             TotType::with_tot(
-                reader,
+                (reader, offsets),
                 tot,
-                |r, t| {
-                    read_delim_with_rows(r, start_pos, rs, t, nbytes, flag)
+                |(r, o), t| {
+                    read_delim_with_rows(r, rs, t, &o, flag)
                         .map_commutative_warnings(ReadDataframeWarning::from)
                         .map_pure_errors(ReadDelimAsciiError::from)
                         .map_pure_errors(ReadAsciiError::from)
@@ -3517,8 +3507,8 @@ where
                             to_diag(to_df(data), Some(tot_is_mismatch))
                         })
                 },
-                |r| {
-                    read_delim_without_rows(r, start_pos, rs, nbytes)
+                |(r, o)| {
+                    read_delim_without_rows(r, rs, &o)
                         .map_err(|e| {
                             e.fmap_once(ReadDelimAsciiError::from)
                                 .fmap_once(ReadAsciiError::from)
@@ -3538,10 +3528,9 @@ where
 
 pub(crate) fn read_delim_with_rows<R: Read + Seek>(
     reader: &mut AnyReader_<R>,
-    start_pos: u64,
     ranges: &NESlice<DelimAsciiRange>,
     tot: Tot,
-    nbytes: NonZeroUsize,
+    offsets: &AnyNonEmptyDataOffsets<'_>,
     flag: AllowTotMismatch,
 ) -> WarningAndIOGroupResult<
     (Vec<Vec<u64>>, bool),
@@ -3549,6 +3538,9 @@ pub(crate) fn read_delim_with_rows<R: Read + Seek>(
     ReadDelimWithRowsAsciiError,
     (),
 > {
+    let start_pos = offsets.abs_begin();
+    let end_pos = offsets.abs_end();
+    let nbytes = offsets.nbytes().nz_u64_to_nz_usize();
     match reader {
         AnyReader_::Buffered(r) => {
             io_to_log!(r.seek(SeekFrom::Start(start_pos)));
@@ -3560,7 +3552,7 @@ pub(crate) fn read_delim_with_rows<R: Read + Seek>(
         }
         AnyReader_::Mmap(r) => {
             let p0 = start_pos.u64_to_usize();
-            let p1 = p0 + nbytes.get();
+            let p1 = end_pos.u64_to_usize();
             let bytes = r[p0..p1].iter().copied().map(Ok);
             read_delim_with_rows_from_iter(ranges, bytes, nbytes, tot, flag)
         }
@@ -3569,24 +3561,19 @@ pub(crate) fn read_delim_with_rows<R: Read + Seek>(
 
 pub(crate) fn read_delim_without_rows<R: Read + Seek>(
     reader: &mut AnyReader_<R>,
-    start_pos: u64,
     ranges: &NESlice<DelimAsciiRange>,
-    nbytes: NonZeroUsize,
+    offsets: &AnyNonEmptyDataOffsets<'_>,
 ) -> IOResult<Vec<Vec<u64>>, ReadDelimAsciiWithoutRowsError> {
-    reader.at_pos_(
-        start_pos,
-        |r| {
+    reader.at_offsets_(
+        offsets,
+        |r, nbytes| {
             #[allow(
                 clippy::unbuffered_bytes,
                 reason = "rare use case, efficiency not a concern"
             )]
             read_delim_without_rows_from_iter(ranges, r.bytes().take(nbytes.get()))
         },
-        |r, p0| {
-            let p1 = p0 + nbytes.get();
-            let bytes = r[p0..p1].iter().copied().map(Ok);
-            read_delim_without_rows_from_iter(ranges, bytes)
-        },
+        |bytes| read_delim_without_rows_from_iter(ranges, bytes.iter().copied().map(Ok)),
     )
 }
 
@@ -9374,8 +9361,9 @@ impl<C, F, I, L, M, const ORD: bool> Layout<C, F, I, L, M, ORD> {
             // If within remainder limit, truncate offset and return without
             // error
             //
-            // TODO how does this truncation propagate out to the final offsets
-            // being returned to the user?
+            // NOTE this is a mutable reference to the data offsets so this
+            // will mutate the source offsets despite not returning anything
+            // new (quite non-obvious)
             if offsets.truncate(remainder, limit.0).is_ok() {
                 return LogResult::new_ok(out);
             }
@@ -10571,7 +10559,7 @@ mod tests {
         let mut reader = AnyReader_::open_bytes(data, mmap).unwrap();
         let mut offsets = Offsets::new_dummy(data.len().usize_to_u64());
         let data_offsets = offsets.as_nonempty_mut().expect("data input is non-empty");
-        schema.read_df_inner(&mut reader, 0, tot, data_offsets, conf)
+        schema.read_df_inner(&mut reader, tot, data_offsets, conf)
     }
 
     // delim ASCII tests

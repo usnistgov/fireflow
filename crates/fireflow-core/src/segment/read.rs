@@ -1923,6 +1923,10 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
         self.inner().abs_begin()
     }
 
+    pub(crate) fn abs_end(&self) -> u64 {
+        self.inner().abs_end()
+    }
+
     #[allow(clippy::unused_self, reason = "needed for coherence")]
     pub(crate) fn segname<N>(&self, args: I::Params) -> N
     where

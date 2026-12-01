@@ -16,7 +16,7 @@ use crate::logging::{
     IOAnonErrorGroup, IOErrorGroup, IOResult, ImpureError, LogResult, ResultExt as _,
     WarningsAndIOGroupResult, io_to_log, split_log,
 };
-use crate::segment::read::AnyAnalysisOffsets;
+use crate::segment::read::{AnyAnalysisOffsets, IsOffsetPair as _, NonEmptyOffsetsMut};
 use crate::types::buf_file::{BufFileReader, BufFileReader_};
 use crate::types::read_state::{DatasetOffset, HeaderReader, TEXTReader};
 use crate::types::string_or_bytes::StringOrBytes;
@@ -26,7 +26,7 @@ use fireflow_types::config::{
     ReadOffsetConfig, ReadSharedConfig,
 };
 use fireflow_types::keywords::Version;
-use fireflow_types::num::{U64Ext as _, UsizeExt as _};
+use fireflow_types::num::{NonZeroU64Ext as _, U64Ext as _, UsizeExt as _};
 
 use derive_more::AsRef;
 use derive_new::new;
@@ -41,6 +41,7 @@ use std::fs::File;
 use std::io::{self, Read as _, Seek, SeekFrom};
 #[cfg(test)]
 use std::io::{Cursor, Write as _};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -700,6 +701,57 @@ impl<R> AnyReader_<R> {
         E: From<Ei> + From<io::Error>,
     {
         self.at_pos((), start_pos, |r, ()| fbuf(r), |r, p0, ()| fmap(r, p0))
+    }
+
+    pub(crate) fn at_offsets<'a, T, X, E, Ei, Fb, Fm, I, S>(
+        &'a mut self,
+        inputs: T,
+        offsets: &NonEmptyOffsetsMut<'_, I, S>,
+        mut fbuf: Fb,
+        mut fmap: Fm,
+    ) -> Result<X, E>
+    where
+        R: Seek,
+        Fb: FnMut(&'a mut BufFileReader_<R>, NonZeroUsize, T) -> Result<X, Ei>,
+        Fm: FnMut(&'a [u8], T) -> Result<X, Ei>,
+        E: From<Ei> + From<io::Error>,
+    {
+        let start_pos = offsets.abs_begin();
+        let end_pos = offsets.abs_end();
+        let nbytes = offsets.nbytes().nz_u64_to_nz_usize();
+        self.with(
+            inputs,
+            |r, inputs_| {
+                r.seek(SeekFrom::Start(start_pos))?;
+                Ok(fbuf(r, nbytes, inputs_)?)
+            },
+            |r, inputs_| {
+                let p0 = start_pos.u64_to_usize();
+                let p1 = end_pos.u64_to_usize();
+                let bytes = &r[p0..p1];
+                Ok(fmap(bytes, inputs_)?)
+            },
+        )
+    }
+
+    pub(crate) fn at_offsets_<'a, X, E, Ei, Fb, Fm, I, S>(
+        &'a mut self,
+        offsets: &NonEmptyOffsetsMut<'_, I, S>,
+        mut fbuf: Fb,
+        mut fmap: Fm,
+    ) -> Result<X, E>
+    where
+        R: Seek,
+        Fb: FnMut(&'a mut BufFileReader_<R>, NonZeroUsize) -> Result<X, Ei>,
+        Fm: FnMut(&'a [u8]) -> Result<X, Ei>,
+        E: From<Ei> + From<io::Error>,
+    {
+        self.at_offsets(
+            (),
+            offsets,
+            |r, nbytes, ()| fbuf(r, nbytes),
+            |xs, ()| fmap(xs),
+        )
     }
 
     pub(crate) fn at_range<'a, T, X, E, Ei, Fb, Fm>(

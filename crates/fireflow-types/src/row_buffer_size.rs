@@ -36,8 +36,8 @@ impl Default for RowBufferSize {
 /// widths of each column are not necessarily the same.
 ///
 /// The data is to be read using a fixed number of rows that fill a buffer up to
-/// [`Self::RowBufferSize`] bytes. Anything that does not fit in this buffer is
-/// called the "remainder" and will be read from a partially filled buffer.
+/// [`RowBufferSize`] bytes. Anything that does not fit in this buffer is called
+/// the "remainder" and will be read from a partially filled buffer.
 #[derive(Debug)]
 pub struct RowBufferVarWidthDims {
     /// The number of bytes in one row of the buffer (given a width in bytes).
@@ -63,10 +63,9 @@ pub struct RowBufferVarWidthDims {
 /// This assumes that data to be read is row-major binary values where the
 /// widths of each column is the same width.
 ///
-/// The data is to be read using a
-/// fixed number of rows that fill a buffer up to [`Self::RowBufferSize`] bytes.
-/// Anything that does not fit in this buffer is called the "remainder" and will
-/// be read from a partially filled buffer.
+/// The data is to be read using a fixed number of rows that fill a buffer up to
+/// [`RowBufferSize`] bytes. Anything that does not fit in this buffer is called
+/// the "remainder" and will be read from a partially filled buffer.
 #[derive(Debug)]
 pub struct RowBufferMatrixDims {
     /// The width of one row in the buffer.

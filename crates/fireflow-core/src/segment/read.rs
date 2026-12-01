@@ -3,7 +3,6 @@
 use super::KeyedOffsets;
 
 use crate::api::HeaderAndSuppOffsets;
-use crate::convert::U64Ext as _;
 use crate::core::{DarkBytes, MismatchedTEXTOffsetOrigin, TEXTOffsetsOrigin};
 use crate::fixed_vec::OneOrTwo;
 use crate::header::final_offsets::{
@@ -34,18 +33,17 @@ use fireflow_types::config::{
     TriErrorFlag as _,
 };
 use fireflow_types::keywords::Version;
+use fireflow_types::num::U64Ext as _;
 use fireflow_types::other_width::{MIN_OTHER_WIDTH, OtherWidth};
 use fireflow_types::segment::{
     AnalysisSegmentId, DataSegmentId, HeaderCorrection, OffsetsCorrection, OffsetsFromHeader,
     OffsetsFromTEXT, OtherSegmentId, PrimaryTextSegmentId, SupplementalTextSegmentId,
     TEXTCorrection,
 };
-use memmap2::Mmap;
 use nonempty::{
     IntoIteratorExt as _, IntoNonEmptyIterator as _, NESlice, NEVec, NonEmptyArrayExt as _,
     NonEmptyIterator as _, once,
 };
-
 use type_families::{
     BifunctorOnce, Functor as _, FunctorOnce as _, Sibling2, impl_functor_once, impl_kind1,
     impl_kind2,
@@ -55,6 +53,7 @@ use derive_more::{Display, From};
 use derive_new::new;
 use derive_where::derive_where;
 use itertools::Itertools as _;
+use memmap2::Mmap;
 use thiserror::Error;
 
 use std::borrow::Cow;

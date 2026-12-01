@@ -106,7 +106,7 @@
 // * series: The data for a measurement.
 // * width: The value of $PnB
 
-use crate::convert::{InstantExt as _, NonZeroU64Ext as _, U64Ext as _, UsizeExt as _};
+use crate::convert::InstantExt as _;
 use crate::io::{AnyReader, AnyReader_};
 use crate::logging::{
     Error2, Error3, ErrorGroup, ErrorsResult, IOAnonErrorGroup, IOErrorGroup, IOResult,
@@ -163,6 +163,7 @@ use fireflow_types::config::{
 };
 use fireflow_types::index::MeasIndex;
 use fireflow_types::keys::raw_std::{MeasKeyId, ToStd as _};
+use fireflow_types::num::{NonZeroU64Ext as _, U64Ext as _, UsizeExt as _};
 use fireflow_types::row_buffer_size::RowBufferSize;
 use memmap2::Mmap;
 use nonempty::{DisplayableNE as _, IntoIteratorExt as _, NESlice, NEVec, NonEmptyIterator as _};
@@ -4110,30 +4111,30 @@ pub(crate) fn read_columns<C, Rng, E, Fr, Fw, Fc, R>(
 where
     R: Read + Seek,
     Fr: FnMut(&mut C, DstIndex, &[u8], SrcIndex) -> Result<(), E>,
-    Fw: Fn(&Rng) -> usize,
-    Fc: Fn(&Rng, usize) -> C,
+    Fw: Fn(&Rng) -> NonZeroUsize,
+    Fc: Fn(&Rng, NonZeroUsize) -> C,
 {
-    if ranges.is_empty() || nrows == 0 {
-        return Ok(vec![]);
+    if let Some((rs, nrows_)) = NESlice::try_from_slice(ranges).zip(NonZeroUsize::new(nrows)) {
+        reader.at_pos(
+            (fread, fwidth, fcol),
+            start_pos,
+            |r, (fread_, fwidth_, fcol_)| {
+                read_columns_buffered(r, nrows_, rs, fread_, fwidth_, fcol_, buffer_nbytes)
+            },
+            |r, p0, (fread_, fwidth_, fcol_)| {
+                read_columns_mmap(r, p0, nrows_, rs, fread_, fwidth_, fcol_, buffer_nbytes)
+                    .map_err(ImpureError::Pure)
+            },
+        )
+    } else {
+        Ok(vec![])
     }
-
-    reader.at_pos(
-        (fread, fwidth, fcol),
-        start_pos,
-        |r, (fread_, fwidth_, fcol_)| {
-            read_columns_buffered(r, nrows, ranges, fread_, fwidth_, fcol_, buffer_nbytes)
-        },
-        |r, p0, (fread_, fwidth_, fcol_)| {
-            read_columns_mmap(r, p0, nrows, ranges, fread_, fwidth_, fcol_, buffer_nbytes)
-                .map_err(ImpureError::Pure)
-        },
-    )
 }
 
 pub(crate) fn read_columns_buffered<C, Rng, E, R, Fr, Fw, Fc>(
     h: &mut R,
-    nrows: usize,
-    ranges: &[Rng],
+    nrows: NonZeroUsize,
+    ranges: &NESlice<Rng>,
     mut fread: Fr,
     fwidth: Fw,
     fcol: Fc,
@@ -4142,22 +4143,17 @@ pub(crate) fn read_columns_buffered<C, Rng, E, R, Fr, Fw, Fc>(
 where
     R: Read,
     Fr: FnMut(&mut C, DstIndex, &[u8], SrcIndex) -> Result<(), E>,
-    Fw: Fn(&Rng) -> usize,
-    Fc: Fn(&Rng, usize) -> C,
+    Fw: Fn(&Rng) -> NonZeroUsize,
+    Fc: Fn(&Rng, NonZeroUsize) -> C,
 {
-    // ASSUME we have at least one row/column
     let mut columns: Vec<_> = ranges.iter().map(|r| fcol(r, nrows)).collect();
     let (col_offsets, row_nbytes) = column_offsets(ranges, fwidth);
 
-    let rows_per_buffer = (usize::from(buffer_nbytes) / row_nbytes).max(1);
-    let buffer_nbytes_optimal = rows_per_buffer * row_nbytes;
-    let remainder_nrows = nrows % rows_per_buffer;
-    let remainder_nbytes = remainder_nrows * row_nbytes;
-    let first_remainder_row = nrows - remainder_nrows;
+    let dims = buffer_nbytes.byte_dims(nrows, row_nbytes);
 
-    let mut buffer = vec![0_u8; buffer_nbytes_optimal];
+    let mut buffer = vec![0_u8; dims.nbytes_divisible.get()];
 
-    for dst_start_row in (0..first_remainder_row).step_by(rows_per_buffer) {
+    for dst_start_row in (0..dims.first_remainder_row).step_by(dims.rows_per_buffer.get()) {
         h.read_exact(&mut buffer[..])?;
         read_row_buffer_columns(
             &mut columns[..],
@@ -4165,21 +4161,21 @@ where
             &buffer[..],
             row_nbytes,
             dst_start_row,
-            dst_start_row + rows_per_buffer,
+            dst_start_row + dims.rows_per_buffer.get(),
             &mut fread,
         )
         .map_err(ImpureError::Pure)?;
     }
 
-    buffer.truncate(remainder_nbytes);
+    buffer.truncate(dims.remainder_nbytes);
     h.read_exact(&mut buffer[..])?;
     read_row_buffer_columns(
         &mut columns[..],
         &col_offsets[..],
         &buffer[..],
         row_nbytes,
-        first_remainder_row,
-        nrows,
+        dims.first_remainder_row,
+        nrows.get(),
         &mut fread,
     )
     .map_err(ImpureError::Pure)?;
@@ -4191,29 +4187,25 @@ where
 pub(crate) fn read_columns_mmap<C, Rng, E, Fr, Fw, Fc>(
     mmap: &Mmap,
     start_pos: usize,
-    nrows: usize,
-    ranges: &[Rng],
+    nrows: NonZeroUsize,
+    ranges: &NESlice<Rng>,
     mut fread: Fr,
     fwidth: Fw,
     fcol: Fc,
     buffer_nbytes: RowBufferSize,
 ) -> Result<Vec<C>, E>
 where
-    // ASSUME we have at least one row/column
     Fr: FnMut(&mut C, DstIndex, &[u8], SrcIndex) -> Result<(), E>,
-    Fw: Fn(&Rng) -> usize,
-    Fc: Fn(&Rng, usize) -> C,
+    Fw: Fn(&Rng) -> NonZeroUsize,
+    Fc: Fn(&Rng, NonZeroUsize) -> C,
 {
     let mut columns: Vec<_> = ranges.iter().map(|r| fcol(r, nrows)).collect();
     let (col_offsets, row_nbytes) = column_offsets(ranges, fwidth);
 
-    let rows_per_buffer = (usize::from(buffer_nbytes) / row_nbytes).max(1);
-    let buffer_nbytes_optimal = rows_per_buffer * row_nbytes;
-    let remainder_nrows = nrows % rows_per_buffer;
-    let first_remainder_row = nrows - remainder_nrows;
+    let dims = buffer_nbytes.byte_dims(nrows, row_nbytes);
 
-    let buffer = &mmap[start_pos..start_pos + row_nbytes * nrows];
-    let mut it = buffer.chunks_exact(buffer_nbytes_optimal);
+    let buffer = &mmap[start_pos..start_pos + row_nbytes.get() * nrows.get()];
+    let mut it = buffer.chunks_exact(dims.nbytes_divisible.get());
 
     let mut dst_start_row = 0;
     for local_buffer in it.by_ref() {
@@ -4223,10 +4215,10 @@ where
             local_buffer,
             row_nbytes,
             dst_start_row,
-            dst_start_row + rows_per_buffer,
+            dst_start_row + dims.rows_per_buffer.get(),
             &mut fread,
         )?;
-        dst_start_row += rows_per_buffer;
+        dst_start_row += dims.rows_per_buffer.get();
     }
 
     let local_buffer = it.remainder();
@@ -4235,8 +4227,8 @@ where
         &col_offsets[..],
         local_buffer,
         row_nbytes,
-        first_remainder_row,
-        nrows,
+        dims.first_remainder_row,
+        nrows.get(),
         &mut fread,
     )?;
 
@@ -4247,7 +4239,7 @@ fn read_row_buffer_columns<C, E, Fr>(
     columns: &mut [C],
     col_offsets: &[usize],
     buffer: &[u8],
-    row_nbytes: usize,
+    row_nbytes: NonZeroUsize,
     dst_start_row: usize,
     dst_end_row: usize,
     fread: &mut Fr,
@@ -4259,7 +4251,7 @@ where
         let mut src_offset = *col_offset;
         for dst_idx in dst_start_row..dst_end_row {
             fread(c, dst_idx, buffer, src_offset)?;
-            src_offset += row_nbytes;
+            src_offset += row_nbytes.get();
         }
     }
     Ok(())
@@ -4284,8 +4276,8 @@ pub(crate) fn read_char_matrix<R: Read + Seek>(
             dst.data[dst_index] = x;
             Ok(())
         },
-        |c| usize::from(u8::from(c.chars())),
-        |rng, nrows_| RangedVec::new(*rng, vec![0_u64; nrows_]),
+        |c| NonZeroUsize::from(NonZeroU8::from(c.chars())),
+        |rng, nrows_| RangedVec::new(*rng, vec![0_u64; nrows_.get()]),
         buffer_nbytes,
     )
 }
@@ -4299,8 +4291,8 @@ pub(crate) fn read_any_uint_df<R: Read + Seek>(
     endian: Endian,
     buffer_nbytes: RowBufferSize,
 ) -> io::Result<Vec<AnyUintVec>> {
-    let get_width = |r: &VariableBitmask| usize::from(u8::from(r.bytes()));
-    let make_col = |r: &VariableBitmask, nrows_| r.init_column(nrows_);
+    let get_width = |r: &VariableBitmask| NonZeroUsize::from(NonZeroU8::from(r.bytes()));
+    let make_col = |r: &VariableBitmask, nrows_: NonZeroUsize| r.init_column(nrows_.get());
     let res = match endian {
         Endian::Big => read_columns(
             reader,
@@ -4345,12 +4337,13 @@ pub(crate) fn read_mixed_df<R: Read + Seek>(
     buffer_nbytes: RowBufferSize,
 ) -> IOResult<Vec<MixedVec>, DataAsciiNumToUintError> {
     let get_width = |r: &MixedRange| match r {
-        MixedRange::Ascii(x) => usize::from(u8::from(x.chars())),
-        MixedRange::Uint(x) => usize::from(u8::from(x.bytes())),
-        MixedRange::F32(_) => 4,
-        MixedRange::F64(_) => 8,
+        MixedRange::Ascii(x) => NonZeroUsize::from(NonZeroU8::from(x.chars())),
+        MixedRange::Uint(x) => NonZeroUsize::from(NonZeroU8::from(x.bytes())),
+        // TODO use constant for these
+        MixedRange::F32(_) => NonZeroUsize::new(4).unwrap(),
+        MixedRange::F64(_) => NonZeroUsize::new(8).unwrap(),
     };
-    let make_col = |r: &MixedRange, nrows_| r.init_column(nrows_);
+    let make_col = |r: &MixedRange, nrows_: NonZeroUsize| r.init_column(nrows_.get());
     match endian {
         Endian::Big => read_columns(
             reader,
@@ -4545,43 +4538,35 @@ where
     W: Write,
     C: HasLen,
     Fp: FnMut(&C, SrcIndex, &mut [u8], DstIndex),
-    Fw: Fn(&C) -> usize,
+    Fw: Fn(&C) -> NonZeroUsize,
 {
-    let (nrows, ncols) = matrix_dimensions(columns);
+    if let Some((nrows_, cols_)) = matrix_dimensions(columns) {
+        let (col_offsets, row_nbytes) = column_offsets(cols_, fwidth);
 
-    if nrows == 0 || ncols == 0 {
-        return Ok(());
-    }
+        let dims = buffer_nbytes.byte_dims(nrows_, row_nbytes);
 
-    let (col_offsets, row_nbytes) = column_offsets(columns, fwidth);
-
-    let rows_per_buffer = (usize::from(buffer_nbytes) / row_nbytes).max(1);
-    let buffer_nvalues_optimal = rows_per_buffer * row_nbytes;
-    let remainder_nrows = nrows % rows_per_buffer;
-    let remainder_nbytes = remainder_nrows * row_nbytes;
-    let first_remainder_row = nrows - remainder_nrows;
-
-    let mut go = |buffer: &mut [u8], buf_start_row: usize, buf_end_row: usize| {
-        for (c, col_offset) in columns.iter().zip(&col_offsets) {
-            let mut dst_offset = *col_offset;
-            for src_idx in buf_start_row..buf_end_row {
-                fpush(c, src_idx, &mut buffer[..], dst_offset);
-                dst_offset += row_nbytes;
+        let mut go = |buffer: &mut [u8], buf_start_row: usize, buf_end_row: usize| {
+            for (c, col_offset) in columns.iter().zip(&col_offsets) {
+                let mut dst_offset = *col_offset;
+                for src_idx in buf_start_row..buf_end_row {
+                    fpush(c, src_idx, &mut buffer[..], dst_offset);
+                    dst_offset += row_nbytes.get();
+                }
             }
+        };
+
+        let mut buffer = vec![0_u8; dims.nbytes_divisible.get()];
+
+        for dst_start_row in (0..dims.first_remainder_row).step_by(dims.rows_per_buffer.get()) {
+            let dst_end_row = dst_start_row + dims.rows_per_buffer.get();
+            go(&mut buffer[..], dst_start_row, dst_end_row);
+            digest.update_and_write(h, &buffer[..])?;
         }
-    };
 
-    let mut buffer = vec![0_u8; buffer_nvalues_optimal];
-
-    for dst_start_row in (0..first_remainder_row).step_by(rows_per_buffer) {
-        let dst_end_row = dst_start_row + rows_per_buffer;
-        go(&mut buffer[..], dst_start_row, dst_end_row);
+        buffer.truncate(dims.remainder_nbytes);
+        go(&mut buffer[..], dims.first_remainder_row, nrows_.get());
         digest.update_and_write(h, &buffer[..])?;
     }
-
-    buffer.truncate(remainder_nbytes);
-    go(&mut buffer[..], first_remainder_row, nrows);
-    digest.update_and_write(h, &buffer[..])?;
 
     Ok(())
 }
@@ -4601,7 +4586,7 @@ pub(crate) fn write_char_matrix<W: Write>(
             let v = src.as_ref()[src_index];
             src.column_schema().as_slice_unchecked(v, dst, dst_index);
         },
-        |c| usize::from(u8::from(c.column_schema().chars())),
+        |c| NonZeroUsize::from(NonZeroU8::from(c.column_schema().chars())),
         buffer_nbytes,
     )
 }
@@ -4614,7 +4599,7 @@ pub(crate) fn write_any_uint_df<W: Write>(
     endian: Endian,
     buffer_nbytes: RowBufferSize,
 ) -> io::Result<()> {
-    let get_width = |c: &VariableUintSeries| usize::from(u8::from(c.bytes()));
+    let get_width = |c: &VariableUintSeries| NonZeroUsize::from(NonZeroU8::from(c.bytes()));
     match endian {
         Endian::Big => write_columns(h, cols, digest, AnyUint::write_be, get_width, buffer_nbytes),
         Endian::Little => {
@@ -4631,11 +4616,12 @@ pub(crate) fn write_mixed_df<W: Write>(
     endian: Endian,
     buffer_nbytes: RowBufferSize,
 ) -> io::Result<()> {
+    // TODO not DRY
     let get_width = |c: &MixedSeries| match c {
-        AnyDatatype::Ascii(x) => usize::from(u8::from(x.column_schema().chars())),
-        AnyDatatype::Uint(x) => usize::from(u8::from(x.bytes())),
-        AnyDatatype::F32(_) => 4,
-        AnyDatatype::F64(_) => 8,
+        AnyDatatype::Ascii(x) => NonZeroUsize::from(NonZeroU8::from(x.column_schema().chars())),
+        AnyDatatype::Uint(x) => NonZeroUsize::from(NonZeroU8::from(x.bytes())),
+        AnyDatatype::F32(_) => NonZeroUsize::new(4).unwrap(),
+        AnyDatatype::F64(_) => NonZeroUsize::new(8).unwrap(),
     };
     match endian {
         Endian::Big => write_columns(
@@ -8507,24 +8493,25 @@ where
     T: FromBytes<Bytes = [u8; LEN]> + Default + Clone,
     F: Fn(&mut [u8; LEN]),
 {
-    if nrows == 0 || ncols == 0 {
-        return Ok(vec![]);
+    if let Some((nrows_, ncols_)) = NonZeroUsize::new(nrows).zip(NonZeroUsize::new(ncols)) {
+        let fbuf =
+            |r, byte_swap_| read_matrix_buffered(r, nrows_, ncols_, byte_swap_, buffer_nbytes);
+        let fmap = |r, p0, byte_swap_| {
+            let cols = read_matrix_mmap(r, p0, nrows_, ncols_, byte_swap_, buffer_nbytes);
+            Ok(cols)
+        };
+
+        reader.at_pos(byte_swap, start_pos, fbuf, fmap)
+    } else {
+        Ok(vec![])
     }
-
-    let fbuf = |r, byte_swap_| read_matrix_buffered(r, nrows, ncols, byte_swap_, buffer_nbytes);
-    let fmap = |r, p0, byte_swap_| {
-        let cols = read_matrix_mmap(r, p0, nrows, ncols, byte_swap_, buffer_nbytes);
-        Ok(cols)
-    };
-
-    reader.at_pos(byte_swap, start_pos, fbuf, fmap)
 }
 
 /// Read stream of bytes using buffer where each value is the same type
 pub(crate) fn read_matrix_buffered<const LEN: usize, R, T, F>(
     h: &mut R,
-    nrows: usize,
-    ncols: usize,
+    nrows: NonZeroUsize,
+    ncols: NonZeroUsize,
     byte_swap: F,
     buffer_nbytes: RowBufferSize,
 ) -> io::Result<Vec<Vec<T>>>
@@ -8533,42 +8520,35 @@ where
     T: FromBytes<Bytes = [u8; LEN]> + Default + Clone,
     F: Fn(&mut [u8; LEN]),
 {
-    // ASSUME we have at least one row/column
-
     // Create each vector from scratch which will allocate a vector of zeros
     // N times rather than allocating zeros once and copying N - 1 times.
-    let mut columns: Vec<_> = iter::repeat_with(|| vec![T::default(); nrows])
-        .take(ncols)
+    let mut columns: Vec<_> = iter::repeat_with(|| vec![T::default(); nrows.get()])
+        .take(ncols.get())
         .collect();
 
-    let row_nbytes = LEN * ncols;
-    let rows_per_buffer = (usize::from(buffer_nbytes) / row_nbytes).max(1);
-    let buffer_nvalues_optimal = rows_per_buffer * ncols;
-    let remainder_nrows = nrows % rows_per_buffer;
-    let remainder_nvalues = remainder_nrows * ncols;
-    let first_remainder_row = nrows - remainder_nrows;
+    let dims = buffer_nbytes.value_dims::<LEN>(nrows, ncols);
 
     // A buffer of buffers where each sub-buffers is the exact size of one value
     // in the matrix. Using sub-arrays like this is convenient for accessing
     // them latter (otherwise we would need to split chunks and test for a
     // remainder). As a bonus this will be aligned to the size of one value
     // which makes this more cache-friendly.
-    let mut buffer = vec![[0_u8; LEN]; buffer_nvalues_optimal];
+    let mut buffer = vec![[0_u8; LEN]; dims.nvalues_divisible.get()];
 
-    for start_row in (0..first_remainder_row).step_by(rows_per_buffer) {
+    for start_row in (0..dims.first_remainder_row).step_by(dims.rows_per_buffer.get()) {
         h.read_exact(buffer[..].as_flattened_mut())?;
-        let end_row = start_row + rows_per_buffer;
+        let end_row = start_row + dims.rows_per_buffer.get();
         read_row_buffer(&buffer, &mut columns, start_row, end_row, ncols, &byte_swap);
     }
 
     // Read remaining rows if they exist
-    buffer.truncate(remainder_nvalues);
+    buffer.truncate(dims.remainder_nvalues);
     h.read_exact(buffer[..].as_flattened_mut())?;
     read_row_buffer(
         &buffer,
         &mut columns,
-        first_remainder_row,
-        nrows,
+        dims.first_remainder_row,
+        nrows.get(),
         ncols,
         byte_swap,
     );
@@ -8580,8 +8560,8 @@ where
 pub(crate) fn read_matrix_mmap<const LEN: usize, T, F>(
     mmap: &Mmap,
     start_pos: usize,
-    nrows: usize,
-    ncols: usize,
+    nrows: NonZeroUsize,
+    ncols: NonZeroUsize,
     byte_swap: F,
     buffer_nbytes: RowBufferSize,
 ) -> Vec<Vec<T>>
@@ -8589,29 +8569,23 @@ where
     T: FromBytes<Bytes = [u8; LEN]> + Default + Clone,
     F: Fn(&mut [u8; LEN]),
 {
-    // ASSUME we have at least one row/column
-
     // Create each vector from scratch which will allocate a vector of zeros
     // N times rather than allocating zeros once and copying N - 1 times.
-    let mut columns: Vec<_> = iter::repeat_with(|| vec![T::default(); nrows])
-        .take(ncols)
+    let mut columns: Vec<_> = iter::repeat_with(|| vec![T::default(); nrows.get()])
+        .take(ncols.get())
         .collect();
 
-    let row_nbytes = LEN * ncols;
-    let rows_per_buffer = (usize::from(buffer_nbytes) / row_nbytes).max(1);
-    let buffer_nvalues_optimal = rows_per_buffer * ncols;
-    let remainder_nrows = nrows % rows_per_buffer;
-    let first_remainder_row = nrows - remainder_nrows;
+    let dims = buffer_nbytes.value_dims::<LEN>(nrows, ncols);
 
-    let buffer = &mmap[start_pos..start_pos + ncols * nrows * LEN];
+    let buffer = &mmap[start_pos..start_pos + nrows.get() * dims.row_nbytes.get()];
     // SAFETY: the length of the buffer is a product of LEN, therefore it is
     // evenly divisible by LEN
     let buffered_values = unsafe { buffer.as_chunks_unchecked::<LEN>() };
-    let mut it = buffered_values.chunks_exact(buffer_nvalues_optimal);
+    let mut it = buffered_values.chunks_exact(dims.nvalues_divisible.get());
 
     let mut start_row = 0;
     for local_buf in it.by_ref() {
-        let end_row = start_row + rows_per_buffer;
+        let end_row = start_row + dims.rows_per_buffer.get();
         read_row_buffer(
             local_buf,
             &mut columns,
@@ -8620,7 +8594,7 @@ where
             ncols,
             &byte_swap,
         );
-        start_row += rows_per_buffer;
+        start_row += dims.rows_per_buffer.get();
     }
 
     // Read remaining rows if they exist
@@ -8628,8 +8602,8 @@ where
     read_row_buffer(
         remainder_buf,
         &mut columns,
-        first_remainder_row,
-        nrows,
+        dims.first_remainder_row,
+        nrows.get(),
         ncols,
         byte_swap,
     );
@@ -8642,7 +8616,7 @@ fn read_row_buffer<const LEN: usize, T, F>(
     columns: &mut [Vec<T>],
     start_row: usize,
     end_row: usize,
-    ncols: usize,
+    ncols: NonZeroUsize,
     byte_swap: F,
 ) where
     T: FromBytes<Bytes = [u8; LEN]>,
@@ -8666,7 +8640,7 @@ fn read_row_buffer<const LEN: usize, T, F>(
             // operations. In theory, a byteswap can be done much faster by
             // itself when looped over a vector since it can be vectorized.
             *dst = T::from_le_bytes(&src);
-            src_idx += ncols;
+            src_idx += ncols.get();
         }
     }
 }
@@ -8736,7 +8710,7 @@ where
         columns: &[&[T]],
         start_row: usize,
         end_row: usize,
-        stride: usize,
+        stride: NonZeroUsize,
         byte_swap: F,
     ) where
         T: ToBytes<Bytes = [u8; LEN]>,
@@ -8761,50 +8735,42 @@ where
                 let mut tmp = T::to_le_bytes(value);
                 byte_swap(&mut tmp);
                 *dst = tmp;
-                dst_idx += stride;
+                dst_idx += stride.get();
             }
         }
     }
 
-    let (nrows, ncols) = matrix_dimensions(columns);
+    if let Some((nrows_, cols_)) = matrix_dimensions(columns) {
+        let ncols = cols_.len();
+        let dims = buffer_nbytes.value_dims::<LEN>(nrows_, ncols);
 
-    if nrows == 0 || ncols == 0 {
-        return Ok(());
-    }
+        let mut buffer = vec![[0_u8; LEN]; dims.nvalues_divisible.get()];
 
-    let row_nbytes = LEN * ncols;
-    let rows_per_buffer = (usize::from(buffer_nbytes) / row_nbytes).max(1);
-    let buffer_nvalues_optimal = rows_per_buffer * ncols;
-    let remainder_nrows = nrows % rows_per_buffer;
-    let remainder_nvalues = remainder_nrows * ncols;
-    let first_remainder_row = nrows - remainder_nrows;
+        for start_row in (0..dims.first_remainder_row).step_by(dims.rows_per_buffer.get()) {
+            let end_row = start_row + dims.rows_per_buffer.get();
+            copy_buffer(
+                &mut buffer[..],
+                columns,
+                start_row,
+                end_row,
+                ncols,
+                &byte_swap,
+            );
+            digest.update_and_write(h, buffer[..].as_flattened())?;
+        }
 
-    let mut buffer = vec![[0_u8; LEN]; buffer_nvalues_optimal];
-
-    for start_row in (0..first_remainder_row).step_by(rows_per_buffer) {
-        let end_row = start_row + rows_per_buffer;
+        // Write remaining rows if they exist
+        buffer.truncate(dims.remainder_nvalues);
         copy_buffer(
             &mut buffer[..],
             columns,
-            start_row,
-            end_row,
+            dims.first_remainder_row,
+            nrows_.get(),
             ncols,
-            &byte_swap,
+            byte_swap,
         );
         digest.update_and_write(h, buffer[..].as_flattened())?;
     }
-
-    // Write remaining rows if they exist
-    buffer.truncate(remainder_nvalues);
-    copy_buffer(
-        &mut buffer[..],
-        columns,
-        first_remainder_row,
-        nrows,
-        ncols,
-        byte_swap,
-    );
-    digest.update_and_write(h, buffer[..].as_flattened())?;
 
     Ok(())
 }
@@ -10534,34 +10500,33 @@ pub(crate) fn numeric_ascii_to_uint(buf: &[u8]) -> Result<u64, AsciiNumToUintErr
     Ok(acc)
 }
 
-fn matrix_dimensions<C: HasLen>(columns: &[C]) -> (usize, usize) {
-    let ncols = columns.len();
-
-    if ncols == 0 {
-        return (0, 0);
-    }
-
-    let nrows = columns[0].len();
+fn matrix_dimensions<C: HasLen>(columns: &[C]) -> Option<(NonZeroUsize, &NESlice<C>)> {
+    let cols = NESlice::try_from_slice(columns)?;
+    let nrows = NonZeroUsize::new(cols.first().len())?;
 
     assert!(
-        columns[1..].iter().all(|c| c.len() == nrows),
+        columns[1..].iter().all(|c| c.len() == nrows.get()),
         "all columns are not the same length"
     );
 
-    (nrows, ncols)
+    Some((nrows, cols))
 }
 
-fn column_offsets<R, F>(ranges: &[R], f: F) -> (Vec<usize>, usize)
+fn column_offsets<R, F>(ranges: &NESlice<R>, f: F) -> (Vec<usize>, NonZeroUsize)
 where
-    F: Fn(&R) -> usize,
+    F: Fn(&R) -> NonZeroUsize,
 {
-    let nbytes = ranges.iter().map(&f).sum();
+    let (s0, ss) = ranges.nonempty_iter().map(&f).next();
+    let nbytes = ss.fold(s0, |acc, s| {
+        acc.checked_add(s.get())
+            .expect("event width likely will not exceed usize")
+    });
     let offsets = ranges
         .iter()
         .map(f)
         .scan(0, |acc, x| {
-            *acc += x;
-            Some(*acc - x)
+            *acc += x.get();
+            Some(*acc - x.get())
         })
         .collect();
     (offsets, nbytes)

@@ -1,4 +1,4 @@
-use crate::convert::{U64Ext as _, UsizeExt as _};
+use fireflow_types::num::{U64Ext as _, UsizeExt as _};
 
 use std::fs::File;
 #[cfg(test)]

@@ -9,7 +9,7 @@ use crate::config::{
     ReadRepairKeywordsConfig, ReadStdKeywordsConfig, WriteMultiDatasetConfig, WriteMultiTEXTConfig,
     eval_repair_conf, eval_std_conf,
 };
-use crate::convert::{InstantExt as _, U64Ext as _, UsizeExt as _};
+use crate::convert::InstantExt as _;
 use crate::data::{
     ConvertFromLayout, DataFrame2_0, DataFrame3_0, DataFrame3_1, DataFrame3_2,
     DataFrameAsDataSchema, DataFrameCheckRanges, DataSchema2_0, DataSchema3_0, DataSchema3_1,
@@ -133,6 +133,7 @@ use fireflow_types::keys::{PseudoStdKey, StdKey};
 use fireflow_types::keywords::{
     HasVersion, OpticalFeature, Version, Version2_0, Version3_0, Version3_1, Version3_2,
 };
+use fireflow_types::num::{U64Ext as _, UsizeExt as _};
 use fireflow_types::segment::{AnalysisSegmentId, DataSegmentId};
 use fireflow_types::textdelim::TEXTDelim;
 use fireflow_types::timepattern::TimePattern;

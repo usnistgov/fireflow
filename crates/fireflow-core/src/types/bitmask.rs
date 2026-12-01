@@ -1,11 +1,11 @@
 //! Types to represent the $PnB and $PnR values for a uint column.
 
-use crate::convert::U32Ext as _;
 use crate::text::keywords::TextRange;
 use crate::types::unaligned::FCSRepr;
 use crate::types::unaligned::{U24, U40, U48, U56};
 
 use fireflow_types::config::NumericByteWidth;
+use fireflow_types::num::U32Ext as _;
 
 use bigdecimal::BigDecimal;
 use derive_new::new;

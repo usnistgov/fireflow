@@ -10,7 +10,6 @@ use crate::config::{
     EvaledReadRepairKeywordsConfig, ReadFlatDatasetConfig, ReadFlatTEXTConfig,
     ReadStdDatasetConfig, ReadStdTEXTConfig, eval_repair_conf,
 };
-use crate::convert::{U64Ext as _, UsizeExt as _};
 use crate::core::{Analysis, AnyCoreDataset, AnyCoreTEXT, Other, Others, OthersReader};
 use crate::header::autodetect_version;
 use crate::logging::{
@@ -27,6 +26,7 @@ use fireflow_types::config::{
     ReadOffsetConfig, ReadSharedConfig,
 };
 use fireflow_types::keywords::Version;
+use fireflow_types::num::{U64Ext as _, UsizeExt as _};
 
 use derive_more::AsRef;
 use derive_new::new;

@@ -7,6 +7,7 @@ pub mod keys;
 pub mod keystring_pairs;
 pub mod keywords;
 pub mod macros;
+pub mod num;
 pub mod other_width;
 #[cfg(feature = "python")]
 pub mod python;

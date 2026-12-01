@@ -1,4 +1,4 @@
-use crate::convert::{InstantExt as _, U64Ext as _};
+use crate::convert::InstantExt as _;
 use crate::core::CRCOutput;
 use crate::io::AnyReader;
 use crate::logging::{
@@ -8,6 +8,7 @@ use crate::text::keywords::Nextdata;
 use crate::types::byte_offsets::ByteOffsets;
 use crate::types::string_or_bytes::StringOrBytes;
 
+use fireflow_types::num::U64Ext as _;
 use fireflow_types::{
     config::{ComputeCRC, ComputeWriteCRC, ConfigFlag as _, ReadDatasetConfig},
     keywords::Version,

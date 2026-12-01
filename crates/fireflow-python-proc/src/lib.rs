@@ -28,6 +28,7 @@ use std::fmt;
 use std::hash::Hash;
 use std::iter::{empty, once, repeat_n};
 use std::marker::PhantomData;
+use std::num::NonZeroUsize;
 use std::string::ToString;
 
 /// Italic RST format
@@ -11956,7 +11957,7 @@ impl DocArgParam {
         );
         let path = parse_quote!(fireflow_types::row_buffer_size::RowBufferSize);
         let pt = PyInt::new_int(RsInt::Usize).rstype(path);
-        let def = RowBufferSize::default().into();
+        let def = NonZeroUsize::from(RowBufferSize::default()).get();
         Self::new_param(n, pt, d).def(DocDefault::Int(def))
     }
 

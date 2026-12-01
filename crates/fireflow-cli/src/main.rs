@@ -851,7 +851,7 @@ struct ReadDatasetConfigArgs {
          This is a performance parameter that balances read syscalls (too low) \
          and cache misses (too high). It should generally be 90% of the CPU's \
          L1D cache size. Defaults to {}.",
-        fmt_val!(DEFAULT_ROW_BUFFER_SIZE)
+        fmt_val!(DEFAULT_ROW_BUFFER_SIZE.get())
     ))]
     row_buffer_size: Option<RowBufferSize>,
 }

@@ -1535,7 +1535,7 @@ pub enum ReadDelimAsciiWithoutRowsError {
 pub struct DelimNoTotRaggedError {
     col: usize,
     row: usize,
-    ncols: usize,
+    ncols: NonZeroUsize,
 }
 
 pub(crate) type LayoutConvertResult<L> = ErrorsResult<L, (), LayoutConvertError>;
@@ -3599,8 +3599,11 @@ pub(crate) fn read_delim_with_rows_from_iter(
     let nrows = tot.0;
     let ncols = ranges.len();
     // Here we have $TOT so initialize vectors to required length
-    let mut data = vec![Vec::with_capacity(nrows); ncols.get()];
-    read_delim_inner(bytes, &mut data)
+    let mut data: NEVec<_> = ranges
+        .nonempty_iter()
+        .map(|_| Vec::with_capacity(nrows))
+        .collect();
+    read_delim_inner(bytes, data.as_mut_nonempty_slice())
         .map_err(|ie| ie.fmap_once(DataAsciiNumToUintError::from))
         .map_err(|ie| ie.fmap_once(ReadDelimWithRowsAsciiError::Parse))
         .map_err(IOAnonErrorGroup::from)
@@ -3615,7 +3618,7 @@ pub(crate) fn read_delim_with_rows_from_iter(
                     .map_errors(ReadDelimWithRowsAsciiError::TotMismatch)
                     .group()
                     .map_error(IOErrorGroup::Pure)
-                    .map_ok_value(|tot_is_mismatch| (data, tot_is_mismatch))
+                    .map_ok_value(|tot_is_mismatch| (data.into(), tot_is_mismatch))
             } else {
                 // Dataframe is ragged which is not valid. Scream so user will
                 // understand their dire situation.
@@ -3636,15 +3639,15 @@ pub(crate) fn read_delim_without_rows_from_iter(
     bytes: impl IntoIterator<Item = io::Result<u8>>,
 ) -> IOResult<Vec<Vec<u64>>, ReadDelimAsciiWithoutRowsError> {
     // Here we don't have $TOT so init to empty vectors
-    let mut data: Vec<_> = ranges.iter().map(|_| vec![]).collect();
-    let (row, col) = read_delim_inner(bytes, &mut data)
+    let mut data: NEVec<_> = ranges.nonempty_iter().map(|_| vec![]).collect();
+    let (row, col) = read_delim_inner(bytes, data.as_mut_nonempty_slice())
         .map_err(|ie| ie.fmap_once(DataAsciiNumToUintError::from))
         .map_err(|ie| ie.fmap_once(ReadDelimAsciiWithoutRowsError::Parse))?;
 
     // $TOT not given so the only thing we can check is that the dataframe is
     // not ragged.
     if col == 0 {
-        Ok(data)
+        Ok(data.into())
     } else {
         let e = DelimNoTotRaggedError {
             col,
@@ -3657,24 +3660,25 @@ pub(crate) fn read_delim_without_rows_from_iter(
 
 fn read_delim_inner(
     bytes: impl IntoIterator<Item = io::Result<u8>>,
-    data: &mut [Vec<u64>],
+    data: &mut NESlice<Vec<u64>>,
 ) -> Result<(usize, usize), ImpureError<AsciiNumToUintError>> {
     let mut buf = Vec::new();
     let mut last_was_delim = true;
     let mut col = 0;
     let mut row = 0;
     let ncols = data.len();
-    let mut go = |data_: &mut [Vec<_>], buf_: &_| -> Result<(), ImpureError<AsciiNumToUintError>> {
-        let val = numeric_ascii_to_uint(buf_).map_err(ImpureError::Pure)?;
-        data_[col].push(val);
-        if col == ncols - 1 {
-            col = 0;
-            row += 1;
-        } else {
-            col += 1;
-        }
-        Ok(())
-    };
+    let mut go =
+        |data_: &mut NESlice<Vec<_>>, buf_: &_| -> Result<(), ImpureError<AsciiNumToUintError>> {
+            let val = numeric_ascii_to_uint(buf_).map_err(ImpureError::Pure)?;
+            data_[col].push(val);
+            if col == ncols.get() - 1 {
+                col = 0;
+                row += 1;
+            } else {
+                col += 1;
+            }
+            Ok(())
+        };
     // Delimiters are tab, newline, carriage return, space, or comma. Any
     // consecutive delimiter counts as one, and delimiters can be mixed. The
     // spec isn't clear if delimiters can start the DATA segment; here we skip

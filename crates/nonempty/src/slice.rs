@@ -6,7 +6,12 @@ use crate::{HasNELen, IntoNonEmptyIterator, NEString, NEVec, NonEmptyIterator};
 use bytemuck::TransparentWrapper;
 use derive_more::{AsRef, Display};
 
-use std::{hash::Hash, iter, num::NonZeroUsize, ptr::from_ref, slice};
+use std::hash::Hash;
+use std::iter;
+use std::num::NonZeroUsize;
+use std::ops::{Index, IndexMut};
+use std::ptr::{from_mut, from_ref};
+use std::slice;
 
 #[cfg(feature = "serde")]
 use serde::Serialize;
@@ -57,6 +62,26 @@ impl<T: Clone> ToOwned for NESlice<T> {
     }
 }
 
+impl<T, I> Index<I> for NESlice<T>
+where
+    I: slice::SliceIndex<[T]>,
+{
+    type Output = I::Output;
+
+    fn index(&self, index: I) -> &Self::Output {
+        self.0.index(index)
+    }
+}
+
+impl<T, I> IndexMut<I> for NESlice<T>
+where
+    I: slice::SliceIndex<[T]>,
+{
+    fn index_mut(&mut self, index: I) -> &mut Self::Output {
+        self.0.index_mut(index)
+    }
+}
+
 impl<T> NESlice<T> {
     #[must_use]
     pub const fn try_from_slice(xs: &[T]) -> Option<&Self> {
@@ -82,6 +107,18 @@ impl<T> NESlice<T> {
     #[must_use]
     pub const fn last(&self) -> &T {
         self.0.last().unwrap()
+    }
+
+    /// Get an element by index.
+    #[must_use]
+    pub fn get(&self, index: usize) -> Option<&T> {
+        self.0.get(index)
+    }
+
+    /// Get an element by index, mutably.
+    #[must_use]
+    pub fn get_mut(&mut self, index: usize) -> Option<&mut T> {
+        self.0.get_mut(index)
     }
 
     /// Split the first element from the rest.
@@ -111,6 +148,15 @@ impl<T> NESlice<T> {
         unsafe {
             #[allow(clippy::as_conversions)]
             &*(p as *const Self)
+        }
+    }
+
+    pub(crate) const fn new_mut_unchecked(bytes: &mut [T]) -> &mut Self {
+        let p: *mut [T] = from_mut(bytes);
+        // SAFETY: NESlice<T> and [T] have same layout
+        unsafe {
+            #[allow(clippy::as_conversions)]
+            &mut *(p as *mut Self)
         }
     }
 

@@ -557,6 +557,12 @@ impl<T> NEVec<T> {
         NESlice::new_unchecked(self.inner.as_slice())
     }
 
+    /// Yields a mutable `NESlice`.
+    #[must_use]
+    pub fn as_mut_nonempty_slice(&mut self) -> &mut NESlice<T> {
+        NESlice::new_mut_unchecked(self.inner.as_mut_slice())
+    }
+
     /// Sorts the `NEVec` in place.
     ///
     /// See also [`slice::sort`].

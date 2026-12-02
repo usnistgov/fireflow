@@ -1877,6 +1877,7 @@ impl<I, S> NonEmptyOffsets<I, S> {
         &self,
         reader: &'a mut AnyReader,
     ) -> io::Result<Cow<'a, NESlice<u8>>> {
+        // TODO not DRY, use at_offsets on reader
         reader.with_(
             |r| self.read_contents_buffered(r).map(Cow::Owned),
             |r| Ok(Cow::Borrowed(self.read_contents_mmap(r))),
@@ -1889,15 +1890,13 @@ impl<I, S> NonEmptyOffsets<I, S> {
         R: Read + Seek,
     {
         let buf = self.inner().read_contents(h)?;
-        Ok(NEVec::try_from_vec(buf)
-            .expect("offsets are non-empty, therefore buffer should be non-empty"))
+        Ok(NEVec::try_from_vec(buf).expect("offsets are non-empty, therefore vec is non-empty"))
     }
 
     /// Read bytes within this segment (memory mapped)
     pub(crate) fn read_contents_mmap<'a>(&self, mmap: &'a Mmap) -> &'a NESlice<u8> {
         let buf = self.inner().read_contents_mmap(mmap);
-        NESlice::try_from_slice(buf)
-            .expect("offsets are non-empty, therefore buffer should be non-empty")
+        NESlice::try_from_slice(buf).expect("offsets are non-empty, therefore vec is non-empty")
     }
 
     pub(crate) fn as_named<N>(&self, args: I::Params) -> NamedOffsets<N>

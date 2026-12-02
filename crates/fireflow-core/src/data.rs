@@ -2506,13 +2506,15 @@ pub trait LayoutDatatype: Sized {
         Self: LayoutWidth,
     {
         let ds = self.datatypes();
-        let mut meas_n = 0;
+        let mut meas_n = 0_usize;
         let es = ds
             .iter()
             .zip(xforms)
             .enumerate()
             .filter_map(|(i, (&datatype, s))| {
-                meas_n += 1;
+                meas_n = meas_n
+                    .checked_add(1)
+                    .expect("bounded by usize::MAX since datatypes is a vector");
                 s.matches_datatype(&datatype, i.into()).err()
             });
 
@@ -3672,7 +3674,7 @@ fn read_delim_inner(
                 col = 0;
                 row += 1;
             } else {
-                col += 1;
+                col = col.checked_add(1).expect("bounded by ncols");
             }
             Ok(())
         };
@@ -4142,13 +4144,16 @@ where
 
     for dst_start_row in (0..dims.first_remainder_row).step_by(dims.rows_per_buffer.get()) {
         h.read_exact(&mut buffer[..])?;
+        let dst_end_row = dst_start_row
+            .checked_add(dims.rows_per_buffer.get())
+            .expect("this is bounded by nrows");
         read_row_buffer_columns(
             &mut columns[..],
             &col_offsets[..],
             &buffer[..],
             row_nbytes,
             dst_start_row,
-            dst_start_row + dims.rows_per_buffer.get(),
+            dst_end_row,
             &mut fread,
         )
         .map_err(ImpureError::Pure)?;
@@ -4192,18 +4197,21 @@ where
 
     let mut it = bytes.chunks_exact(dims.nbytes_divisible.get());
 
-    let mut dst_start_row = 0;
+    let mut dst_start_row = 0_usize;
     for local_buffer in it.by_ref() {
+        let dst_end_row = dst_start_row
+            .checked_add(dims.rows_per_buffer.get())
+            .expect("this is bounded by nrows");
         read_row_buffer_columns(
             &mut columns[..],
             &col_offsets[..],
             local_buffer,
             row_nbytes,
             dst_start_row,
-            dst_start_row + dims.rows_per_buffer.get(),
+            dst_end_row,
             &mut fread,
         )?;
-        dst_start_row += dims.rows_per_buffer.get();
+        dst_start_row = dst_end_row;
     }
 
     let local_buffer = it.remainder();
@@ -4257,7 +4265,10 @@ pub(crate) fn read_char_matrix<R: Read + Seek>(
         ranges,
         |dst: &mut RangedVec<FixedAsciiRange, _>, dst_index, src, src_index| {
             let src_width = usize::from(u8::from(dst.range.chars()));
-            let x = numeric_ascii_to_uint(&src[src_index..src_index + src_width])?;
+            let src_end = src_index
+                .checked_add(src_width)
+                .expect("this should not exceed the length of src");
+            let x = numeric_ascii_to_uint(&src[src_index..src_end])?;
             dst.data[dst_index] = x;
             Ok(())
         },
@@ -4543,7 +4554,9 @@ where
         let mut buffer = vec![0_u8; dims.nbytes_divisible.get()];
 
         for dst_start_row in (0..dims.first_remainder_row).step_by(dims.rows_per_buffer.get()) {
-            let dst_end_row = dst_start_row + dims.rows_per_buffer.get();
+            let dst_end_row = dst_start_row
+                .checked_add(dims.rows_per_buffer.get())
+                .expect("this is bounded the number of rows in each column");
             go(&mut buffer[..], dst_start_row, dst_end_row);
             digest.update_and_write(h, &buffer[..])?;
         }
@@ -8522,7 +8535,9 @@ where
 
     for start_row in (0..dims.first_remainder_row).step_by(dims.rows_per_buffer.get()) {
         h.read_exact(buffer[..].as_flattened_mut())?;
-        let end_row = start_row + dims.rows_per_buffer.get();
+        let end_row = start_row
+            .checked_add(dims.rows_per_buffer.get())
+            .expect("this is bounded the number of rows");
         read_row_buffer(&buffer, &mut columns, start_row, end_row, ncols, &byte_swap);
     }
 
@@ -8566,9 +8581,11 @@ where
     let buffered_values = unsafe { bytes.as_chunks_unchecked::<LEN>() };
     let mut it = buffered_values.chunks_exact(dims.nvalues_divisible.get());
 
-    let mut start_row = 0;
+    let mut start_row = 0_usize;
     for local_buf in it.by_ref() {
-        let end_row = start_row + dims.rows_per_buffer.get();
+        let end_row = start_row
+            .checked_add(dims.rows_per_buffer.get())
+            .expect("this is bounded the number of rows");
         read_row_buffer(
             local_buf,
             &mut columns,
@@ -8577,7 +8594,7 @@ where
             ncols,
             &byte_swap,
         );
-        start_row += dims.rows_per_buffer.get();
+        start_row = end_row;
     }
 
     // Read remaining rows if they exist
@@ -8730,7 +8747,9 @@ where
         let mut buffer = vec![[0_u8; LEN]; dims.nvalues_divisible.get()];
 
         for start_row in (0..dims.first_remainder_row).step_by(dims.rows_per_buffer.get()) {
-            let end_row = start_row + dims.rows_per_buffer.get();
+            let end_row = start_row
+                .checked_add(dims.rows_per_buffer.get())
+                .expect("this is bounded the number of rows in each column");
             copy_buffer(
                 &mut buffer[..],
                 columns,
@@ -10040,8 +10059,10 @@ macro_rules! decl_mixed_read {
             match self {
                 Self::Ascii(xs) => {
                     let src_width = usize::from(u8::from(xs.range.chars()));
-                    xs.data[dst_index] =
-                        numeric_ascii_to_uint(&src[src_index..src_index + src_width])?;
+                    let src_end = src_index
+                        .checked_add(src_width)
+                        .expect("this should not exceed the length of src");
+                    xs.data[dst_index] = numeric_ascii_to_uint(&src[src_index..src_end])?;
                     return Ok(());
                 }
                 Self::Uint(xs) => xs.$int_fun(dst_index, src, src_index),
@@ -10510,9 +10531,12 @@ where
     let offsets = ranges
         .iter()
         .map(f)
-        .scan(0, |acc, x| {
-            *acc += x.get();
-            Some(*acc - x.get())
+        .scan(0_usize, |acc, x| {
+            let ret = *acc;
+            *acc = (*acc)
+                .checked_add(x.get())
+                .expect("this will never exceed nbytes above");
+            Some(ret)
         })
         .collect();
     (offsets, nbytes)

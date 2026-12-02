@@ -137,7 +137,7 @@ use fireflow_types::num::{U64Ext as _, UsizeExt as _};
 use fireflow_types::segment::{AnalysisSegmentId, DataSegmentId};
 use fireflow_types::textdelim::TEXTDelim;
 use fireflow_types::timepattern::TimePattern;
-use nonempty::{IntoIteratorExt as _, NEStr, NEString, NEVec, NonEmptyIterator as _};
+use nonempty::{IntoIteratorExt as _, NESlice, NEStr, NEString, NEVec, NonEmptyIterator as _};
 
 use type_families::{BifunctorOnce as _, Functor as _, FunctorOnce as _, Pointed};
 
@@ -155,7 +155,7 @@ use std::fmt;
 use std::io::{self, BufWriter, Seek as _, Write};
 use std::iter::{empty, once};
 use std::mem;
-use std::num::NonZeroU64;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -1015,7 +1015,7 @@ pub struct IntraSegmentDarkBytes {
 #[derive(Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub enum DarkBytes {
-    Padding { character: u8, n: usize },
+    Padding { character: u8, n: NonZeroUsize },
     Bytes(NEVec<u8>),
     Utf8(NEString),
 }
@@ -7630,21 +7630,20 @@ impl IntraSegmentDarkBytes {
 
 impl DarkBytes {
     pub(crate) fn try_from_bytes(bytes: Cow<[u8]>) -> Option<Self> {
-        if bytes.as_ref().is_empty() {
-            None
+        NESlice::try_from_cow_slice(bytes).map(Self::from_ne_bytes)
+    }
+
+    pub(crate) fn from_ne_bytes(bytes: Cow<NESlice<u8>>) -> Self {
+        let x0 = bytes.as_ref()[0];
+        if bytes.as_ref()[1..].iter().all(|y| y == &x0) {
+            Self::Padding {
+                character: x0,
+                n: bytes.as_ref().len(),
+            }
         } else {
-            let x0 = bytes.as_ref()[0];
-            if bytes.as_ref()[1..].iter().all(|y| y == &x0) {
-                Some(Self::Padding {
-                    character: x0,
-                    n: bytes.as_ref().len(),
-                })
-            } else {
-                let ne = NEVec::try_from_vec(bytes.into_owned()).unwrap();
-                match NEString::from_utf8(ne) {
-                    Ok(s) => Some(Self::Utf8(s)),
-                    Err(e) => Some(Self::Bytes(e.into_bytes())),
-                }
+            match NEString::from_utf8(bytes.into_owned()) {
+                Ok(s) => Self::Utf8(s),
+                Err(e) => Self::Bytes(e.into_bytes()),
             }
         }
     }
@@ -8141,6 +8140,7 @@ mod python {
     use pyo3::{IntoPyObjectExt as _, prelude::*};
 
     use std::borrow::Cow;
+    use std::num::NonZeroUsize;
 
     pub trait PySplitScale: Sized {
         type MaybeScale;
@@ -8303,7 +8303,7 @@ mod python {
                 && let Some(ret) = Self::try_from_string(s)
             {
                 return Ok(ret);
-            } else if let Ok((character, n)) = obj.extract::<(u8, usize)>() {
+            } else if let Ok((character, n)) = obj.extract::<(u8, NonZeroUsize)>() {
                 return Ok(Self::Padding { character, n });
             }
             Err(ConfigError::new_err(

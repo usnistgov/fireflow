@@ -33,7 +33,7 @@ use fireflow_types::config::{
     TriErrorFlag as _,
 };
 use fireflow_types::keywords::Version;
-use fireflow_types::num::U64Ext as _;
+use fireflow_types::num::{U64Ext as _, UsizeExt};
 use fireflow_types::other_width::{MIN_OTHER_WIDTH, OtherWidth};
 use fireflow_types::segment::{
     AnalysisSegmentId, DataSegmentId, HeaderCorrection, OffsetsCorrection, OffsetsFromHeader,
@@ -2199,7 +2199,7 @@ impl OtherOffsets20 {
         // they will be read and ignored).
         let buf_res = reader
             .inner_mut()
-            .read_bytes_checked(start_pos, max_other_len.get())
+            .read_ne_bytes_checked(start_pos, max_other_len)
             // ASSUME this will always be at byte 58 (that's what the error says)
             .map_err(|e| {
                 e.fmap_once(|remaining| {
@@ -2211,42 +2211,36 @@ impl OtherOffsets20 {
         // Get max desired number of segments; If zero, exit early.
         let Ok(max_other) = hconf
             .max_other
-            .map(|x| u64::try_from(x).expect("usize overflow"))
+            .map(UsizeExt::usize_to_u64)
             .map(NonZeroU64::try_from)
             .transpose()
         else {
-            return LogResult::new_ok(OtherOffsetOutput::new(None, DarkBytes::try_from_bytes(buf)));
+            let db = Some(DarkBytes::from_ne_bytes(buf));
+            return LogResult::new_ok(OtherOffsetOutput::new(None, db));
         };
 
         // Only consider bytes which are spaces, nulls, minus sign, or digits
         // where a minus sign must always immediately precede a digit.
-        let chartypes: Vec<_> = buf.iter().map(|&x| CharType::from(x)).collect();
-        let mut n_valid_bytes = 0;
-        let mut prev_was_minus = false;
-        for &c in &chartypes {
-            if prev_was_minus && c != CharType::Digit {
-                // Char is not a digit following a minus sign, decrement by one
-                // byte before breaking loop since the previous minus sign does
-                // not go with a digit. ASSUME this will not underflow because
-                // the previous char cannot be minus on the first iteration.
-                n_valid_bytes -= 1;
-                break;
-            }
-            match c {
-                CharType::Minus => prev_was_minus = true,
-                CharType::Null | CharType::Digit => prev_was_minus = false,
-                CharType::Other => break,
-            }
-            n_valid_bytes += 1;
-        }
+        let chartypes: Vec<_> = buf
+            .iter()
+            .map_while(|&x| OffsetCharType::try_from_byte(x))
+            .scan(OffsetCharType::Null, |prev, next| {
+                let keep = match (*prev, next) {
+                    (OffsetCharType::Minus, OffsetCharType::Digit) => true,
+                    (OffsetCharType::Minus, _) => false,
+                    _ => true,
+                };
+                *prev = next;
+                keep.then_some(next)
+            })
+            .collect();
 
         // Find the last digit in the buffer. If there are none then we are done
         // because digits are necessary to make offsets.
-        let Some(last_digit_pos) = chartypes[..n_valid_bytes]
-            .iter()
-            .rposition(|&x| x == CharType::Digit)
+        let Some(last_digit_pos) = chartypes.iter().rposition(|&x| x == OffsetCharType::Digit)
         else {
-            return LogResult::new_ok(OtherOffsetOutput::new(None, DarkBytes::try_from_bytes(buf)));
+            let db = Some(DarkBytes::from_ne_bytes(buf));
+            return LogResult::new_ok(OtherOffsetOutput::new(None, db));
         };
 
         // Make the buffer of valid bytes from which offsets can be parsed.
@@ -2347,7 +2341,8 @@ impl OtherOffsets20 {
                         DarkBytes::try_from_bytes(Cow::Borrowed(dark_bytes)),
                     )
                 } else {
-                    OtherOffsetOutput::new(None, DarkBytes::try_from_bytes(buf))
+                    let db = Some(DarkBytes::from_ne_bytes(buf));
+                    OtherOffsetOutput::new(None, db)
                 }
             })
             .group()
@@ -2380,29 +2375,29 @@ impl OtherOffsets20 {
     }
 
     fn guess_other_width(
-        xs: &NESlice<CharType>,
+        xs: &NESlice<OffsetCharType>,
         max_other: Option<NonZeroU64>,
     ) -> Result<OtherWidth, GuessOtherWidthError> {
         #[cfg(debug_assertions)]
         {
             assert!(
-                xs.iter().all(|&x| x != CharType::Other),
-                "stream must be all one of null, space, minus sign, or a digit"
-            );
-            assert!(
                 !xs.iter()
                     .tuple_windows()
-                    .any(|(&prev, &this)| prev == CharType::Minus && this != CharType::Digit),
+                    .any(|(&prev, &this)| prev == OffsetCharType::Minus
+                        && this != OffsetCharType::Digit),
                 "stream has minus sign which is not followed by digit"
             );
-            assert!(xs.last() == &CharType::Digit, "stream must end with digit");
+            assert!(
+                xs.last() == &OffsetCharType::Digit,
+                "stream must end with digit"
+            );
         }
 
         // A valid offset has 0 or more null characters followed by 0 or 1 minus
         // character followed by at least one digit and nothing else after.
-        let is_offset = |bs: &[CharType]| {
-            if let Some(non_null_pos) = bs.iter().position(|&x| x != CharType::Null) {
-                let first_digit = if bs[non_null_pos] == CharType::Minus {
+        let is_offset = |bs: &[OffsetCharType]| {
+            if let Some(non_null_pos) = bs.iter().position(|&x| x != OffsetCharType::Null) {
+                let first_digit = if bs[non_null_pos] == OffsetCharType::Minus {
                     non_null_pos + 1
                 } else {
                     non_null_pos
@@ -2411,7 +2406,9 @@ impl OtherOffsets20 {
                 if digits.is_empty() {
                     false
                 } else {
-                    bs[first_digit..].iter().all(|&x| x == CharType::Digit)
+                    bs[first_digit..]
+                        .iter()
+                        .all(|&x| x == OffsetCharType::Digit)
                 }
             } else {
                 false
@@ -2505,27 +2502,25 @@ impl OtherOffsetOutput {
 
 /// A valid ASCII char in an OTHER segment.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum CharType {
+enum OffsetCharType {
     /// Minus sign ('-')
     Minus,
     /// space or \0
     Null,
     /// Any ASCII digit 0-9
     Digit,
-    /// Anything else
-    Other,
 }
 
-impl From<u8> for CharType {
-    fn from(value: u8) -> Self {
+impl OffsetCharType {
+    fn try_from_byte(value: u8) -> Option<Self> {
         if value == 0 || value == 32 {
-            Self::Null
+            Some(Self::Null)
         } else if value == 45 {
-            Self::Minus
+            Some(Self::Minus)
         } else if (48..=57).contains(&value) {
-            Self::Digit
+            Some(Self::Digit)
         } else {
-            Self::Other
+            None
         }
     }
 }
@@ -2570,7 +2565,7 @@ mod tests {
     ) -> Result<OtherWidth, GuessOtherWidthError> {
         let cs: NEVec<_> = xs
             .into_nonempty_iter()
-            .map(|&x| CharType::from(x))
+            .map(|&x| OffsetCharType::try_from_byte(x).unwrap())
             .collect();
         OtherOffsets20::guess_other_width(cs.as_nonempty_slice(), max_other)
     }

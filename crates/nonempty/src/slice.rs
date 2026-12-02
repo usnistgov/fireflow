@@ -6,6 +6,7 @@ use crate::{HasNELen, IntoNonEmptyIterator, NEString, NEVec, NonEmptyIterator};
 use bytemuck::TransparentWrapper;
 use derive_more::{AsRef, Display};
 
+use std::borrow::Cow;
 use std::hash::Hash;
 use std::iter;
 use std::num::NonZeroUsize;
@@ -89,6 +90,16 @@ impl<T> NESlice<T> {
             None
         } else {
             Some(Self::new_unchecked(xs))
+        }
+    }
+
+    pub fn try_from_cow_slice(cow: Cow<'_, [T]>) -> Option<Cow<'_, Self>>
+    where
+        T: Clone,
+    {
+        match cow {
+            Cow::Borrowed(x) => Self::try_from_slice(x).map(Cow::Borrowed),
+            Cow::Owned(x) => NEVec::try_from_vec(x).map(Cow::Owned),
         }
     }
 

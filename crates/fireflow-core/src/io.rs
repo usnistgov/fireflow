@@ -27,6 +27,7 @@ use fireflow_types::config::{
 };
 use fireflow_types::keywords::Version;
 use fireflow_types::num::{NonZeroU64Ext as _, U64Ext as _, UsizeExt as _};
+use nonempty::NESlice;
 
 use derive_more::AsRef;
 use derive_new::new;
@@ -41,7 +42,7 @@ use std::fs::File;
 use std::io::{self, Read as _, Seek, SeekFrom};
 #[cfg(test)]
 use std::io::{Cursor, Write as _};
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -582,6 +583,15 @@ impl AnyReader {
                 }
             },
         )
+    }
+
+    pub(crate) fn read_ne_bytes_checked(
+        &mut self,
+        start_pos: u64,
+        nbytes: NonZeroU64,
+    ) -> IOResult<Cow<'_, NESlice<u8>>, u64> {
+        self.read_bytes_checked(start_pos, nbytes.get())
+            .map(|ret| NESlice::try_from_cow_slice(ret).unwrap())
     }
 
     pub(crate) fn read_exact_checked<const LEN: usize>(

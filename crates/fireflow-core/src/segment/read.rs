@@ -33,7 +33,7 @@ use fireflow_types::config::{
     TriErrorFlag as _,
 };
 use fireflow_types::keywords::Version;
-use fireflow_types::num::{U64Ext as _, UsizeExt};
+use fireflow_types::num::U64Ext as _;
 use fireflow_types::other_width::{MIN_OTHER_WIDTH, OtherWidth};
 use fireflow_types::segment::{
     AnalysisSegmentId, DataSegmentId, HeaderCorrection, OffsetsCorrection, OffsetsFromHeader,
@@ -62,7 +62,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::iter::repeat;
 use std::marker::PhantomData;
 use std::mem;
-use std::num::{NonZeroU64, ParseIntError};
+use std::num::{NonZeroU64, NonZeroUsize, ParseIntError};
 
 #[cfg(feature = "serde")]
 use serde::Serialize;
@@ -2209,12 +2209,7 @@ impl OtherOffsets20 {
         let buf = io_to_log!(buf_res);
 
         // Get max desired number of segments; If zero, exit early.
-        let Ok(max_other) = hconf
-            .max_other
-            .map(UsizeExt::usize_to_u64)
-            .map(NonZeroU64::try_from)
-            .transpose()
-        else {
+        let Ok(max_other) = hconf.max_other.map(NonZeroUsize::try_from).transpose() else {
             let db = Some(DarkBytes::from_ne_bytes(buf));
             return LogResult::new_ok(OtherOffsetOutput::new(None, db));
         };
@@ -2376,7 +2371,7 @@ impl OtherOffsets20 {
 
     fn guess_other_width(
         xs: &NESlice<OffsetCharType>,
-        max_other: Option<NonZeroU64>,
+        max_other: Option<NonZeroUsize>,
     ) -> Result<OtherWidth, GuessOtherWidthError> {
         #[cfg(debug_assertions)]
         {
@@ -2407,13 +2402,10 @@ impl OtherOffsets20 {
         // Iterate through all possible widths and test if the width is
         // compatible with the bytestring.
         let go = |w: OtherWidth| {
-            let ww = usize::from(w) * 2;
-            // Limit bytes if limit for maximum segment number is given.
-            let total_bytes = if let Some(m) = max_other {
-                (m.get().u64_to_usize() * ww).min(n)
-            } else {
-                n
-            };
+            let w_ = usize::from(w);
+            let ww = NonZeroUsize::from(w)
+                .checked_mul(NonZeroUsize::new(2).unwrap())
+                .expect("this will never exceed usize::MAX because the max of OtherWidth is 20");
 
             // This test is very simple if we take advantage of some key
             // assumptions:
@@ -2430,10 +2422,17 @@ impl OtherOffsets20 {
             //    minus signs are always followed by digits. Using (2), a valid
             //    offset can be found by trimming nulls/spaces, followed by zero
             //    or one minus signs, followed by the digits themselves.
-            if total_bytes.is_multiple_of(ww) {
-                xs.as_slice()[..total_bytes]
-                    .chunks_exact(usize::from(w))
-                    .all(is_offset)
+            if let Some(m) = max_other {
+                // If we have max_other segment limit, do this weird dance to
+                // avoid math that may overflow given bad user input.
+                let mut ys = xs.as_slice().chunks_exact(usize::from(ww));
+                let all_valid = ys
+                    .by_ref()
+                    .take(usize::from(m))
+                    .all(|zs| is_offset(&zs[..w_]) && is_offset(&zs[w_..]));
+                all_valid && !(ys.next().is_some() || ys.remainder().is_empty())
+            } else if n.is_multiple_of(ww.get()) {
+                xs.as_slice().chunks_exact(w_).all(is_offset)
             } else {
                 false
             }
@@ -2548,7 +2547,7 @@ mod tests {
 
     fn wrap_guess_other_width(
         xs: &NESlice<u8>,
-        max_other: Option<NonZeroU64>,
+        max_other: Option<NonZeroUsize>,
     ) -> Result<OtherWidth, GuessOtherWidthError> {
         let cs: NEVec<_> = xs
             .into_nonempty_iter()

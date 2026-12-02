@@ -37,6 +37,7 @@ use fireflow_types::config::{
 };
 use fireflow_types::keys::raw_std::{RootKey, ToStd as _};
 use fireflow_types::keywords::{Version, VersionFormatError};
+use fireflow_types::num::UsizeExt as _;
 use fireflow_types::textdelim::{DelimCollisionError, HasDelim as _};
 use nonempty::{IntoIteratorExt as _, NEString, NEVec, NonEmptyIterator as _};
 
@@ -544,7 +545,7 @@ impl<T> HeaderKeywordsToWrite<T> {
             Escaped::new(delim, &y).write_str(&mut text);
         }
 
-        let text_len: u64 = u64::try_from(text.len().get()).expect("overflow") + NEXTDATA_LEN;
+        let text_len: u64 = text.len().get().usize_to_u64() + NEXTDATA_LEN;
         let text_seg = PrimaryTextOffsetsToWrite::try_new_with_len(text_begin, text_len)?;
 
         let other_begin = text_seg.try_next_byte().map_or(text_begin, u64::from);
@@ -623,8 +624,8 @@ impl<T> HeaderKeywordsToWrite<T> {
         // Primary TEXT with optional and required keywords is the sum of both
         // these buffers MINUS ONE because the optional keyword buffer includes
         // an initial delimiter.
-        let req_text_len = u64::try_from(req_text.len().get()).expect("overflow") + OFFSETS_LEN_3_0;
-        let supp_text_len = u64::try_from(opt_text.len().get()).expect("overflow");
+        let req_text_len = req_text.len().get().usize_to_u64() + OFFSETS_LEN_3_0;
+        let supp_text_len = opt_text.len().get().usize_to_u64();
         let all_text_len = req_text_len + supp_text_len - 1;
 
         let make_text_seg = |len| -> Result<_, WriteTEXTHeaderError> {

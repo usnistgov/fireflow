@@ -218,7 +218,12 @@ impl FinalHeaderOffsets {
 
     /// Return number of bytes required to encode HEADER (including OTHER)
     pub(crate) fn nbytes(&self) -> u64 {
-        u64::from(HEADER_LEN) + self.other_offset_nbytes()
+        u64::from(HEADER_LEN)
+            .checked_add(self.other_offset_nbytes())
+            .expect(
+                "this will never exceed u64::MAX since the total header length \
+                 should reflect what is written in the file which is indexed by u64",
+            )
     }
 
     /// Return reader for OTHER segments.
@@ -538,7 +543,13 @@ impl FinalHeaderOffsets {
     fn other_offset_nbytes(&self) -> u64 {
         self.other.as_ref().map_or(0, |(os, width)| {
             let n = os.len().get().usize_to_u64();
-            n * 2 * u64::from(u8::from(*width))
+            u64::from(u8::from(*width))
+                .checked_mul(n)
+                .and_then(|x| x.checked_mul(2))
+                .expect(
+                    "this will never exceed u64::MAX since it should reflect \
+                     what is written in the file which is indexed by a u64",
+                )
         })
     }
 

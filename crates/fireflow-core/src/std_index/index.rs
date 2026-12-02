@@ -911,9 +911,10 @@ impl IndexSizes {
         V: AsRef<NEStr>,
     {
         let inc = |x: &mut usize| {
-            *x = (*x)
-                .checked_add(1)
-                .expect("this is bounded by the length of the input slice");
+            *x = (*x).checked_add(1).expect(
+                "this will never exceed usize::MAX since it will always be <= \
+                 the length of the input slice which is also a usize",
+            );
         };
 
         let mut sizes = Self::default();

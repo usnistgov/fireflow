@@ -7445,7 +7445,7 @@ impl DatasetOffsets {
             HeaderOrTextOffsets::Text { seg: dt, .. },
             HeaderOrTextOffsets::Text { seg: at, .. },
         ) = (&mut data, &mut analysis)
-            && let (Some(d_ne), Some(a_ne)) = (dt.as_nonempty_mut(), at.as_nonempty_mut())
+            && let (Some(mut d_ne), Some(mut a_ne)) = (dt.as_nonempty_mut(), at.as_nonempty_mut())
         {
             let res = if d_ne.begin() < a_ne.begin() {
                 d_ne.tail_overlap_pair_and_truncate(&a_ne, limit.0, ())

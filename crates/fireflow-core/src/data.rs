@@ -165,7 +165,6 @@ use fireflow_types::index::MeasIndex;
 use fireflow_types::keys::raw_std::{MeasKeyId, ToStd as _};
 use fireflow_types::num::{NonZeroU64Ext as _, U64Ext as _, UsizeExt as _};
 use fireflow_types::row_buffer_size::RowBufferSize;
-use memmap2::Mmap;
 use nonempty::{DisplayableNE as _, IntoIteratorExt as _, NESlice, NEVec, NonEmptyIterator as _};
 use type_families::{
     BifunctorOnce as _, Functor, FunctorOnce, Kind1, Sibling1, VecFamily, impl_functor_once,
@@ -2106,10 +2105,10 @@ where
     where
         <Self as DataSchemaToEmptyDataFrame>::DfTarget: DataFrameCheckRanges,
     {
-        if let Some(ne_offsets) = offsets.as_nonempty_mut() {
+        if let Some(mut ne_offsets) = offsets.as_nonempty_mut() {
             self.normalize();
             // read dataframe
-            self.read_df_inner(reader, tot, ne_offsets, conf)
+            self.read_df_inner(reader, tot, &mut ne_offsets, conf)
                 .map_pure_errors(ReadCheckedDataframeError::from)
                 .map_commutative_warnings(ReadCheckedDataframeWarning::from)
                 .and_then_commutative(|mut res| {
@@ -3221,7 +3220,7 @@ pub trait DataSchemaReadOps<T>: Sized + DataSchemaToEmptyDataFrame {
         &self,
         reader: &mut AnyReader_<R>,
         tot: T,
-        offsets: AnyNonEmptyDataOffsets<'_>,
+        offsets: &mut AnyNonEmptyDataOffsets<'_>,
         conf: &ReadDatasetConfig,
     ) -> WarningsAndIOGroupResult<PreDataFrameResult<X>, ReadDataframeWarning, ReadDataframeError, ()>
     where
@@ -3237,7 +3236,7 @@ pub trait DataSchemaReadOps<T>: Sized + DataSchemaToEmptyDataFrame {
         &self,
         reader: &mut AnyReader_<R>,
         tot: T,
-        offsets: AnyNonEmptyDataOffsets<'_>,
+        offsets: &mut AnyNonEmptyDataOffsets<'_>,
         conf: &ReadDatasetConfig,
     ) -> WarningsAndIOGroupResult<
         PreDataFrameResult<Self::DfTarget>,
@@ -3255,7 +3254,7 @@ impl DataSchemaReadOps<Identity<Tot>> for DataSchema3_2 {
         &self,
         reader: &mut AnyReader_<R>,
         tot: Identity<Tot>,
-        offsets: AnyNonEmptyDataOffsets<'_>,
+        offsets: &mut AnyNonEmptyDataOffsets<'_>,
         conf: &ReadDatasetConfig,
     ) -> WarningsAndIOGroupResult<
         PreDataFrameResult<Self::DfTarget>,
@@ -3285,7 +3284,7 @@ where
         &self,
         reader: &mut AnyReader_<R>,
         tot: TotType,
-        offsets: AnyNonEmptyDataOffsets<'_>,
+        offsets: &mut AnyNonEmptyDataOffsets<'_>,
         conf: &ReadDatasetConfig,
     ) -> WarningsAndIOGroupResult<
         PreDataFrameResult<Self::DfTarget>,
@@ -3311,7 +3310,7 @@ where
         &self,
         reader: &mut AnyReader_<R>,
         tot: Identity<Tot>,
-        offsets: AnyNonEmptyDataOffsets<'_>,
+        offsets: &mut AnyNonEmptyDataOffsets<'_>,
         conf: &ReadDatasetConfig,
     ) -> WarningsAndIOGroupResult<
         PreDataFrameResult<Self::DfTarget>,
@@ -3334,7 +3333,7 @@ where
         &self,
         reader: &mut AnyReader_<R>,
         tot: TotType,
-        offsets: AnyNonEmptyDataOffsets<'_>,
+        offsets: &mut AnyNonEmptyDataOffsets<'_>,
         conf: &ReadDatasetConfig,
     ) -> WarningsAndIOGroupResult<
         PreDataFrameResult<Self::DfTarget>,
@@ -3373,7 +3372,7 @@ where
         &self,
         reader: &mut AnyReader_<R>,
         tot: TotType,
-        offsets: AnyNonEmptyDataOffsets<'_>,
+        offsets: &mut AnyNonEmptyDataOffsets<'_>,
         conf: &ReadDatasetConfig,
     ) -> WarningsAndIOGroupResult<
         PreDataFrameResult<Self::DfTarget>,
@@ -3401,7 +3400,7 @@ where
         &self,
         reader: &mut AnyReader_<R>,
         tot: TotType,
-        offsets: AnyNonEmptyDataOffsets<'_>,
+        offsets: &mut AnyNonEmptyDataOffsets<'_>,
         conf: &ReadDatasetConfig,
     ) -> WarningsAndIOGroupResult<
         PreDataFrameResult<Self::DfTarget>,
@@ -3412,8 +3411,6 @@ where
     where
         TotType: IsTot,
     {
-        // define start using absolute coordinates
-        let start_pos = offsets.abs_begin();
         self.compute_nrows(offsets, conf)
             .map_non_commutative_warnings(ReadDataframeWarning::from)
             .non_commutative_into_commutative()
@@ -3433,7 +3430,7 @@ where
             })
             .and_then_commutative(|(tot_not_eq, nrow_out)| {
                 let n = nrow_out.total_events.u64_to_usize();
-                self.read_fixed_df(reader, start_pos, n, conf)
+                self.read_fixed_df(reader, offsets, n, conf)
                     .map_err(IOErrorGroup::from)
                     .map(|df| {
                         let out = PreEventsDiagnostics::new(
@@ -3465,7 +3462,7 @@ where
         &self,
         reader: &mut AnyReader_<R>,
         tot: TotType,
-        offsets: AnyNonEmptyDataOffsets<'_>,
+        offsets: &mut AnyNonEmptyDataOffsets<'_>,
         conf: &ReadDatasetConfig,
     ) -> WarningsAndIOGroupResult<
         PreDataFrameResult<Self::DfTarget>,
@@ -3497,7 +3494,7 @@ where
                 (reader, offsets),
                 tot,
                 |(r, o), t| {
-                    read_delim_with_rows(r, rs, t, &o, flag)
+                    read_delim_with_rows(r, rs, t, o, flag)
                         .map_commutative_warnings(ReadDataframeWarning::from)
                         .map_pure_errors(ReadDelimAsciiError::from)
                         .map_pure_errors(ReadAsciiError::from)
@@ -3508,7 +3505,7 @@ where
                         })
                 },
                 |(r, o)| {
-                    read_delim_without_rows(r, rs, &o)
+                    read_delim_without_rows(r, rs, o)
                         .map_err(|e| {
                             e.fmap_once(ReadDelimAsciiError::from)
                                 .fmap_once(ReadAsciiError::from)
@@ -3864,7 +3861,7 @@ trait DataSchemaReadFixed {
     fn read_fixed_df<R: Read + Seek>(
         &self,
         reader: &mut AnyReader_<R>,
-        start_pos: u64,
+        offsets: &AnyNonEmptyDataOffsets<'_>,
         nrows: usize,
         conf: &ReadDatasetConfig,
     ) -> IOResult<Self::DfTarget, ReadDataframeError>;
@@ -3883,14 +3880,14 @@ where
     fn read_fixed_df<R: Read + Seek>(
         &self,
         reader: &mut AnyReader_<R>,
-        start_pos: u64,
+        offsets: &AnyNonEmptyDataOffsets<'_>,
         nrows: usize,
         conf: &ReadDatasetConfig,
     ) -> IOResult<Self::DfTarget, ReadDataframeError> {
         let ncols = self.columns().len();
         let columns =
             self.byteord
-                .read_matrix(reader, start_pos, nrows, ncols, conf.row_buffer_size)?;
+                .read_matrix(reader, offsets, nrows, ncols, conf.row_buffer_size)?;
         let data = columns
             .into_iter()
             .map(InternalSeries::from)
@@ -3918,13 +3915,13 @@ impl<M, const ORD: bool> DataSchemaReadFixed
     fn read_fixed_df<R: Read + Seek>(
         &self,
         reader: &mut AnyReader_<R>,
-        start_pos: u64,
+        offsets: &AnyNonEmptyDataOffsets<'_>,
         nrows: usize,
         conf: &ReadDatasetConfig,
     ) -> IOResult<Self::DfTarget, ReadDataframeError> {
         let columns = read_char_matrix(
             reader,
-            start_pos,
+            offsets,
             nrows,
             &self.container,
             conf.row_buffer_size,
@@ -3950,13 +3947,12 @@ impl<M> DataSchemaReadFixed for Layout<Vec<VariableBitmask>, VecFamily, UvarCol,
     fn read_fixed_df<R: Read + Seek>(
         &self,
         reader: &mut AnyReader_<R>,
-        start_pos: u64,
+        offsets: &AnyNonEmptyDataOffsets<'_>,
         nrows: usize,
         conf: &ReadDatasetConfig,
     ) -> IOResult<Self::DfTarget, ReadDataframeError> {
         let rs = conf.row_buffer_size;
-        let columns =
-            read_any_uint_df(reader, start_pos, nrows, &self.container, self.byteord, rs)?;
+        let columns = read_any_uint_df(reader, offsets, nrows, &self.container, self.byteord, rs)?;
         let data = columns.into_iter().map(VariableUintSeries::from);
         let df = DataFrame::new_unchecked(data);
         Ok(Layout::new(df, self.byteord))
@@ -3973,7 +3969,7 @@ impl<M> DataSchemaReadFixed for Layout<Vec<MixedRange>, VecFamily, MixedCol, End
     fn read_fixed_df<R: Read + Seek>(
         &self,
         reader: &mut AnyReader_<R>,
-        start_pos: u64,
+        offsets: &AnyNonEmptyDataOffsets<'_>,
         nrows: usize,
         conf: &ReadDatasetConfig,
     ) -> IOResult<Self::DfTarget, ReadDataframeError> {
@@ -3982,7 +3978,7 @@ impl<M> DataSchemaReadFixed for Layout<Vec<MixedRange>, VecFamily, MixedCol, End
         let rs = conf.row_buffer_size;
 
         let columns = if let Some(ret) =
-            try_read_single::<R, _, F32Range>(reader, start_pos, cs, nrows, en, rs)?
+            try_read_single::<R, _, F32Range>(reader, offsets, cs, nrows, en, rs)?
         {
             // If the types are all the same width (but not necessary the same
             // type), we can "cheat" and read the layout all as one type and
@@ -3992,12 +3988,12 @@ impl<M> DataSchemaReadFixed for Layout<Vec<MixedRange>, VecFamily, MixedCol, End
             // This is for 32-bit float+int
             ret
         } else if let Some(ret) =
-            try_read_single::<R, _, F64Range>(reader, start_pos, cs, nrows, en, rs)?
+            try_read_single::<R, _, F64Range>(reader, offsets, cs, nrows, en, rs)?
         {
             // ditto 64-bit
             ret
         } else {
-            read_mixed_df(reader, start_pos, nrows, &self.container, self.byteord, rs).map_err(
+            read_mixed_df(reader, offsets, nrows, &self.container, self.byteord, rs).map_err(
                 |e| {
                     e.fmap_once(ReadFixedAsciiError::from)
                         .fmap_once(ReadAsciiError::from)
@@ -4051,7 +4047,7 @@ impl_single_width_range!(Any8ByteRange, f64, F64, Uint64);
 /// Try to read DATA using multiple types with a single width.
 fn try_read_single<R, W, C>(
     reader: &mut AnyReader_<R>,
-    start_pos: u64,
+    offsets: &AnyNonEmptyDataOffsets<'_>,
     ranges: &[MixedRange],
     nrows: usize,
     endian: Endian,
@@ -4073,7 +4069,7 @@ where
     {
         let ncols = cs.len();
         let columns =
-            ByteOrderIO::<C>::read_matrix(&endian, reader, start_pos, nrows, ncols, buffer_nbytes)?;
+            ByteOrderIO::<C>::read_matrix(&endian, reader, offsets, nrows, ncols, buffer_nbytes)?;
         let ret = columns
             .into_iter()
             .zip(cs)
@@ -4091,7 +4087,7 @@ pub(crate) type DstIndex = usize;
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn read_columns<C, Rng, E, Fr, Fw, Fc, R>(
     reader: &mut AnyReader_<R>,
-    start_pos: u64,
+    offsets: &AnyNonEmptyDataOffsets<'_>,
     nrows: usize,
     ranges: &[Rng],
     fread: Fr,
@@ -4106,14 +4102,14 @@ where
     Fc: Fn(&Rng, NonZeroUsize) -> C,
 {
     if let Some((rs, nrows_)) = NESlice::try_from_slice(ranges).zip(NonZeroUsize::new(nrows)) {
-        reader.at_pos(
+        reader.at_offsets(
             (fread, fwidth, fcol),
-            start_pos,
-            |r, (fread_, fwidth_, fcol_)| {
+            offsets,
+            |r, _, (fread_, fwidth_, fcol_)| {
                 read_columns_buffered(r, nrows_, rs, fread_, fwidth_, fcol_, buffer_nbytes)
             },
-            |r, p0, (fread_, fwidth_, fcol_)| {
-                read_columns_mmap(r, p0, nrows_, rs, fread_, fwidth_, fcol_, buffer_nbytes)
+            |bytes, (fread_, fwidth_, fcol_)| {
+                read_columns_mmap(bytes, nrows_, rs, fread_, fwidth_, fcol_, buffer_nbytes)
                     .map_err(ImpureError::Pure)
             },
         )
@@ -4176,8 +4172,7 @@ where
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn read_columns_mmap<C, Rng, E, Fr, Fw, Fc>(
-    mmap: &Mmap,
-    start_pos: usize,
+    bytes: &[u8],
     nrows: NonZeroUsize,
     ranges: &NESlice<Rng>,
     mut fread: Fr,
@@ -4195,8 +4190,7 @@ where
 
     let dims = buffer_nbytes.var_width_dims(nrows, row_nbytes);
 
-    let buffer = &mmap[start_pos..start_pos + row_nbytes.get() * nrows.get()];
-    let mut it = buffer.chunks_exact(dims.nbytes_divisible.get());
+    let mut it = bytes.chunks_exact(dims.nbytes_divisible.get());
 
     let mut dst_start_row = 0;
     for local_buffer in it.by_ref() {
@@ -4251,14 +4245,14 @@ where
 /// Read a matrix where input bytes characters to be read as u64
 pub(crate) fn read_char_matrix<R: Read + Seek>(
     reader: &mut AnyReader_<R>,
-    start_pos: u64,
+    offsets: &AnyNonEmptyDataOffsets<'_>,
     nrows: usize,
     ranges: &[FixedAsciiRange],
     buffer_nbytes: RowBufferSize,
 ) -> IOResult<Vec<RangedVec<FixedAsciiRange, u64>>, AsciiNumToUintError> {
     read_columns(
         reader,
-        start_pos,
+        offsets,
         nrows,
         ranges,
         |dst: &mut RangedVec<FixedAsciiRange, _>, dst_index, src, src_index| {
@@ -4276,7 +4270,7 @@ pub(crate) fn read_char_matrix<R: Read + Seek>(
 /// Read a dataframe of unsigned integers with different widths
 pub(crate) fn read_any_uint_df<R: Read + Seek>(
     reader: &mut AnyReader_<R>,
-    start_pos: u64,
+    offsets: &AnyNonEmptyDataOffsets<'_>,
     nrows: usize,
     ranges: &[VariableBitmask],
     endian: Endian,
@@ -4287,7 +4281,7 @@ pub(crate) fn read_any_uint_df<R: Read + Seek>(
     let res = match endian {
         Endian::Big => read_columns(
             reader,
-            start_pos,
+            offsets,
             nrows,
             ranges,
             |dst, dst_index, src, src_index| {
@@ -4300,7 +4294,7 @@ pub(crate) fn read_any_uint_df<R: Read + Seek>(
         ),
         Endian::Little => read_columns(
             reader,
-            start_pos,
+            offsets,
             nrows,
             ranges,
             |dst, dst_index, src, src_index| {
@@ -4321,7 +4315,7 @@ pub(crate) fn read_any_uint_df<R: Read + Seek>(
 /// Read a dataframe of any mix of column types
 pub(crate) fn read_mixed_df<R: Read + Seek>(
     reader: &mut AnyReader_<R>,
-    start_pos: u64,
+    offsets: &AnyNonEmptyDataOffsets<'_>,
     nrows: usize,
     ranges: &[MixedRange],
     endian: Endian,
@@ -4338,7 +4332,7 @@ pub(crate) fn read_mixed_df<R: Read + Seek>(
     match endian {
         Endian::Big => read_columns(
             reader,
-            start_pos,
+            offsets,
             nrows,
             ranges,
             AnyDatatype::read_be,
@@ -4348,7 +4342,7 @@ pub(crate) fn read_mixed_df<R: Read + Seek>(
         ),
         Endian::Little => read_columns(
             reader,
-            start_pos,
+            offsets,
             nrows,
             ranges,
             AnyDatatype::read_le,
@@ -8388,7 +8382,7 @@ where
     fn read_matrix<R: Read + Seek>(
         &self,
         reader: &mut AnyReader_<R>,
-        start_pos: u64,
+        offsets: &AnyNonEmptyDataOffsets<'_>,
         nrows: usize,
         ncols: usize,
         buffer_nbytes: RowBufferSize,
@@ -8409,12 +8403,12 @@ macro_rules! impl_byte_layout_io {
             fn read_matrix<R: Read + Seek>(
                 &self,
                 reader: &mut AnyReader_<R>,
-                start_pos: u64,
+                offsets: &AnyNonEmptyDataOffsets<'_>,
                 nrows: usize,
                 ncols: usize,
                 buffer_nbytes: RowBufferSize,
             ) -> io::Result<Vec<Vec<<$inner as ColumnHasNativeType>::Native>>> {
-                $read_fun(reader, start_pos, nrows, ncols, *self, buffer_nbytes)
+                $read_fun(reader, offsets, nrows, ncols, *self, buffer_nbytes)
             }
 
             fn write_matrix<W: Write>(
@@ -8473,7 +8467,7 @@ impl_endian_layout_io!(F64Range);
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn read_matrix<const LEN: usize, T, F, R>(
     reader: &mut AnyReader_<R>,
-    start_pos: u64,
+    offsets: &AnyNonEmptyDataOffsets<'_>,
     nrows: usize,
     ncols: usize,
     byte_swap: F,
@@ -8486,13 +8480,13 @@ where
 {
     if let Some((nrows_, ncols_)) = NonZeroUsize::new(nrows).zip(NonZeroUsize::new(ncols)) {
         let fbuf =
-            |r, byte_swap_| read_matrix_buffered(r, nrows_, ncols_, byte_swap_, buffer_nbytes);
-        let fmap = |r, p0, byte_swap_| {
-            let cols = read_matrix_mmap(r, p0, nrows_, ncols_, byte_swap_, buffer_nbytes);
+            |r, _, byte_swap_| read_matrix_buffered(r, nrows_, ncols_, byte_swap_, buffer_nbytes);
+        let fmap = |bytes, byte_swap_| {
+            let cols = read_matrix_mmap(bytes, nrows_, ncols_, byte_swap_, buffer_nbytes);
             Ok(cols)
         };
 
-        reader.at_pos(byte_swap, start_pos, fbuf, fmap)
+        reader.at_offsets(byte_swap, offsets, fbuf, fmap)
     } else {
         Ok(vec![])
     }
@@ -8549,8 +8543,7 @@ where
 
 /// Read stream of bytes using buffer where each value is the same type
 pub(crate) fn read_matrix_mmap<const LEN: usize, T, F>(
-    mmap: &Mmap,
-    start_pos: usize,
+    bytes: &[u8],
     nrows: NonZeroUsize,
     ncols: NonZeroUsize,
     byte_swap: F,
@@ -8568,10 +8561,9 @@ where
 
     let dims = buffer_nbytes.matrix_dims::<LEN>(nrows, ncols);
 
-    let buffer = &mmap[start_pos..start_pos + nrows.get() * dims.row_nbytes.get()];
-    // SAFETY: the length of the buffer is a product of LEN, therefore it is
-    // evenly divisible by LEN
-    let buffered_values = unsafe { buffer.as_chunks_unchecked::<LEN>() };
+    assert!(bytes.len().is_multiple_of(LEN), "slice not multiple of LEN");
+    // SAFETY: this is checked in above assertion
+    let buffered_values = unsafe { bytes.as_chunks_unchecked::<LEN>() };
     let mut it = buffered_values.chunks_exact(dims.nvalues_divisible.get());
 
     let mut start_row = 0;
@@ -8639,7 +8631,7 @@ fn read_row_buffer<const LEN: usize, T, F>(
 /// Read a matrix where type is an aligned big or little endian value.
 pub(crate) fn read_endian_matrix<const LEN: usize, T, R>(
     reader: &mut AnyReader_<R>,
-    start_pos: u64,
+    offsets: &AnyNonEmptyDataOffsets<'_>,
     nrows: usize,
     ncols: usize,
     endian: Endian,
@@ -8651,8 +8643,8 @@ where
 {
     let be_swap = |buf: &mut [u8; LEN]| buf.reverse();
     match endian {
-        Endian::Big => read_matrix(reader, start_pos, nrows, ncols, be_swap, buffer_nbytes),
-        Endian::Little => read_matrix(reader, start_pos, nrows, ncols, |_| {}, buffer_nbytes),
+        Endian::Big => read_matrix(reader, offsets, nrows, ncols, be_swap, buffer_nbytes),
+        Endian::Little => read_matrix(reader, offsets, nrows, ncols, |_| {}, buffer_nbytes),
     }
 }
 
@@ -8660,7 +8652,7 @@ where
 #[allow(clippy::needless_pass_by_value)]
 pub(crate) fn read_ordered_matrix<R, T, const LEN: usize>(
     reader: &mut AnyReader_<R>,
-    start_pos: u64,
+    offsets: &AnyNonEmptyDataOffsets<'_>,
     nrows: usize,
     ncols: usize,
     s: ArrayByteOrd<LEN>,
@@ -8676,10 +8668,10 @@ where
     ArrayByteOrd<LEN>: AsRef<T::ByteOrd>,
 {
     if let Some(e) = s.as_endian() {
-        read_endian_matrix(reader, start_pos, nrows, ncols, e, buffer_nbytes)
+        read_endian_matrix(reader, offsets, nrows, ncols, e, buffer_nbytes)
     } else {
         let ord_swap = |buf: &mut [u8; LEN]| T::ordered_to_le(buf, s.as_ref());
-        read_matrix(reader, start_pos, nrows, ncols, ord_swap, buffer_nbytes)
+        read_matrix(reader, offsets, nrows, ncols, ord_swap, buffer_nbytes)
     }
 }
 
@@ -9348,7 +9340,7 @@ impl<C, F, I, L, M, const ORD: bool> Layout<C, F, I, L, M, ORD> {
     #[allow(clippy::trivially_copy_pass_by_ref)]
     fn compute_nrows<X>(
         &self,
-        offsets: AnyNonEmptyDataOffsets<'_>,
+        offsets: &mut AnyNonEmptyDataOffsets<'_>,
         conf: &ReadDatasetConfig,
     ) -> WarningOrErrorResult<ComputedRowsResult, (), UnevenEventWidthError, EventWidthError>
     where
@@ -9368,7 +9360,9 @@ impl<C, F, I, L, M, const ORD: bool> Layout<C, F, I, L, M, ORD> {
             // NOTE this is a mutable reference to the data offsets so this
             // will mutate the source offsets despite not returning anything
             // new (quite non-obvious)
-            if offsets.truncate(remainder, limit.0).is_ok() {
+            //
+            // TODO should this return an error if truncation fails?
+            if offsets.truncate(remainder, limit.0).is_some() {
                 return LogResult::new_ok(out);
             }
             let is_ok = remainder == 0;
@@ -10562,8 +10556,8 @@ mod tests {
     {
         let mut reader = AnyReader_::open_bytes(data, mmap).unwrap();
         let mut offsets = Offsets::new_dummy(data.len().usize_to_u64());
-        let data_offsets = offsets.as_nonempty_mut().expect("data input is non-empty");
-        schema.read_df_inner(&mut reader, tot, data_offsets, conf)
+        let mut data_offsets = offsets.as_nonempty_mut().expect("data input is non-empty");
+        schema.read_df_inner(&mut reader, tot, &mut data_offsets, conf)
     }
 
     // delim ASCII tests

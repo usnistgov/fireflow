@@ -1427,7 +1427,7 @@ impl HeaderAndSuppOffsets {
     where
         I: HasRegion + AreNamedOffsets<TextOffsetsName, Params = ()> + IsDataOrAnalysis,
     {
-        if let Some(this_ne) = offsets.as_nonempty_mut() {
+        if let Some(mut this_ne) = offsets.as_nonempty_mut() {
             // Check for overlap with STEXT offsets. This offset pair should not
             // be modified since it has already been read. Therefore, only
             // change the offsets of the new pair if its ending offset is within
@@ -2556,7 +2556,7 @@ impl SuppTEXTOffsetsOutput {
         let validate_offsets =
             |hdr: &mut Header, mut final_supp: SupplementalTextOffsets, orig_supp, other_index| {
                 let overlap_limit = oconf.overlap_correction_limit;
-                let overflow_res = if let Some(ne) = final_supp.as_nonempty_mut() {
+                let overflow_res = if let Some(mut ne) = final_supp.as_nonempty_mut() {
                     ne.truncate_dataset_len((), reader, conf)
                         .map_err(STextOffsetsError::from)
                         .into_log()

@@ -1091,7 +1091,7 @@ where
                 .map_err(ReqOffsetsError::Segment);
             match offsets_res {
                 Ok(mut offsets) => {
-                    let overflow_res = if let Some(ne) = offsets.as_nonempty_mut() {
+                    let overflow_res = if let Some(mut ne) = offsets.as_nonempty_mut() {
                         ne.truncate_dataset_len((), reader, conf)
                             .map_err(ReqOffsetsWithDefaultErrorInner::from)
                             .into_deferred_switchable3(missing_flag)
@@ -1365,7 +1365,7 @@ where
                 .map_err(OptOffsetsError::Segment);
             match offsets_res {
                 Ok(mut offsets) => {
-                    let overflow_res = if let Some(ne) = offsets.as_nonempty_mut() {
+                    let overflow_res = if let Some(mut ne) = offsets.as_nonempty_mut() {
                         ne.truncate_dataset_len((), reader, conf)
                             .map_err(OptOffsetsWithDefaultWarning::from)
                             .into_deferred_switchable3(drop_flag)
@@ -1962,7 +1962,7 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
     /// this offset. In other words, the offsets must be sorted before calling
     /// this.
     pub(crate) fn tail_overlap_pair_and_truncate<P, N0, N1>(
-        self,
+        &mut self,
         other: &P,
         limit: u64,
         args0: I::Params,
@@ -1981,17 +1981,14 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
         let truncated_len = self.tail_overlap_offset(other.begin())?;
         let named1 = other.as_named1();
         let n0 = self.segname(args0);
-        let ret = match self.truncate(truncated_len.get(), limit) {
-            Ok(new_pair) => {
-                let named0 = NamedOffsets::new(n0, new_pair);
-                let overlap = OffsetsOverlap::new(named0, named1, truncated_len);
-                OverlapResult::new(overlap, true)
-            }
-            Err(old) => {
-                let named0 = NamedOffsets::new(n0, old.as_offset_pair());
-                let overlap = OffsetsOverlap::new(named0, named1, truncated_len);
-                OverlapResult::new(overlap, false)
-            }
+        let ret = if let Some(new_pair) = self.truncate(truncated_len.get(), limit) {
+            let named0 = NamedOffsets::new(n0, new_pair);
+            let overlap = OffsetsOverlap::new(named0, named1, truncated_len);
+            OverlapResult::new(overlap, true)
+        } else {
+            let named0 = NamedOffsets::new(n0, self.as_offset_pair());
+            let overlap = OffsetsOverlap::new(named0, named1, truncated_len);
+            OverlapResult::new(overlap, false)
         };
         Some(ret)
     }
@@ -2001,7 +1998,7 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
     /// Return amount truncated for each offset pair or error if truncation
     /// amount is beyond limit.
     pub(crate) fn truncate_dataset_len<C, N>(
-        self,
+        &mut self,
         args: I::Params,
         reader: &TEXTReader,
         conf: &C,
@@ -2032,7 +2029,7 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
     }
 
     pub(crate) fn tail_overlap_offset_and_truncate<N>(
-        self,
+        &mut self,
         other: u64,
         limit: u64,
         args: I::Params,
@@ -2042,15 +2039,12 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
     {
         let truncated_len = self.tail_overlap_offset(other)?;
         let name = self.segname(args);
-        let ret = match self.truncate(truncated_len.get(), limit) {
-            Ok(new_pair) => {
-                let named = NamedOffsets::new(name, new_pair);
-                OverflowResult::new(named, truncated_len, true)
-            }
-            Err(old) => {
-                let named = NamedOffsets::new(name, old.as_offset_pair());
-                OverflowResult::new(named, truncated_len, false)
-            }
+        let ret = if let Some(new_pair) = self.truncate(truncated_len.get(), limit) {
+            let named = NamedOffsets::new(name, new_pair);
+            OverflowResult::new(named, truncated_len, true)
+        } else {
+            let named = NamedOffsets::new(name, self.as_offset_pair());
+            OverflowResult::new(named, truncated_len, false)
         };
         Some(ret)
     }
@@ -2059,10 +2053,10 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
     ///
     /// Will ensure that the truncated length won't be more than `limit`.
     ///
-    /// Return new (possibly empty) pair if successful, otherwise `self`
-    /// unchanged if requested truncation is larger than limit or is larger than
+    /// Return new (possibly empty) pair if successful, otherwise `None` if
+    ///  requested truncation is larger than limit or is larger than
     /// the offset pair.
-    pub(crate) fn truncate(self, n: u64, limit: u64) -> Result<ByteOffsets, Self> {
+    pub(crate) fn truncate(&mut self, n: u64, limit: u64) -> Option<ByteOffsets> {
         let InnerOffsets::NonEmpty(mut ne) = mem::take(&mut self.0.inner) else {
             panic!("offsets should always be non-empty in this struct")
         };
@@ -2077,12 +2071,12 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
             } else {
                 ByteOffsets::new_empty(ne.begin())
             };
-            return Ok(new_pair);
+            return Some(new_pair);
         }
         // Amount to truncate is larger than offset pair length or exceeds
         // allowed limit, return unchanged
         self.0.inner = InnerOffsets::NonEmpty(ne);
-        Err(self)
+        None
     }
 
     fn inner(&self) -> &NonEmptyOffsetsInner {

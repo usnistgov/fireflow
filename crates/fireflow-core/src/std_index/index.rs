@@ -910,33 +910,42 @@ impl IndexSizes {
     where
         V: AsRef<NEStr>,
     {
+        let inc = |x: &mut usize| {
+            *x = (*x)
+                .checked_add(1)
+                .expect("this is bounded by the length of the input slice");
+        };
+
         let mut sizes = Self::default();
 
+        // TODO fix unchecked math: the + n_bytes could in theory overflow if
+        // TEXT is >4G and this is compiled for 32-bit platforms.
         for (k, v) in pairs {
             let n_bytes = v.as_ref().as_ne_bytes().len().get();
             match &k.0 {
+                // Put first since Pn* keywords are likely the most numerous
+                RawStdKey::Meas(_) => {
+                    inc(&mut sizes.meas_size.n_offsets);
+                    sizes.meas_size.n_bytes += n_bytes;
+                }
                 RawStdKey::Root(_) => {
                     sizes.root_n_bytes += n_bytes;
                 }
-                RawStdKey::Meas(_) => {
-                    sizes.meas_size.n_offsets += 1;
-                    sizes.meas_size.n_bytes += n_bytes;
-                }
                 RawStdKey::Gate(_) => {
-                    sizes.gate_size.n_offsets += 1;
+                    inc(&mut sizes.gate_size.n_offsets);
                     sizes.gate_size.n_bytes += n_bytes;
                 }
                 RawStdKey::Region(_) => {
-                    sizes.region_size.n_offsets += 1;
+                    inc(&mut sizes.region_size.n_offsets);
                     sizes.region_size.n_bytes += n_bytes;
                 }
                 RawStdKey::CsvFlag(_) => {
-                    sizes.csv_flag_size.n_offsets += 1;
+                    inc(&mut sizes.csv_flag_size.n_offsets);
                     sizes.csv_flag_size.n_bytes += n_bytes;
                 }
                 RawStdKey::Dfc(_) => {
+                    inc(&mut sizes.dfc_size);
                     sizes.dfc_n_bytes += n_bytes;
-                    sizes.dfc_size += 1;
                 }
             }
         }

@@ -2246,7 +2246,7 @@ impl OtherOffsets20 {
         // Make the buffer of valid bytes from which offsets can be parsed.
         // This buffer is guaranteed to have:
         // * only space, null, minus, and digits
-        // * a space at the end
+        // * a digit as the last character
         // * minus signs that always have digits after them
         let valid_buf = NESlice::try_from_slice(&buf[..=last_digit_pos]).unwrap();
         let valid_chartypes = NESlice::try_from_slice(&chartypes[..=last_digit_pos]).unwrap();
@@ -2396,23 +2396,10 @@ impl OtherOffsets20 {
         // A valid offset has 0 or more null characters followed by 0 or 1 minus
         // character followed by at least one digit and nothing else after.
         let is_offset = |bs: &[OffsetCharType]| {
-            if let Some(non_null_pos) = bs.iter().position(|&x| x != OffsetCharType::Null) {
-                let first_digit = if bs[non_null_pos] == OffsetCharType::Minus {
-                    non_null_pos + 1
-                } else {
-                    non_null_pos
-                };
-                let digits = &bs[first_digit..];
-                if digits.is_empty() {
-                    false
-                } else {
-                    bs[first_digit..]
-                        .iter()
-                        .all(|&x| x == OffsetCharType::Digit)
-                }
-            } else {
-                false
-            }
+            let mut it = bs.iter();
+            let has_minus_or_first_digit =
+                it.by_ref().find(|&&x| x != OffsetCharType::Null).is_some();
+            has_minus_or_first_digit && it.all(|&x| x == OffsetCharType::Digit)
         };
 
         let n = xs.len().get();

@@ -373,19 +373,24 @@ pub fn fcs_write_datasets(
     StdWriterError,
     WriteDatasetSummary,
 > {
-    let n = cores.len();
-    let mut results = vec![];
-    for (i, c) in cores.iter().enumerate() {
-        let appendable = AppendableFlag::from(i + 1 < n);
-        let append = AppendFlag(i > 0);
+    let go = |c: &AnyCoreDataset, is_first: bool, is_last: bool| {
+        let appendable = AppendableFlag(!is_last);
+        let append = AppendFlag(!is_first);
         let multi = WriteMultiConfig::new(appendable, append);
         let sconf = WriteMultiDatasetConfig::new(*conf, multi);
-        let succ = split_log!(c.write_dataset(path, &sconf));
-        results.push(succ);
-    }
-    let mut it = results.into_iter();
-    if let Some(r0) = it.by_ref().next() {
-        let ret = it.fold(r0, |acc, r| acc.lift_f2_once(r, |_, nd| nd));
+        c.write_dataset(path, &sconf)
+    };
+
+    if let Some((c0, rest)) = cores.split_first() {
+        let mut ret = split_log!(go(c0, true, rest.is_empty()));
+        if let Some((cf, cs)) = rest.split_last() {
+            for c in cs {
+                let next = split_log!(go(c, false, false));
+                ret = ret.lift_f2_once(next, |_, nd| nd);
+            }
+            let next = split_log!(go(cf, false, true));
+            ret = ret.lift_f2_once(next, |_, nd| nd);
+        }
         LogResult::Succ(ret.fmap_once(Some))
     } else {
         LogResult::new_ok_default()

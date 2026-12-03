@@ -6381,7 +6381,7 @@ pub fn impl_new_ordered_float_data_schema(input: TokenStream) -> TokenStream {
     let path = parsed.named_path.path;
     let name = parsed.named_path.name;
     let nbytes = parsed.nbytes;
-    let nbits = nbytes * 8;
+    let nbits = nbytes.checked_mul(8).unwrap();
     let bare_path = path_strip_args(path.clone());
     let dt = if nbytes == 4 { "F" } else { "D" };
 
@@ -6430,7 +6430,7 @@ pub fn impl_new_endian_float_data_schema(input: TokenStream) -> TokenStream {
     let path = parsed.named_path.path;
     let name = parsed.named_path.name;
     let nbytes = parsed.nbytes;
-    let nbits = nbytes * 8;
+    let nbits = nbytes.checked_mul(8).unwrap();
     let bare_path = path_strip_args(path.clone());
     let dt = if nbytes == 4 { "F" } else { "D" };
 
@@ -8114,7 +8114,7 @@ impl ExcNameMod {
         match self {
             Self::NoMod => s.to_owned(),
             Self::Field(fs, i) => {
-                let xs: Vec<_> = fs.into_iter().map(|x| x + 1).collect();
+                let xs: Vec<_> = fs.into_iter().map(|x| x.checked_add(1).unwrap()).collect();
                 let x = fmt_comma_sep_list(&xs[..], "or");
                 format!("field {x} in {}", i.fmt(s))
             }
@@ -8891,7 +8891,7 @@ impl<T> PyLiteral<T> {
         let x = if let Some(i) = self.default_index.as_ref()
             && *i > 0
         {
-            &self.tail[*i - 1]
+            &self.tail[(*i).checked_sub(1).unwrap()]
         } else {
             &self.head
         };
@@ -9521,11 +9521,11 @@ impl<E: From<PyException>> PyAlias<E> {
     }
 
     fn new_float_range(nbytes: usize) -> Self {
-        let i = format_ident!("F{:02}Range", nbytes * 8);
+        let i = format_ident!("F{:02}Range", nbytes.checked_mul(8).unwrap());
         let msg = format!(
             "if {ARG_TOKEN} is {NAN}, {INF}, {NEG_INF}, \
              or outside the bounds of a {}-bit float",
-            nbytes * 8,
+            nbytes.checked_mul(8).unwrap(),
         );
         let e = PyException::new_invalid_keyword().desc(msg);
         let path = parse_quote!(fireflow_core::data::#i);
@@ -12733,12 +12733,12 @@ fn fmt_hanging_indent(width: usize, indent: usize, s: &str) -> String {
     let i = " ".repeat(indent);
     let xs = s.split_whitespace().filter(|x| !x.is_empty());
     let mut is_first = true;
-    let mut line_len = 0;
+    let mut line_len = 0_usize;
     let mut tmp = vec![]; // buffer for current line
     let mut zs = vec![]; // buffer for indented lines
     for x in xs {
         // add length of word (without next space)
-        line_len += x.len();
+        line_len = line_len.checked_add(x.len()).unwrap();
         // If length exceeds target width, reset length, join line buffer with
         // spaces, collect line in final line buffer, then make new line buffer
         // and initialize with a hanging indent. This will only happen if we hit
@@ -12753,11 +12753,11 @@ fn fmt_hanging_indent(width: usize, indent: usize, s: &str) -> String {
             let new = tmp.iter().join(" ");
             let new_indent = if is_first { new } else { format!("{i}{new}") };
             zs.push(new_indent);
-            line_len = x.len() + indent;
+            line_len = x.len().checked_add(indent).unwrap();
             is_first = false;
             tmp.clear();
         } else {
-            line_len += 1;
+            line_len = line_len.checked_add(1).unwrap();
         }
         tmp.push(x);
     }
@@ -12774,7 +12774,7 @@ fn fmt_comma_sep_list<X: fmt::Display>(xs: &[X], conj: &str) -> String {
         Ordering::Equal => xs.iter().join(&format!(" {conj} ")),
         Ordering::Greater => {
             let mut it = xs.iter();
-            let x0 = it.by_ref().take(n - 1).join(", ");
+            let x0 = it.by_ref().take(n.checked_sub(1).unwrap()).join(", ");
             let c = format!(", {conj} ");
             once(x0).chain(it.map(ToString::to_string)).join(&c)
         }
@@ -12802,7 +12802,7 @@ fn unwrap_generic<'a>(name: &str, ty: &'a Path) -> (&'a Path, bool) {
 
 fn split_ident_version(name: &Ident) -> (String, Version) {
     let n = name.to_string();
-    let (ret, v) = n.split_at(n.len() - 3);
+    let (ret, v) = n.split_at(n.len().checked_sub(3).unwrap());
     let version = Version::from_short_underscore(v).expect("version should be like 'X_Y'");
     (ret.into(), version)
 }

@@ -2402,7 +2402,8 @@ impl GatingToken {
                 acc.push(Self::LParen);
             }
             // figure out what is in the middle (if anything) and push
-            let mid = &bs[lparens..bs.len() - rparens];
+            let end = bs.len().checked_sub(rparens).unwrap();
+            let mid = &bs[lparens..end];
             if mid == b"NOT" {
                 acc.push(Self::Not);
             } else if mid == b"AND" {
@@ -2434,8 +2435,9 @@ impl GatingToken {
             match t {
                 Self::LParen => {
                     if let Some(i) = Self::find_closing_paren(ts) {
-                        let inner = Self::match_expression(&ts[..i])?;
-                        Self::extend_expression(inner, &ts[i + 1..])
+                        let (left, right) = ts.split_at(i);
+                        let inner = Self::match_expression(left)?;
+                        Self::extend_expression(inner, &right[1..])
                     } else {
                         Err(GatingError::MissingParen)
                     }
@@ -2453,14 +2455,18 @@ impl GatingToken {
         let mut depth = 0_usize;
         for (i, t) in tokens.iter().enumerate() {
             match t {
+                Self::LParen => {
+                    depth = depth
+                        .checked_add(1)
+                        .expect("this is bounded by length of input which is usize");
+                }
                 Self::RParen => {
-                    if depth > 0 {
-                        depth -= 1;
+                    if let Some(new_depth) = depth.checked_sub(1) {
+                        depth = new_depth;
                     } else {
                         return Some(i);
                     }
                 }
-                Self::LParen => depth += 1,
                 _ => (),
             }
         }

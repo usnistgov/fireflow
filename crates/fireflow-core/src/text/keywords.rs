@@ -1360,7 +1360,10 @@ impl FromStrWith for LastModified {
                     if cc.len() == 2
                         && let Ok(tt) = cc.parse::<u32>()
                         && tt < 100
-                        && let Some(dtn) = dt.with_nanosecond(tt * 10_000_000)
+                        && let Some(dtn) = dt.with_nanosecond(
+                            tt.checked_mul(10_000_000)
+                                .expect("this will at most be 990,000,000"),
+                        )
                     {
                         Ok(Diagnosed::new(Self(dtn), None))
                     } else {
@@ -1596,26 +1599,26 @@ impl FromStrDelim for Compensation3_0 {
     fn from_iter<'a>(mut iter: impl Iterator<Item = &'a str>) -> Result<Self, Self::Err> {
         if let Some(first) = iter.next().and_then(|x| x.parse::<usize>().ok()) {
             let n = first;
-            let nn = n.checked_mul(n).ok_or(ParseCompError::Overflow)?;
+            let expected = n.checked_mul(n).ok_or(ParseCompError::Overflow)?;
             let values = iter
                 .by_ref()
-                .take(nn)
+                .take(expected)
                 .map(str::parse::<f32>)
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|_| ParseCompError::BadFloat)?;
             let remainder = iter.by_ref().count();
-            let total = values.len() + remainder;
-            if total == nn {
+            if values.len() == expected {
                 let matrix =
                     Array2::from_shape_vec((n, n), values).expect("shape is checked above");
                 Ok(Compensation::try_from(matrix)
                     .map(Self)
                     .map_err(|(e, _)| e)?)
             } else {
-                Err(ParseCompError::WrongLength {
-                    expected: nn,
-                    found: total,
-                })
+                let found = values
+                    .len()
+                    .checked_add(remainder)
+                    .expect("this is bounded by the parsed input string which is bounded by usize");
+                Err(ParseCompError::WrongLength { expected, found })
             }
         } else {
             Err(ParseCompError::BadLength)
@@ -2557,6 +2560,7 @@ impl TextRange {
     where
         T: TryFrom<Self, Error = RangeToIntError<T>> + Bounded + Copy,
     {
+        // TODO this will do weird stuff if $PnR is 0
         let (x, y) = (self - Self::from(1_u8)).into_uint_inner();
         (BitmaskValue(x), y)
     }
@@ -2923,18 +2927,21 @@ impl FromStrDelim for UnstainedCenters {
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|_| ParseUnstainedCenterError::BadFloat)?;
             let remainder = iter.by_ref().count();
-            let total = values.len() + measurements.len() + remainder;
             let expected = n
                 .checked_mul(2)
                 .ok_or(ParseUnstainedCenterError::Overflow)?;
+            let total = values
+                .len()
+                .checked_add(measurements.len())
+                .expect("this is bounded by 'expected' which is validated above");
             if total == expected {
                 let ys = measurements.into_iter().zip(values).collect();
                 Ok(Self(ys))
             } else {
-                Err(ParseUnstainedCenterError::BadLength {
-                    found: total,
-                    expected,
-                })
+                let found = total
+                    .checked_add(remainder)
+                    .expect("this is bounded by the length of the input string");
+                Err(ParseUnstainedCenterError::BadLength { found, expected })
             }
         } else {
             Err(ParseUnstainedCenterError::BadN)

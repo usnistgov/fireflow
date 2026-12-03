@@ -1,4 +1,5 @@
 use derive_more::Display;
+use itertools::Itertools as _;
 use regex::Regex;
 use thiserror::Error;
 
@@ -64,20 +65,18 @@ impl SubPattern {
             key = format!("${{{i}}}");
             blank_match(key.as_str());
         }
-        let mut ndollar: u8 = 0;
-        for c in tmp {
-            if c == b'$' {
-                ndollar += 1;
-            } else if ndollar & 1 == 1 {
+        let mut has_odd_dollars = false;
+        for (k, g) in &tmp.iter().chunk_by(|&&x| x == b'$') {
+            if k && g.count() & 1 == 1 {
+                has_odd_dollars = true;
                 break;
-            } else {
-                ndollar = 0;
             }
         }
-        if ndollar & 1 == 1 {
-            return Err(SubPatternError { from, to });
+        if has_odd_dollars {
+            Err(SubPatternError { from, to })
+        } else {
+            Ok(Self { from, to, global })
         }
-        Ok(Self { from, to, global })
     }
 
     #[must_use]

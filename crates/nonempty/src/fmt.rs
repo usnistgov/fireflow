@@ -498,7 +498,12 @@ impl<T: DisplayNE> DisplayNEInner for NEDelim<NEVec<T>> {
 
 impl DisplayNEInner for PaddedU64 {
     fn fmt_ne_inner(&self, f: &mut impl fmt::Write) -> fmt::Result {
-        let n_digits = self.value.checked_ilog10().unwrap_or_default() + 1;
+        let n_digits = self
+            .value
+            .checked_ilog10()
+            .unwrap_or_default()
+            .checked_add(1)
+            .expect("log10(u64::MAX) is 19");
         let n_pad = self.pad.saturating_sub(n_digits);
         for _ in 0..n_pad {
             f.write_char('0')?;

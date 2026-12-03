@@ -1,3 +1,5 @@
+use std::num::NonZeroUsize;
+
 use crate::config::OpticalOnlyKey;
 use crate::index::{BiMeasIndex, GateIndex, MeasIndex, RegionIndex, SubsetIndex};
 use crate::keys::DollarStdKey;
@@ -1096,19 +1098,19 @@ fn split_index_and_suffix(bytes: &[u8]) -> Option<(usize, &[u8])> {
         reason = "this will be small in all conceivable cases"
     )]
     const SAFE_DIGITS: usize = usize::MAX.ilog10() as usize;
-    let mut index = 0_usize;
     let mut it = bytes.iter();
 
     let is_digit = |x| (48..58).contains(x);
     let is_nonzero_digit = |x| (49..58).contains(x);
+    let digit_value = |x: u8| usize::try_from(char::from(x).to_digit(10).unwrap()).unwrap();
 
     // read first character, only continue if a digit 1-9 (no leading
     // zeros)
     if let Some(x) = it.by_ref().next()
         && is_nonzero_digit(x)
     {
-        index += usize::from(*x) - 48;
-        let mut k = 1;
+        let mut index = digit_value(*x);
+        let mut k = 1_usize;
         // Take up to the safe number of digits and multiply/add using unchecked
         // math for speed. (Note the -1 which is due to taking the first digit
         // above).
@@ -1117,16 +1119,20 @@ fn split_index_and_suffix(bytes: &[u8]) -> Option<(usize, &[u8])> {
             .peeking_take_while(|&z| is_digit(z))
             .take(SAFE_DIGITS - 1)
         {
-            index = 10 * index + (usize::from(*y) - 48);
-            k += 1;
+            // SAFETY: this won't overflow because we limited the number of
+            // consumed digits to be less than usize.
+            index = unsafe { index.unchecked_mul(10) };
+            // SAFETY: ditto
+            index = unsafe { index.unchecked_add(digit_value(*y)) };
+            k = k.checked_add(1).expect("this is bounded by SAFE_DIGITS");
         }
-        // We have exhausted all safe digits, use slowed checked math to ensure
+        // We have exhausted all safe digits, use slower checked math to ensure
         // we don't overflow for the last digit.
         if let Some(y) = it.by_ref().next()
             && is_digit(y)
         {
-            index = index.checked_mul(10)?.checked_add(usize::from(*y) - 48)?;
-            k += 1;
+            index = index.checked_mul(10)?.checked_add(digit_value(*y))?;
+            k = k.checked_add(1).expect("this is bounded by SAFE_DIGITS");
         }
         // If there are more digits, we have run out of space. Return none which
         // will cause this keyword to be treated as a pseudo-standard keyword
@@ -1134,8 +1140,8 @@ fn split_index_and_suffix(bytes: &[u8]) -> Option<(usize, &[u8])> {
         if it.next().is_some_and(is_digit) {
             None
         } else {
-            assert!(index > 0, "index should be greater than 0 here");
-            Some((index - 1, bytes.split_at(k).1))
+            let base0 = NonZeroUsize::new(index).expect("index should be >0").get() - 1;
+            Some((base0, bytes.split_at(k).1))
         }
     } else {
         None

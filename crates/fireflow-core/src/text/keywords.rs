@@ -3856,6 +3856,11 @@ impl KeywordOptimizer {
         gate: Option<Gate>,
         csmode: Option<CSMode>,
     ) {
+        // Use saturating add for same reasons as Self::get_score
+        let sat_inc = |x: &mut usize| {
+            *x = x.saturating_add(1);
+        };
+
         let p = par.0;
         match AnyKeywordClass::classify_keyword(key) {
             AnyKeywordClass::Root(r) => match r {
@@ -3884,65 +3889,65 @@ impl KeywordOptimizer {
                     }
                 }
                 RootKeywordClass::Timestep => {
-                    self.n_opt_min3_0 += 1;
+                    sat_inc(&mut self.n_opt_min3_0);
                 }
                 RootKeywordClass::OptGE3_1 => {
-                    self.n_opt_min3_1 += 1;
+                    sat_inc(&mut self.n_opt_min3_1);
                 }
                 RootKeywordClass::OptGE3_2 => {
-                    self.n_opt_min3_2 += 1;
+                    sat_inc(&mut self.n_opt_min3_2);
                 }
                 RootKeywordClass::OptEQ3_0or3_1 => {
-                    self.n_opt_eq3_0or3_1 += 1;
+                    sat_inc(&mut self.n_opt_eq3_0or3_1);
                 }
                 RootKeywordClass::OptLE3_1 => {
-                    self.n_opt_max3_1 += 1;
+                    sat_inc(&mut self.n_opt_max3_1);
                 }
-                RootKeywordClass::OptEQ3_0 => self.n_opt_eq3_0 += 1,
-                RootKeywordClass::OptAny => self.n_any += 1,
+                RootKeywordClass::OptEQ3_0 => sat_inc(&mut self.n_opt_eq3_0),
+                RootKeywordClass::OptAny => sat_inc(&mut self.n_any),
             },
             AnyKeywordClass::Meas(i, r) => {
                 if usize::from(i) < p {
                     match r {
                         MeasKeywordClass::OptGE3_0 => {
-                            self.n_opt_min3_0 += 1;
+                            sat_inc(&mut self.n_opt_min3_0);
                         }
                         MeasKeywordClass::OptGE3_1 => {
-                            self.n_opt_min3_1 += 1;
+                            sat_inc(&mut self.n_opt_min3_1);
                         }
                         MeasKeywordClass::OptGE3_2 => {
-                            self.n_opt_min3_2 += 1;
+                            sat_inc(&mut self.n_opt_min3_2);
                         }
                         MeasKeywordClass::Width => {
                             if let Ok(width) = Width::from_str(value.as_str()) {
                                 self.widths.insert(width);
                             }
-                            self.n_any += 1;
+                            sat_inc(&mut self.n_any);
                         }
-                        MeasKeywordClass::Scale => self.n_pne += 1,
-                        MeasKeywordClass::Shortname => self.n_pnn += 1,
+                        MeasKeywordClass::Scale => sat_inc(&mut self.n_pne),
+                        MeasKeywordClass::Shortname => sat_inc(&mut self.n_pnn),
                         MeasKeywordClass::Wavelength => {
                             // if this fails, do nothing since we would end up
                             // dropping this keyword for any version
                             if let Ok(w) = Wavelengths::from_str_delim(value, true.into()).0 {
                                 if w.0.len() > 1 {
-                                    self.n_opt_min3_1 += 1;
+                                    sat_inc(&mut self.n_opt_min3_1);
                                 } else {
-                                    self.n_any += 1;
+                                    sat_inc(&mut self.n_any);
                                 }
                             }
                         }
-                        MeasKeywordClass::OptAny => self.n_any += 1,
+                        MeasKeywordClass::OptAny => sat_inc(&mut self.n_any),
                     }
                 } else {
-                    self.n_any += 1;
+                    sat_inc(&mut self.n_any);
                 }
             }
             AnyKeywordClass::Peak(i) => {
                 if usize::from(i) < p {
-                    self.n_opt_max3_1 += 1;
+                    sat_inc(&mut self.n_opt_max3_1);
                 } else {
-                    self.n_any += 1;
+                    sat_inc(&mut self.n_any);
                 }
             }
 
@@ -3950,44 +3955,44 @@ impl KeywordOptimizer {
                 if let Some(g) = gate
                     && usize::from(i) < g.0
                 {
-                    self.n_opt_max3_1 += 1;
+                    sat_inc(&mut self.n_opt_max3_1);
                 } else {
-                    self.n_any += 1;
+                    sat_inc(&mut self.n_any);
                 }
             }
             AnyKeywordClass::CSVFlag(i) => {
                 if let Some(c) = csmode
                     && usize::from(i) < c.0
                 {
-                    self.n_opt_eq3_0or3_1 += 1;
+                    sat_inc(&mut self.n_opt_eq3_0or3_1);
                 } else {
-                    self.n_any += 1;
+                    sat_inc(&mut self.n_any);
                 }
             }
             AnyKeywordClass::Dfc(i) => {
                 if usize::from(i.i0) < p && usize::from(i.i1) < p {
-                    self.n_dfc += 1;
+                    sat_inc(&mut self.n_dfc);
                 } else {
-                    self.n_any += 1;
+                    sat_inc(&mut self.n_any);
                 }
             }
-            AnyKeywordClass::RegionWindow => self.n_any += 1,
+            AnyKeywordClass::RegionWindow => sat_inc(&mut self.n_any),
             AnyKeywordClass::RegionIndex => {
                 if RegionGateIndex2_0::from_str_delim(value, true.into())
                     .0
                     .is_ok()
                 {
-                    self.n_opt_eq2_0 += 1;
+                    sat_inc(&mut self.n_opt_eq2_0);
                 } else if RegionGateIndex3_0::from_str_delim(value, true.into())
                     .0
                     .is_ok()
                 {
-                    self.n_opt_eq3_0or3_1 += 1;
+                    sat_inc(&mut self.n_opt_eq3_0or3_1);
                 } else if RegionGateIndex3_2::from_str_delim(value, true.into())
                     .0
                     .is_ok()
                 {
-                    self.n_opt_eq3_2 += 1;
+                    sat_inc(&mut self.n_opt_eq3_2);
                 }
             }
         }

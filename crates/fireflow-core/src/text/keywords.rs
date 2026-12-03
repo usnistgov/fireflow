@@ -1462,13 +1462,10 @@ impl Compensation2_0 {
                 .map_err(|(e, m)| {
                     // Return non-zero keywords to non-standard list on failure
                     // if desired
-                    let failed_kws = m.iter().enumerate().filter_map(|(i, value)| {
+                    let failed_kws = m.indexed_iter().filter_map(|((row, col), value)| {
                         if value.is_zero() {
                             None
                         } else {
-                            let ncols = m.ncols();
-                            let row = i / ncols;
-                            let col = i % ncols;
                             let bi = BiMeasIndex::new(col.into(), row.into());
                             Some(DfcKeyMarker.to_std(&bi))
                         }
@@ -1485,15 +1482,10 @@ impl Compensation2_0 {
 
     pub fn all_keywords(&self) -> impl Iterator<Item = DfcKeyword> {
         let m = self.0.matrix();
-        m.iter().enumerate().map(|(i, &value)| {
-            let n = m.ncols();
-            let row = i / n;
-            let col = i % n;
-            DfcKeyword {
-                col: col.into(),
-                row: row.into(),
-                value: Dfc(value),
-            }
+        m.indexed_iter().map(|((row, col), &value)| DfcKeyword {
+            col: col.into(),
+            row: row.into(),
+            value: Dfc(value),
         })
     }
 

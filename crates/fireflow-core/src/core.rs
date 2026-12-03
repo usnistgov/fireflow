@@ -1183,7 +1183,8 @@ impl StdTEXTDiagnostics {
         // probably will take some time.
         let std_end = Instant::now();
         let post = std_end.duration_since1(post_start_time);
-        let read_std_ns = (post + pre).as_nanos();
+        // CONVENTION: make time wrap on overflow
+        let read_std_ns = post.as_nanos().wrapping_add(pre.as_nanos());
         let ret = Self {
             optional: extra.optional,
             hyper_par: extra.hyper_par,
@@ -7781,7 +7782,10 @@ impl DatasetDiagnostics {
 
                 let read_post_dark_ns = read_post_dark_end.duration_since1(crc_out.read_end);
 
-                let read_dark_bytes_ns = read_intra_dark_ns + read_post_dark_ns;
+                // CONVENTION: make time wrap on overflow
+                let read_dark_bytes_ns = read_intra_dark_ns
+                    .as_nanos()
+                    .wrapping_add(read_post_dark_ns.as_nanos());
 
                 let ret = Self::new(
                     events.pre.event_width,
@@ -7798,7 +7802,7 @@ impl DatasetDiagnostics {
                     timings.read_data_time.as_nanos(),
                     timings.check_ranges_time.as_nanos(),
                     timings.read_other_analysis_time.as_nanos(),
-                    read_dark_bytes_ns.as_nanos(),
+                    read_dark_bytes_ns,
                     crc_out.read_time.as_nanos(),
                     scan_next_ns.as_nanos(),
                 );

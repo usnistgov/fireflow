@@ -1,5 +1,3 @@
-use crate::num::UsizeExt as _;
-
 use derive_more::{Display, Into};
 use thiserror::Error;
 
@@ -26,7 +24,7 @@ pub struct RowBufferSize(NonZeroUsize);
 
 impl Default for RowBufferSize {
     fn default() -> Self {
-        Self(DEFAULT_ROW_BUFFER_SIZE)
+        Self::def()
     }
 }
 
@@ -125,6 +123,10 @@ impl TryFrom<NonZeroUsize> for RowBufferSize {
 }
 
 impl RowBufferSize {
+    pub const fn def() -> Self {
+        Self(DEFAULT_ROW_BUFFER_SIZE)
+    }
+
     #[must_use]
     pub const fn inner(&self) -> NonZeroUsize {
         self.0
@@ -132,7 +134,7 @@ impl RowBufferSize {
 
     #[must_use]
     pub fn rows_per_buffer(&self, row_nbytes: NonZeroUsize) -> NonZeroUsize {
-        NonZeroUsize::new(usize::from(*self).nz_div(row_nbytes)).unwrap_or(NonZeroUsize::MIN)
+        NonZeroUsize::new(usize::from(*self) / row_nbytes).unwrap_or(NonZeroUsize::MIN)
     }
 
     #[must_use]
@@ -148,7 +150,7 @@ impl RowBufferSize {
              and may be bigger than the buffer size itself; 'row_nbytes'\
              is the same type so this will never overflow",
         );
-        let remainder_nrows = nrows.get().nz_rem(rows_per_buffer);
+        let remainder_nrows = nrows.get() % rows_per_buffer;
         let remainder_nbytes = remainder_nrows
             .checked_mul(row_nbytes.get())
             .expect("this will always be less than the row buffer size");
@@ -182,7 +184,7 @@ impl RowBufferSize {
              the same argument applies except that 'ncols' will always \
              be less than 'row_nbytes' so this will never overflow",
         );
-        let remainder_nrows = nrows.get().nz_rem(rows_per_buffer);
+        let remainder_nrows = nrows.get() % rows_per_buffer;
         let remainder_nvalues = remainder_nrows
             .checked_mul(ncols.get())
             .expect("this will always be less than the row buffer size");

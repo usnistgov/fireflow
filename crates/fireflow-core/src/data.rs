@@ -9388,8 +9388,8 @@ impl<C, F, I, L, M, const ORD: bool> Layout<C, F, I, L, M, ORD> {
         let n = offsets.nbytes();
         if let Some(nzw) = NonZeroU64::new(self.event_width().usize_to_u64()) {
             let limit = conf.data_remainder_limit;
-            let total_events = n.get().nz_div(nzw);
-            let remainder = n.get().nz_rem(nzw);
+            let total_events = n.get() / nzw;
+            let remainder = n.get() % nzw;
             let out = ComputedRowsResult::new(total_events, nzw, remainder);
             // If within remainder limit, truncate offset and return without
             // error

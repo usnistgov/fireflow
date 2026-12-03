@@ -18,14 +18,6 @@ pub trait U64Ext: Sized {
         let x = self.into_u64();
         usize::try_from(x).unwrap_or_else(|_| panic!("could not convert {x} to usize"))
     }
-
-    fn nz_div(self, d: NonZeroU64) -> u64 {
-        self.into_u64().checked_div(d.get()).unwrap()
-    }
-
-    fn nz_rem(self, d: NonZeroU64) -> u64 {
-        self.into_u64().checked_rem(d.get()).unwrap()
-    }
 }
 
 pub trait NonZeroU64Ext: Sized {
@@ -44,14 +36,6 @@ pub trait UsizeExt: Sized {
     fn usize_to_u64(self) -> u64 {
         let x = self.into_usize();
         u64::try_from(x).unwrap_or_else(|_| panic!("could not convert {x} to u64"))
-    }
-
-    fn nz_div(self, d: NonZeroUsize) -> usize {
-        self.into_usize().checked_div(d.get()).unwrap()
-    }
-
-    fn nz_rem(self, d: NonZeroUsize) -> usize {
-        self.into_usize().checked_rem(d.get()).unwrap()
     }
 }
 

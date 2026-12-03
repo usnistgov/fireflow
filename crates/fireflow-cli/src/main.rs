@@ -33,7 +33,7 @@ use fireflow_types::{
 use fireflow_types::{datepattern::DatePattern, std_pattern::SubPatterns};
 use fireflow_types::{keys::raw_std as sk, std_pattern::StdKeysOrPatterns};
 
-use nonempty::{NEString, NonEmptyStringError};
+use nonempty::{IntoIteratorExt as _, NEString, NEVec, NonEmptyIterator as _, NonEmptyStringError};
 
 use clap::{ArgAction, Args, Parser};
 use const_format::{concatcp, formatcp};
@@ -51,6 +51,7 @@ use std::error::Error;
 use std::fmt::Display;
 use std::io::{self, Write};
 use std::iter::once;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::str::FromStr;
@@ -2213,22 +2214,19 @@ impl DatasetCmdArgs {
         core: &AnyCoreDataset,
         delim: TableDelim,
     ) -> io::Result<()> {
-        // 32k / 8 bytes since we are storing everything as u64
-        const BUF_SIZE: usize = 1 << 12;
+        const BUF_SIZE: RowBufferSize = RowBufferSize::def();
 
-        let mut ibuf = IBuf::new();
-        let mut fbuf = FBuf::new();
-
+        // Return nothing if there are no columns
         let df = core.as_data();
-        let nrows = df.nrows();
-        let cols: Vec<_> = df.iter().collect();
+        let cols: NEVec<_> = if let Some(ne) = df.iter().try_into_nonempty_iter() {
+            ne.collect()
+        } else {
+            return Ok(());
+        };
+
         let ncols = cols.len();
         let dtypes = core.datatypes();
-        assert_eq!(dtypes.len(), ncols, "datatypes are wrong length");
-
-        if ncols == 0 {
-            return Ok(());
-        }
+        assert_eq!(dtypes.len(), ncols.get(), "datatypes are wrong length");
 
         let mut first = true;
         for n in core.shortnames() {
@@ -2241,39 +2239,38 @@ impl DatasetCmdArgs {
         }
         writeln!(w)?;
 
-        // Max to always ensure there is one row, which only matters if we ever
-        // encounter a machine with more than 4096 parameters.
-        let rows_per_buf = (BUF_SIZE / ncols).max(1);
-        let real_buf_size = ncols * rows_per_buf;
-        let buf_reads = nrows.div_ceil(rows_per_buf);
-        let buf_tail_rows = nrows % rows_per_buf;
+        // Print only the header if there are no rows
+        let Some(nrows) = NonZeroUsize::new(df.nrows()) else {
+            return Ok(());
+        };
 
-        let mut buf = Vec::with_capacity(real_buf_size);
+        // Read all values as "u64" which will then be converted bitwise to
+        // whatever they are supposed to be.
+        let dims = BUF_SIZE.matrix_dims::<8>(nrows, ncols);
 
-        for b in 0..buf_reads {
+        let mut buf = Vec::with_capacity(dims.nvalues_divisible.get());
+        let mut ibuf = IBuf::new();
+        let mut fbuf = FBuf::new();
+
+        let mut write_buffer = |start_row, end_row| -> io::Result<()> {
             buf.clear();
-            let next_rows = if b + 1 == buf_reads && buf_tail_rows > 0 {
-                buf_tail_rows
-            } else {
-                rows_per_buf
-            };
             for col in &cols {
-                for r in 0..next_rows {
-                    buf.push(col.as_u64(r + rows_per_buf * b));
+                for r in start_row..end_row {
+                    buf.push(col.as_u64(r));
                 }
             }
-            for r in 0..next_rows {
+            for (r, _) in (start_row..end_row).enumerate() {
+                let mut buf_idx = r;
                 first = true;
-                for (c, d) in dtypes.iter().enumerate() {
-                    let i = r + c * next_rows;
-                    let v = buf[i];
-                    let bs = match d {
+                for datatype in &dtypes {
+                    let value = buf[buf_idx];
+                    let bs = match datatype {
                         AlphaNumType::Float => {
-                            let vv = u32::try_from(v).expect("f32 should be encoded as u32");
+                            let vv = u32::try_from(value).expect("f32 should be encoded as u32");
                             fbuf.format(f32::from_bits(vv)).as_bytes()
                         }
-                        AlphaNumType::Double => fbuf.format(f64::from_bits(v)).as_bytes(),
-                        _ => ibuf.format(v).as_bytes(),
+                        AlphaNumType::Double => fbuf.format(f64::from_bits(value)).as_bytes(),
+                        _ => ibuf.format(value).as_bytes(),
                     };
                     if !first {
                         delim.write_delim(w)?;
@@ -2282,10 +2279,23 @@ impl DatasetCmdArgs {
                     // ASSUME we don't need to escape here since we are writing
                     // numbers
                     w.write_all(bs)?;
+                    // SAFETY: this will be bounded by the buffer size
+                    buf_idx = unsafe { buf_idx.unchecked_add(dims.rows_per_buffer.get()) };
                 }
                 writeln!(w)?;
             }
+            Ok(())
+        };
+
+        for start_row in (0..dims.first_remainder_row).step_by(dims.rows_per_buffer.get()) {
+            let end_row = start_row
+                .checked_add(dims.rows_per_buffer.get())
+                .expect("this is bounded by nrows");
+            write_buffer(start_row, end_row)?;
         }
+
+        write_buffer(dims.first_remainder_row, nrows.get())?;
+
         Ok(())
     }
 

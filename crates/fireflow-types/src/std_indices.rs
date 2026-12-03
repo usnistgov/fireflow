@@ -8,7 +8,7 @@ use itertools::Itertools as _;
 use std::fmt;
 use std::hash::Hash;
 
-/// Indices used for [`StdIndexPattern_`].
+/// Indices used for [`crate::std_pattern::StdIndexPattern_`].
 ///
 /// Validated such that indices are sorted and unique internally.
 #[derive(Clone, PartialEq, Eq, Hash, AsRef, Debug)]

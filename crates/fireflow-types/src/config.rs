@@ -1369,12 +1369,7 @@ impl NumericByteWidth {
     #[must_use]
     pub fn from_u64(x: u64) -> Self {
         // find position of most-significant non-zero byte
-        x.to_le_bytes()
-            .iter()
-            .rposition(|i| *i > 0)
-            .and_then(|i| u8::try_from(i + 1).ok())
-            .and_then(|i| Self::try_from(i).ok())
-            .unwrap_or(Self::B1)
+        Self::try_from(u8::try_from(x.bit_width().div_ceil(8)).unwrap()).unwrap_or(Self::B1)
     }
 }
 

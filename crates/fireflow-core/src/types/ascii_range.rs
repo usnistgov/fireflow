@@ -16,7 +16,7 @@ use thiserror::Error;
 use type_families::{BifunctorOnce as _, FunctorOnce as _};
 
 use std::fmt;
-use std::num::{NonZero, NonZeroU8};
+use std::num::{NonZeroU8, NonZeroU32, NonZeroU64};
 
 #[cfg(feature = "serde")]
 use serde::Serialize;
@@ -183,26 +183,32 @@ impl FixedAsciiRange {
     pub(crate) fn as_slice_unchecked(&self, value: u64, dst: &mut [u8], index: usize) {
         let width = usize::from(u8::from(self.chars()));
         let str_value = value.to_string();
-        assert!(index + width <= dst.len(), "new value will overflow");
-        assert!(str_value.len() <= width, "ASCII value will be truncated");
-        let n_zero = width - str_value.len();
-        for d in &mut dst[index..index + n_zero] {
+        assert!(
+            index.checked_add(width).is_some_and(|x| x <= dst.len()),
+            "new value will overflow"
+        );
+        let n_zero = width
+            .checked_sub(str_value.len())
+            .expect("ASCII value should be truncated so it won't overflow width");
+        let zero_end = index.checked_add(n_zero).unwrap();
+        let digit_end = index.checked_add(width).unwrap();
+        for d in &mut dst[index..zero_end] {
             *d = b'0';
         }
-        dst[index + n_zero..index + width].copy_from_slice(str_value.as_bytes());
+        dst[zero_end..digit_end].copy_from_slice(str_value.as_bytes());
     }
 }
 
 impl Chars {
     /// Return number of chars needed to express the given u64.
     pub(crate) fn from_u64(x: u64) -> Self {
-        // ASSUME the max possible value is 20 thus will always fit in u8
-        Self(
-            x.checked_ilog10()
-                .map(|y| u8::try_from(y).unwrap())
-                .and_then(|y| NonZero::new(y + 1))
-                .unwrap_or(NonZeroU8::MIN),
-        )
+        let y = x.checked_ilog10().map_or(NonZeroU8::MIN, |y| {
+            u8::try_from(y)
+                .ok()
+                .and_then(|z| NonZeroU8::MIN.checked_add(z))
+                .expect("log10(u64::MAX) = 19")
+        });
+        Self(y)
     }
 
     pub(crate) fn saturated(self) -> bool {
@@ -213,7 +219,9 @@ impl Chars {
         if self.saturated() {
             u64::MAX
         } else {
-            10_u64.saturating_pow(u32::from(self.0.get())) - 1
+            let base = NonZeroU64::new(10).unwrap();
+            let n = base.saturating_pow(NonZeroU32::from(self.0).get()).get();
+            n - 1
         }
     }
 }

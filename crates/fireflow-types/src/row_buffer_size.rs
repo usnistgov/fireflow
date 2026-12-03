@@ -123,6 +123,7 @@ impl TryFrom<NonZeroUsize> for RowBufferSize {
 }
 
 impl RowBufferSize {
+    #[must_use]
     pub const fn def() -> Self {
         Self(DEFAULT_ROW_BUFFER_SIZE)
     }

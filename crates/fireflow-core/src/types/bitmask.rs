@@ -12,6 +12,7 @@ use derive_new::new;
 use num_traits::Bounded;
 use thiserror::Error;
 
+use std::num::NonZeroUsize;
 use std::ops::Shr;
 
 #[cfg(feature = "serde")]
@@ -66,6 +67,10 @@ where
         // NOTE add 1 since the spec treats int ranges as one less than they
         // appear in TEXT; this must be added after converting to BigDecimal
         // since a valid PnR value is 2^64 exactly (one more than u64::MAX)
+        #[allow(
+            clippy::arithmetic_side_effects,
+            reason = "false positive, BigDecimal is only limited by memory"
+        )]
         Self(BigDecimal::from(Into::<u64>::into(value.value.0)) + 1)
     }
 }
@@ -126,14 +131,21 @@ impl<T> Bitmask<T> {
         // use min_value rather than zero to avoid constraints
         assert!(T::min_value().into() == 0_u64, "min must be zero");
         let value64: u64 = value.0.into();
-        let max_bits = u32::from(u8::from(T::FILE_BYTES)) * 8;
-        let value_bits = value64.bit_width();
-        let mask = if value_bits == 0 {
-            T::min_value()
-        } else if value_bits == max_bits {
-            T::max_value()
+        let max_bits = usize::from(u8::from(T::FILE_BYTES)) * 8;
+        #[allow(
+            clippy::arithmetic_side_effects,
+            reason = "The value of 'value_bits' is validated to never be zero, \
+                      which is the only value that would make 'bit_diff' equal \
+                      to the number of bits in the type which would cause an \
+                      overflow. Furthermore, the num_traits crate does not have \
+                      checked_* versions of the shift operators, so it is easier \
+                      to ignore clippy."
+        )]
+        let mask = if let Some(value_bits) = NonZeroUsize::new(value64.bit_width().u32_to_usize()) {
+            let bit_diff = max_bits.checked_sub(value_bits.get()).unwrap();
+            T::max_value() >> bit_diff
         } else {
-            T::max_value() >> (max_bits - value_bits).u32_to_usize()
+            T::min_value()
         };
         Self::new(value, mask)
     }

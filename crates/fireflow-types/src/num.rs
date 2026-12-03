@@ -20,11 +20,11 @@ pub trait U64Ext: Sized {
     }
 
     fn nz_div(self, d: NonZeroU64) -> u64 {
-        self.into_u64() / d.get()
+        self.into_u64().checked_div(d.get()).unwrap()
     }
 
     fn nz_rem(self, d: NonZeroU64) -> u64 {
-        self.into_u64() % d.get()
+        self.into_u64().checked_rem(d.get()).unwrap()
     }
 }
 
@@ -47,11 +47,11 @@ pub trait UsizeExt: Sized {
     }
 
     fn nz_div(self, d: NonZeroUsize) -> usize {
-        self.into_usize() / d.get()
+        self.into_usize().checked_div(d.get()).unwrap()
     }
 
     fn nz_rem(self, d: NonZeroUsize) -> usize {
-        self.into_usize() % d.get()
+        self.into_usize().checked_rem(d.get()).unwrap()
     }
 }
 

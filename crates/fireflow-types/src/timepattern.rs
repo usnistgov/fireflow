@@ -52,13 +52,16 @@ impl TimePattern {
             match &self.fraction {
                 FractionType::Native => Ok(t),
                 FractionType::Centisecond => {
-                    // "nanoseconds" are actually centiseconds, so make sure they
-                    // don't exceed 99 and then convert to real nanoseconds
+                    // "nanoseconds" are actually centiseconds, so make sure
+                    // they don't exceed 99 and then convert to real nanoseconds
                     let c = t.nanosecond();
-                    if c > 99 {
-                        Err(InnerPatternError::ExceededCenti)
+                    if c < 100 {
+                        let ns = c
+                            .checked_mul(10_000_000)
+                            .expect("this will never exceed 990,000,000");
+                        Ok(t.with_nanosecond(ns).unwrap())
                     } else {
-                        Ok(t.with_nanosecond(c * 10_000_000).unwrap())
+                        Err(InnerPatternError::ExceededCenti)
                     }
                 }
                 FractionType::Sexagesimal => {

@@ -27,13 +27,16 @@ pub struct IndexFromOne(NonZeroUsize);
 
 impl From<usize> for IndexFromOne {
     fn from(value: usize) -> Self {
-        Self(NonZeroUsize::MIN.saturating_add(value))
+        let x = NonZeroUsize::MIN
+            .checked_add(value)
+            .expect("cannot convert usize::MAX to index");
+        Self(x)
     }
 }
 
 impl From<IndexFromOne> for usize {
     fn from(value: IndexFromOne) -> Self {
-        Self::from(value.0) - 1
+        value.0.get() - 1
     }
 }
 

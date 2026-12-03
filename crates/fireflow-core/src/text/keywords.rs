@@ -2566,7 +2566,14 @@ impl TextRange {
     where
         T: TryFrom<Self, Error = RangeToIntError<T>> + Bounded + Copy,
     {
-        // TODO this will do weird stuff if $PnR is 0
+        // NOTE if $PnR is 0, then this will send a -1 (as a BigDecimal) to the
+        // uint converter which will then underflow since -1 is not a valid
+        // u8-u64 value.
+        #[allow(
+            clippy::arithmetic_side_effects,
+            reason = "false positive, BigDecimal overflow limit \
+                      is not fixed and only limited by memory"
+        )]
         let (x, y) = (self - Self::from(1_u8)).into_uint_inner();
         (BitmaskValue(x), y)
     }

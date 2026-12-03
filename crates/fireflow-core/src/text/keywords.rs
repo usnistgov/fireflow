@@ -3688,16 +3688,25 @@ impl KeywordOptimizer {
     pub(crate) fn get_score(&self, version: Version, par: Par) -> KeywordVersionScore {
         let mut score = KeywordVersionScore::default();
 
+        // By convention, wrap all score values here. There is almost zero
+        // chance any of these will wrap. In theory the only possibility is a
+        // massive TEXT segment on a 32-bit system where usize is capped at ~4B.
+        let wrap_add = |x: &mut usize, y| {
+            *x = x.wrapping_add(y);
+        };
+
+        let wrap_inc = |x: &mut usize| wrap_add(x, 1);
+
         // these can be any version, so automatically count them as good
-        score.good_opt += self.n_any;
+        wrap_add(&mut score.good_opt, self.n_any);
 
         // count keywords as dropped if the version is not in range
         macro_rules! comp_drop_maybe {
             ($comp:expr, $field:ident) => {
                 if $comp {
-                    score.good_opt += self.$field;
+                    wrap_add(&mut score.good_opt, self.$field);
                 } else {
-                    score.drop += self.$field;
+                    wrap_add(&mut score.drop, self.$field);
                 }
             };
         }
@@ -3718,21 +3727,21 @@ impl KeywordOptimizer {
         // ASSUME n_pnn will always be less than $PAR
         let missing_names = par.0.saturating_sub(self.n_pnn);
         if version >= Version::FCS3_1 {
-            score.missing_req += missing_names;
-            score.good_req += self.n_pnn;
+            wrap_add(&mut score.missing_req, missing_names);
+            wrap_add(&mut score.good_req, self.n_pnn);
         } else {
-            score.missing_opt += missing_names;
-            score.good_opt += self.n_pnn;
+            wrap_add(&mut score.missing_opt, missing_names);
+            wrap_add(&mut score.good_opt, self.n_pnn);
         }
 
         // $PnE are the same as $PnN except for version 3.0
         let missing_scales = par.0.saturating_sub(self.n_pne);
         if version >= Version::FCS3_0 {
-            score.missing_req += missing_scales;
-            score.good_req += self.n_pne;
+            wrap_add(&mut score.missing_req, missing_scales);
+            wrap_add(&mut score.good_req, self.n_pne);
         } else {
-            score.missing_opt += missing_scales;
-            score.good_opt += self.n_pne;
+            wrap_add(&mut score.missing_opt, missing_scales);
+            wrap_add(&mut score.good_opt, self.n_pne);
         }
 
         // $DFCmTOn were only in 2.0 and replaced in 3.0 with $COMP. Since only
@@ -3742,40 +3751,40 @@ impl KeywordOptimizer {
         // with $DFCmTOn keyword will likely win the optimization simply because
         // these usually come in large collections which will skew the scores.
         if version == Version::FCS2_0 {
-            score.good_opt += usize::from(self.n_dfc > 0);
+            wrap_add(&mut score.good_opt, usize::from(self.n_dfc > 0));
         } else {
-            score.drop += usize::from(self.n_dfc > 0);
+            wrap_add(&mut score.drop, usize::from(self.n_dfc > 0));
         }
 
         // $CYT became required in version 3.2, so mark as impossible for this
         // version if not found
         match (version == Version::FCS3_2, self.found_cyt) {
-            (true, true) => score.good_req += 1,
-            (true, false) => score.missing_req += 1,
-            (false, true) => score.good_opt += 1,
-            (false, false) => score.missing_opt += 1,
+            (true, true) => wrap_inc(&mut score.good_req),
+            (true, false) => wrap_inc(&mut score.missing_req),
+            (false, true) => wrap_inc(&mut score.good_opt),
+            (false, false) => wrap_inc(&mut score.missing_opt),
         }
 
         // $TOT became required in version 3.0
         match (version >= Version::FCS3_0, self.found_tot) {
-            (true, true) => score.good_req += 1,
-            (true, false) => score.missing_req += 1,
-            (false, true) => score.good_opt += 1,
-            (false, false) => score.missing_opt += 1,
+            (true, true) => wrap_inc(&mut score.good_req),
+            (true, false) => wrap_inc(&mut score.missing_req),
+            (false, true) => wrap_inc(&mut score.good_opt),
+            (false, false) => wrap_inc(&mut score.missing_opt),
         }
 
         // $(BEGIN/END)(STEXT/ANALYSIS) were not in 2.0 and required in 3.0+
         let go_req_offsets = |s: &mut KeywordVersionScore, found: bool| {
             if version == Version::FCS2_0 {
                 if found {
-                    s.drop += 1;
+                    wrap_inc(&mut s.drop);
                 } else {
-                    s.missing_absent += 1;
+                    wrap_inc(&mut s.missing_absent);
                 }
             } else if found {
-                s.good_req += 1;
+                wrap_inc(&mut s.good_req);
             } else {
-                s.missing_req += 1;
+                wrap_inc(&mut s.missing_req);
             }
         };
 
@@ -3787,23 +3796,23 @@ impl KeywordOptimizer {
         let go_opt_offsets = |s: &mut KeywordVersionScore, found: bool| match version {
             Version::FCS2_0 => {
                 if found {
-                    s.drop += 1;
+                    wrap_inc(&mut s.drop);
                 } else {
-                    s.missing_absent += 1;
+                    wrap_inc(&mut s.missing_absent);
                 }
             }
             Version::FCS3_0 | Version::FCS3_1 => {
                 if found {
-                    s.good_req += 1;
+                    wrap_inc(&mut s.good_req);
                 } else {
-                    s.missing_req += 1;
+                    wrap_inc(&mut s.missing_req);
                 }
             }
             Version::FCS3_2 => {
                 if found {
-                    s.good_opt += 1;
+                    wrap_inc(&mut s.good_opt);
                 } else {
-                    s.missing_opt += 1;
+                    wrap_inc(&mut s.missing_opt);
                 }
             }
         };
@@ -3815,19 +3824,19 @@ impl KeywordOptimizer {
 
         // $BYTEORD must only be big or little endian in 3.1+
         if version >= Version::FCS3_1 && self.non_endian_byteord {
-            score.missing_req += 1;
+            wrap_inc(&mut score.missing_req);
         } else {
-            score.good_req += 1;
+            wrap_inc(&mut score.good_req);
         }
 
         // $MODE can only be U or C in 3.1 or less, and can only be missing
         // in 3.2
         match (version == Version::FCS3_2, self.mode_value) {
-            (true, ModeValue::List) => score.good_opt += 1,
-            (true, ModeValue::Other) => score.drop += 1,
-            (true, ModeValue::Missing) => score.missing_opt += 1,
-            (false, ModeValue::Missing) => score.missing_req += 1,
-            (false, ModeValue::Other | ModeValue::List) => score.good_req += 1,
+            (true, ModeValue::List) => wrap_inc(&mut score.good_opt),
+            (true, ModeValue::Other) => wrap_inc(&mut score.drop),
+            (true, ModeValue::Missing) => wrap_inc(&mut score.missing_opt),
+            (false, ModeValue::Missing) => wrap_inc(&mut score.missing_req),
+            (false, ModeValue::Other | ModeValue::List) => wrap_inc(&mut score.good_req),
         }
 
         // $PnB are incompatible if there are 2 or more widths and version is

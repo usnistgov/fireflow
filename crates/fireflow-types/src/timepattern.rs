@@ -282,7 +282,7 @@ mod tests {
             f in 0_u32..60
         ) {
             let pat = "%H:%M:%S:%!".parse::<TimePattern>().unwrap();
-            let nano = u32::try_from(u64::from(f) * 1_000_000_000 / 60).unwrap();
+            let nano = u32::try_from(u64::from(f).checked_mul(1_000_000_000).unwrap() / 60).unwrap();
             let time = NaiveTime::from_hms_nano_opt(h, m, s, nano).unwrap();
             let ts = format!("{h:02}:{m:02}:{s:02}:{f:02}");
             assert_eq!(pat.parse_str(ts.as_str()), Ok(time));
@@ -312,7 +312,7 @@ mod tests {
             f in 0_u32..100
         ) {
             let pat = "%H:%M:%S:%@".parse::<TimePattern>().unwrap();
-            let nano = f * 10_000_000;
+            let nano = f.checked_mul(10_000_000).unwrap();
             let time = NaiveTime::from_hms_nano_opt(h, m, s, nano).unwrap();
             let ts = format!("{h:02}:{m:02}:{s:02}:{f:02}");
             assert_eq!(pat.parse_str(ts.as_str()), Ok(time));

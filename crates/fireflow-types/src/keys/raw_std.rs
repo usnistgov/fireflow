@@ -1230,7 +1230,7 @@ mod test {
             proptest! {
                 #[test]
                 fn $name(s0 in "(?i)p", i in 0_usize..1000, s1 in $pat) {
-                    let s = format!("{s0}{}{s1}", i + 1);
+                    let s = format!("{s0}{}{s1}", i.checked_add(1).unwrap());
                     let ne = NEStr::try_new(s.as_str()).unwrap();
                     let k = MeasKey::new(i.into(), MeasKeyId::$var);
                     assert_eq!(RawStdKey::from_ne_str(ne), Some(k.into()));
@@ -1265,7 +1265,7 @@ mod test {
             proptest! {
                 #[test]
                 fn $name(s0 in "(?i)g", i in 0_usize..1000, s1 in $pat) {
-                    let s = format!("{s0}{}{s1}", i + 1);
+                    let s = format!("{s0}{}{s1}", i.checked_add(1).unwrap());
                     let ne = NEStr::try_new(s.as_str()).unwrap();
                     let k = GateKey::new(i.into(), GateKeyId::$var);
                     assert_eq!(RawStdKey::from_ne_str(ne), Some(k.into()));
@@ -1286,7 +1286,7 @@ mod test {
     proptest! {
         #[test]
         fn pkn(p in "(?i-u)pk", i in 0_usize..1000) {
-            let s = format!("{p}{}", i + 1);
+            let s = format!("{p}{}", i.checked_add(1).unwrap());
             let ne = NEStr::try_new(s.as_str()).unwrap();
             let k = MeasKey::new(i.into(), MeasKeyId::Pk);
             assert_eq!(RawStdKey::from_ne_str(ne), Some(k.into()));
@@ -1296,7 +1296,7 @@ mod test {
     proptest! {
         #[test]
         fn pknn(p in "(?i-u)pkn", i in 0_usize..1000) {
-            let s = format!("{p}{}", i + 1);
+            let s = format!("{p}{}", i.checked_add(1).unwrap());
             let ne = NEStr::try_new(s.as_str()).unwrap();
             let k = MeasKey::new(i.into(), MeasKeyId::Pkn);
             assert_eq!(RawStdKey::from_ne_str(ne), Some(k.into()));
@@ -1306,7 +1306,7 @@ mod test {
     proptest! {
         #[test]
         fn rni(s0 in "(?i)r", i in 0_usize..1000, s1 in "(?i-u)i") {
-            let s = format!("{s0}{}{s1}", i + 1);
+            let s = format!("{s0}{}{s1}", i.checked_add(1).unwrap());
             let ne = NEStr::try_new(s.as_str()).unwrap();
             let k = RegionKey::new(i.into(), RegionKeyId::I);
             assert_eq!(RawStdKey::from_ne_str(ne), Some(k.into()));
@@ -1316,7 +1316,7 @@ mod test {
     proptest! {
         #[test]
         fn rnw(s0 in "(?i)r", i in 0_usize..1000, s1 in "(?i-u)w") {
-            let s = format!("{s0}{}{s1}", i + 1);
+            let s = format!("{s0}{}{s1}", i.checked_add(1).unwrap());
             let ne = NEStr::try_new(s.as_str()).unwrap();
             let k = RegionKey::new(i.into(), RegionKeyId::W);
             assert_eq!(RawStdKey::from_ne_str(ne), Some(k.into()));
@@ -1326,7 +1326,7 @@ mod test {
     proptest! {
         #[test]
         fn csvflag(s0 in "(?i-u)csv", i in 0_usize..1000, s1 in "(?i-u)flag") {
-            let s = format!("{s0}{}{s1}", i + 1);
+            let s = format!("{s0}{}{s1}", i.checked_add(1).unwrap());
             let ne = NEStr::try_new(s.as_str()).unwrap();
             let k = CsvFlagKey::new(i.into());
             assert_eq!(RawStdKey::from_ne_str(ne), Some(k.into()));
@@ -1336,7 +1336,7 @@ mod test {
     proptest! {
         #[test]
         fn dfc(s0 in "(?i-u)dfc", i in 0_usize..1000, s1 in "(?i)to", j in 0_usize..1000) {
-            let s = format!("{s0}{}{s1}{}", i + 1, j + 1);
+            let s = format!("{s0}{}{s1}{}", i.checked_add(1).unwrap(), j.checked_add(1).unwrap());
             let ne = NEStr::try_new(s.as_str()).unwrap();
             let k = DfcKey::new(BiMeasIndex::new(i.into(), j.into()));
             assert_eq!(RawStdKey::from_ne_str(ne), Some(k.into()));

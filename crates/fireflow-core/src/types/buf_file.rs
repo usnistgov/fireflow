@@ -140,7 +140,10 @@ impl<R> BufFileReader_<R> {
     }
 
     fn advance_pos(&mut self, n: usize) -> io::Result<usize> {
-        self.pos += n.usize_to_u64();
+        self.pos = self
+            .pos
+            .checked_add(n.usize_to_u64())
+            .expect("tried to address end of 16 EiB file");
         if self.pos > self.file_len {
             let msg = "file was changed on disk and is now longer than when initially read";
             Err(io::Error::other(msg))

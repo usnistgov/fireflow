@@ -12,6 +12,7 @@ use fireflow_types::config::{
     AllowOverBitmask, DisallowOverRange, OverBitmaskAction, OverRangeAction,
 };
 
+use fireflow_types::num::UsizeExt as _;
 use type_families::{FunctorOnce as _, impl_functor, impl_functor_once, impl_kind1};
 
 use ambassador::{Delegate, delegatable_trait};
@@ -1259,7 +1260,10 @@ impl<C> DataFrame<C> {
 
     #[must_use]
     pub fn size(&self) -> u64 {
-        u64::try_from(self.ncols() * self.nrows()).expect("cells in dataframe exceed 2^64")
+        self.ncols()
+            .usize_to_u64()
+            .checked_mul(self.nrows().usize_to_u64())
+            .expect("cells in dataframe exceed 2^64")
     }
 
     pub(crate) fn remove(&mut self, i: usize) -> C {

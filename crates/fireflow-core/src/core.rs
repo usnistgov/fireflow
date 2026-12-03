@@ -4037,16 +4037,28 @@ where
     where
         L: LayoutKeywords + LayoutOptMeasKeywords,
     {
-        let n = cores.len();
-        let mut nd = None;
-        for (i, c) in cores.iter().enumerate() {
-            let appendable = AppendableFlag::from(i + 1 < n);
-            let append = AppendFlag(i > 0);
+        let go = |c: &Self, is_first: bool, is_last: bool| {
+            let appendable = AppendableFlag(!is_last);
+            let append = AppendFlag(!is_first);
             let multi = WriteMultiConfig::new(appendable, append);
             let sconf = WriteMultiTEXTConfig::new(*conf, multi);
-            nd = Some(c.write_text(path, &sconf)?);
+            c.write_text(path, &sconf)
+        };
+
+        if let Some((c0, rest)) = cores.split_first() {
+            let nd = go(c0, true, rest.is_empty())?;
+            let ret = if let Some((cf, cs)) = rest.split_last() {
+                for c in cs {
+                    go(c, false, false)?;
+                }
+                go(cf, false, true)?
+            } else {
+                nd
+            };
+            Ok(Some(ret))
+        } else {
+            Ok(None)
         }
-        Ok(nd)
     }
 
     /// Write this core structure (HEADER+TEXT) to path

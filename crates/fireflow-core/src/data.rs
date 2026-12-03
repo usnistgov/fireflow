@@ -2689,7 +2689,10 @@ where
     C: ColumnIsFixed,
 {
     fn nbytes(&self) -> u64 {
-        (self.event_width() * self.nrows()).usize_to_u64()
+        self.event_width()
+            .usize_to_u64()
+            .checked_mul(self.nrows().usize_to_u64())
+            .expect("attempted to make a 16 EiB dataframe")
     }
 }
 
@@ -2697,7 +2700,11 @@ impl<I, L, M, const ORD: bool> LayoutSize
     for Layout<DataFrame<NativeSeries<DelimAsciiRange>>, DataFrameFamily, I, L, M, ORD>
 {
     fn nbytes(&self) -> u64 {
-        let n = self.nrows() * self.width();
+        let n = self
+            .nrows()
+            .usize_to_u64()
+            .checked_mul(self.width().usize_to_u64())
+            .expect("attempted to make a 16 EiB dataframe");
         if let Some(ndelim) = n.checked_sub(1) {
             let go = |col: &NativeSeries<DelimAsciiRange>| -> u64 {
                 col.as_ref()
@@ -2706,7 +2713,9 @@ impl<I, L, M, const ORD: bool> LayoutSize
                     .sum()
             };
             let ndigits: u64 = self.container.as_ref().iter().map(go).sum();
-            ndigits + ndelim.usize_to_u64()
+            ndigits
+                .checked_add(ndelim)
+                .expect("attempted to make a 16 EiB ASCII bytestring")
         } else {
             0
         }

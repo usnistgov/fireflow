@@ -253,9 +253,9 @@ fn prim_from_unaligned_be_bytes<
 >(
     bytes: &[u8; FILE_LEN],
 ) -> Prim {
-    assert_len(FILE_LEN, MEM_LEN);
+    assert_len::<FILE_LEN, MEM_LEN>();
     let mut buf = [0; MEM_LEN];
-    let b = MEM_LEN - FILE_LEN;
+    let b = MEM_LEN.checked_sub(FILE_LEN).unwrap();
     buf[b..].copy_from_slice(bytes);
     Prim::from_be_bytes(&buf)
 }
@@ -267,7 +267,7 @@ fn prim_from_unaligned_le_bytes<
 >(
     bytes: &[u8; FILE_LEN],
 ) -> Prim {
-    assert_len(FILE_LEN, MEM_LEN);
+    assert_len::<FILE_LEN, MEM_LEN>();
     let mut buf = [0; MEM_LEN];
     buf[..FILE_LEN].copy_from_slice(bytes);
     Prim::from_le_bytes(&buf)
@@ -280,9 +280,9 @@ fn prim_to_unaligned_be_bytes<
 >(
     x: &Prim,
 ) -> [u8; FILE_LEN] {
-    assert_len(FILE_LEN, MEM_LEN);
+    assert_len::<FILE_LEN, MEM_LEN>();
     let mut buf = [0; FILE_LEN];
-    let b = MEM_LEN - FILE_LEN;
+    let b = MEM_LEN.checked_sub(FILE_LEN).unwrap();
     buf.copy_from_slice(&x.to_be_bytes()[b..]);
     buf
 }
@@ -294,19 +294,16 @@ fn prim_to_unaligned_le_bytes<
 >(
     x: &Prim,
 ) -> [u8; FILE_LEN] {
-    assert_len(FILE_LEN, MEM_LEN);
+    assert_len::<FILE_LEN, MEM_LEN>();
     let mut buf = [0; FILE_LEN];
     buf.copy_from_slice(&x.to_le_bytes()[..FILE_LEN]);
     buf
 }
 
-fn assert_len(file_len: usize, mem_len: usize) {
-    // Needs to be debug_assert to ensure that no branches are left in
-    // read/write loops in release builds
-    debug_assert!(
-        mem_len >= file_len,
-        "size in memory ({mem_len}) less than size in file ({file_len})",
-    );
+fn assert_len<const FILE_LEN: usize, const MEM_LEN: usize>() {
+    const {
+        assert!(MEM_LEN >= FILE_LEN, "size in memory less than size in file");
+    }
 }
 
 /// Make conversion from smaller number to bigger type (which will never fail).

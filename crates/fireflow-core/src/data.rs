@@ -4249,7 +4249,8 @@ where
         let mut src_offset = *col_offset;
         for dst_idx in dst_start_row..dst_end_row {
             fread(c, dst_idx, buffer, src_offset)?;
-            src_offset += row_nbytes.get();
+            // SAFETY: this is bounded by the size of the buffer
+            src_offset = unsafe { src_offset.unchecked_add(row_nbytes.get()) };
         }
     }
     Ok(())
@@ -4551,7 +4552,8 @@ where
                 let mut dst_offset = *col_offset;
                 for src_idx in buf_start_row..buf_end_row {
                     fpush(c, src_idx, &mut buffer[..], dst_offset);
-                    dst_offset += row_nbytes.get();
+                    // SAFETY: this is bounded by the size of the buffer
+                    dst_offset = unsafe { dst_offset.unchecked_add(row_nbytes.get()) };
                 }
             }
         };
@@ -8645,7 +8647,8 @@ fn read_row_buffer<const LEN: usize, T, F>(
             // operations. In theory, a byteswap can be done much faster by
             // itself when looped over a vector since it can be vectorized.
             *dst = T::from_le_bytes(&src);
-            src_idx += ncols.get();
+            // SAFETY: this is bounded by the size of the buffer
+            src_idx = unsafe { src_idx.unchecked_add(ncols.get()) };
         }
     }
 }
@@ -8740,7 +8743,8 @@ where
                 let mut tmp = T::to_le_bytes(value);
                 byte_swap(&mut tmp);
                 *dst = tmp;
-                dst_idx += stride.get();
+                // SAFETY: this is bounded by the size of the buffer
+                dst_idx = unsafe { dst_idx.unchecked_add(stride.get()) };
             }
         }
     }

@@ -1,10 +1,11 @@
-use crate::index::{BiMeasIndex, IndexFromOne};
+use crate::index::BiMeasIndex;
 use crate::keys::nonstd::{DollarWrap, STD_PREFIX};
 use crate::keys::raw_std::{
     CsvFlagKey, DfcKey, GateKeyId, IndexedKey, NonPeakMeasKeyId, PeakMeasKeyId, RawStdKey,
     RegionKeyId,
 };
 use crate::keys::{DollarStdKey, PseudoNonStdKey, PseudoNonStdKeyError, StdKey, StdKeyError};
+use crate::std_indices::StdIndices;
 use crate::sub_pattern::SubPattern;
 
 use nonempty::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
@@ -136,10 +137,6 @@ pub enum StdIndexedKeys {
     #[display("DFC[{_0}]TO[{_1}]")]
     Dfc(StdIndices, StdIndices),
 }
-
-#[derive(Clone, PartialEq, Eq, Hash, AsRef, Debug)]
-// NOTE sorted interior, hence private
-pub struct StdIndices(NEVec<IndexFromOne>);
 
 /// Error when creating a new hashtable with non-unique keys.
 #[derive(Debug, Error, Display, PartialEq, Clone)]
@@ -460,60 +457,6 @@ impl Idx {
     }
 }
 
-impl StdIndices {
-    fn from_str(s: &str) -> Option<Self> {
-        let mut indices = vec![];
-        for inner in s.split(',') {
-            let xs: Vec<_> = inner.split('-').collect();
-            let rng = match &xs[..] {
-                [x0] => x0
-                    .parse::<IndexFromOne>()
-                    .ok()
-                    .map(usize::from)
-                    .map(|y| y..(y + 1)),
-                [x0, x1] => {
-                    let y0 = x0.parse::<IndexFromOne>().ok()?;
-                    let y1 = x1.parse::<IndexFromOne>().ok()?;
-                    Some(usize::from(y0)..usize::from(y1))
-                }
-                _ => None,
-            };
-            indices.extend(rng?.map(IndexFromOne::from));
-        }
-        indices.sort();
-        indices.dedup();
-        NEVec::try_from_vec(indices).map(Self)
-    }
-}
-
-impl fmt::Display for StdIndices {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
-        let (x0, xs) = (&self.0).into_nonempty_iter().next();
-        let mut start = x0;
-        let mut end = x0;
-        let mut ranges = vec![];
-        for x in xs {
-            if usize::from(*x) > usize::from(*end) + 1 {
-                ranges.push((start, end));
-                start = x;
-            }
-            end = x;
-        }
-        ranges.push((start, end));
-        let s = ranges
-            .iter()
-            .map(|(a, b)| {
-                if a == b {
-                    a.to_string()
-                } else {
-                    format!("{a}-{b}")
-                }
-            })
-            .join(",");
-        f.write_str(s.as_str())
-    }
-}
-
 // TODO put me somewhere useful
 pub fn checked_iter_to_hashmap<K, V>(
     xs: impl IntoIterator<Item = (K, V)>,
@@ -602,8 +545,6 @@ mod tests {
     use super::*;
 
     use crate::keys::raw_std::{GateKey, MeasKey, RegionKey, RootKey, ToStd as _};
-
-    use nonempty::nev;
 
     use proptest::prelude::*;
 
@@ -921,59 +862,6 @@ mod tests {
             let s = format!("/DFC[{i}]TO[{j}]/");
             assert_from_to_str::<StdKeyOrPattern<false>>(s.as_str());
         }
-    }
-
-    // index tests
-
-    #[test]
-    fn str_indices1() {
-        assert_eq!(StdIndices::from_str("1"), Some(StdIndices(nev![0.into()])));
-    }
-
-    #[test]
-    fn str_indices2() {
-        assert_eq!(
-            StdIndices::from_str("1,2"),
-            Some(StdIndices(nev![0.into(), 1.into()]))
-        );
-    }
-
-    #[test]
-    fn str_indices2_sort() {
-        // out of order indices should sort
-        assert_eq!(
-            StdIndices::from_str("2,1"),
-            Some(StdIndices(nev![0.into(), 1.into()]))
-        );
-    }
-
-    #[test]
-    fn str_indices_range() {
-        assert_eq!(
-            StdIndices::from_str("2-4"),
-            Some(StdIndices(nev![1.into(), 2.into()]))
-        );
-    }
-
-    #[test]
-    fn str_indices_range_nil() {
-        assert_eq!(StdIndices::from_str("2-2"), None);
-    }
-
-    #[test]
-    fn str_indices_single_and_range() {
-        assert_eq!(
-            StdIndices::from_str("2-4,6"),
-            Some(StdIndices(nev![1.into(), 2.into(), 5.into()]))
-        );
-    }
-
-    #[test]
-    fn str_indices_single_and_range_dup() {
-        assert_eq!(
-            StdIndices::from_str("2-4,3"),
-            Some(StdIndices(nev![1.into(), 2.into()]))
-        );
     }
 }
 

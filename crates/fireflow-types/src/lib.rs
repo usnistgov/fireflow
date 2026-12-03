@@ -14,6 +14,7 @@ pub mod python;
 pub mod ranged_float;
 pub mod row_buffer_size;
 pub mod segment;
+pub mod std_indices;
 pub mod std_pattern;
 pub mod sub_pattern;
 pub mod textdelim;

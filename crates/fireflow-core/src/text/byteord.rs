@@ -262,7 +262,7 @@ where
 impl<const LEN: usize> TryFrom<[NonZeroU8; LEN]> for ArrayByteOrd<LEN> {
     type Error = NewByteOrdError;
     fn try_from(xs: [NonZeroU8; LEN]) -> Result<Self, Self::Error> {
-        let new = Self(xs.map(|x| u8::from(x) - 1));
+        let new = Self(xs.map(|x| x.get() - 1));
         if new.is_valid_order() {
             Ok(new)
         } else {
@@ -460,8 +460,10 @@ impl TryFrom<PrivBitsOrChars> for NumericByteWidth {
 
 impl From<NumericByteWidth> for PrivBitsOrChars {
     fn from(value: NumericByteWidth) -> Self {
-        // ASSUME this will never fail because Bytes is 1-8
-        Self(NonZeroU8::new(u8::from(value) * 8).unwrap())
+        let x = u8::from(value)
+            .checked_mul(8)
+            .expect("input is 1-8 so this will never overflow");
+        Self(NonZeroU8::new(x).unwrap())
     }
 }
 

@@ -1505,7 +1505,7 @@ pub struct TotOverflowError {
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 pub struct DelimRaggedError {
     col: usize,
-    row: usize,
+    row: u64,
     nrows: usize,
     ncols: usize,
 }
@@ -1533,7 +1533,7 @@ pub enum ReadDelimAsciiWithoutRowsError {
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 pub struct DelimNoTotRaggedError {
     col: usize,
-    row: usize,
+    row: u64,
     ncols: NonZeroUsize,
 }
 
@@ -3611,7 +3611,7 @@ pub(crate) fn read_delim_with_rows_from_iter(
             if col == 0 {
                 // Dataframe is not ragged. Check $TOT to make sure we read the
                 // right number of rows.
-                let total_events = row.usize_to_u64();
+                let total_events = row;
                 check_tot_inner(total_events, tot, flag)
                     .switchable_into_commutative()
                     .map_errors(ReadDelimWithRowsAsciiError::TotMismatch)
@@ -3660,11 +3660,11 @@ pub(crate) fn read_delim_without_rows_from_iter(
 fn read_delim_inner(
     bytes: impl IntoIterator<Item = io::Result<u8>>,
     data: &mut NESlice<Vec<u64>>,
-) -> Result<(usize, usize), ImpureError<AsciiNumToUintError>> {
+) -> Result<(u64, usize), ImpureError<AsciiNumToUintError>> {
     let mut buf = Vec::new();
     let mut last_was_delim = true;
-    let mut col = 0;
-    let mut row = 0;
+    let mut col = 0_usize;
+    let mut row = 0_u64;
     let ncols = data.len();
     let mut go =
         |data_: &mut NESlice<Vec<_>>, buf_: &_| -> Result<(), ImpureError<AsciiNumToUintError>> {
@@ -3672,9 +3672,14 @@ fn read_delim_inner(
             data_[col].push(val);
             if col == ncols.get() - 1 {
                 col = 0;
-                row += 1;
+                // In theory, one could make a giant file with one column of all
+                // 0's with >4B rows (~8GB). On a 32-bit system this would
+                // overflow a usize.
+                row = row
+                    .checked_add(1)
+                    .expect("bounded by total file size (u64)");
             } else {
-                col = col.checked_add(1).expect("bounded by ncols");
+                col = col.checked_add(1).expect("bounded by ncols (usize)");
             }
             Ok(())
         };

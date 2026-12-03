@@ -8,6 +8,9 @@ use itertools::Itertools as _;
 use std::fmt;
 use std::hash::Hash;
 
+/// Indices used for [`StdIndexPattern_`].
+///
+/// Validated such that indices are sorted and unique internally.
 #[derive(Clone, PartialEq, Eq, Hash, AsRef, Debug)]
 pub struct StdIndices(NEVec<IndexFromOne>);
 

@@ -52,7 +52,12 @@ impl ConfigByteOrd {
             let ne: NEVec<_> = ne_it.collect();
             let n_extra = it.count();
             if n_extra > 0 {
-                Err(NewConfigByteOrdError::TooLong(n_extra + MAX_LEN))
+                // It doesn't matter if the input is so large that this error
+                // saturates; the user will at least know that the input was
+                // really really big (and doesn't work)
+                Err(NewConfigByteOrdError::TooLong(
+                    n_extra.saturating_add(MAX_LEN),
+                ))
             } else if !ne
                 .iter()
                 .all(|x| (1..=MAX_LEN).contains(&usize::from(x.get())))
@@ -61,7 +66,7 @@ impl ConfigByteOrd {
             } else {
                 let mut flags = [false; MAX_LEN];
                 for i in &ne {
-                    flags[usize::from(i.get()) - 1] = true;
+                    flags[usize::from(i.get() - 1)] = true;
                 }
                 let n = ne.len().get();
                 if flags.iter().take(n).all(|x| *x) {

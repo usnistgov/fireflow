@@ -799,7 +799,7 @@ impl<I> Region<I> {
             let jx = usize::from(*j);
             *j = if jx >= ix {
                 jx.checked_add(1)
-                    .expect("gating index is usize::MAX and cannot be shifted up")
+                    .expect("caller should have checked that max index is < usize::MAX")
             } else {
                 jx
             }

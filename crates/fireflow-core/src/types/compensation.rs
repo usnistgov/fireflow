@@ -61,7 +61,7 @@ impl Compensation {
             .matrix
             .ncols()
             .checked_add(1)
-            .expect("comp matrix is usize * usize and cannot grow further");
+            .expect("caller should have checked that $PAR < usize::MAX");
         let i = index.into();
         let real_index = |j: usize| {
             if j >= i {

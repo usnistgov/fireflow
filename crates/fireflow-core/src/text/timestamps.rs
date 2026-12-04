@@ -354,8 +354,9 @@ impl FCSTime60 {
     }
 
     fn subseconds(self) -> u64 {
-        // first mod is to filter out leap seconds
-        u64::from(self.0.nanosecond()) % 1_000_000_000 * 60 / 1_000_000_000
+        // filter out leap seconds with modulo
+        let real_ns = u64::from(self.0.nanosecond()) % 1_000_000_000;
+        real_ns.checked_mul(60).expect("this is <= 60e9") / 1_000_000_000
     }
 }
 
@@ -492,7 +493,10 @@ impl FromStr for FCSTime100 {
             let mm: u32 = s2.parse().unwrap();
             let ss: u32 = s3.parse().unwrap();
             let tt: u32 = s4.parse().unwrap();
-            NaiveTime::from_hms_milli_opt(hh, mm, ss, tt * 10)
+            let centi = tt
+                .checked_mul(10)
+                .expect("tt can only be 2 digit so this will never exceed 990");
+            NaiveTime::from_hms_milli_opt(hh, mm, ss, centi)
                 .ok_or(FCSTime100Error)
                 .map(Self)
         } else {

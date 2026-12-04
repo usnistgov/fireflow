@@ -797,7 +797,13 @@ impl<I> Region<I> {
         let ix = usize::from(i);
         let go = |j: &mut MeasIndex| {
             let jx = usize::from(*j);
-            *j = if jx >= ix { jx + 1 } else { jx }.into();
+            *j = if jx >= ix {
+                jx.checked_add(1)
+                    .expect("gating index is usize::MAX and cannot be shifted up")
+            } else {
+                jx
+            }
+            .into();
         };
         match self {
             Self::Univariate(r) => r.index.meas_index_mut().map(go),
@@ -819,7 +825,13 @@ impl<I> Region<I> {
                 jx != ix,
                 "removed index should not have any regions pointing to it"
             );
-            *j = if jx > ix { jx - 1 } else { jx }.into();
+            *j = if jx > ix {
+                jx.checked_sub(1)
+                    .expect("this will always be > 0 because of the conditional check")
+            } else {
+                jx
+            }
+            .into();
         };
         match self {
             Self::Univariate(r) => r.index.meas_index_mut().map(go),

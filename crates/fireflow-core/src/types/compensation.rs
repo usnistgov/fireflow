@@ -57,16 +57,24 @@ impl Compensation {
     ///
     /// Index is assumed to be valid. Will panic otherwise.
     pub(crate) fn insert_identity_by_index_unchecked(&mut self, index: MeasIndex) {
+        let n = self
+            .matrix
+            .ncols()
+            .checked_add(1)
+            .expect("comp matrix is usize * usize and cannot grow further");
         let i = index.into();
-        let real_index = |j| {
-            if j >= i { j + 1 } else { j }
+        let real_index = |j: usize| {
+            if j >= i {
+                j.checked_add(1).expect("input will always be < usize::MAX")
+            } else {
+                j
+            }
         };
-        let n = self.matrix.ncols();
         // Make new array with all zeros that has one extra row/col. Iterate
         // across rows and columns of old matrix and skip over the "inserted"
         // row and column, which will remain all zeros except for the new cell
         // at inserted row/inserted column index which will be 1.0.
-        let mut new = Array2::zeros((n + 1, n + 1));
+        let mut new = Array2::zeros((n, n));
         for (rowi, row) in self.matrix.outer_iter().enumerate() {
             let real_rowi = real_index(rowi);
             for (coli, x) in row.iter().enumerate() {
@@ -121,7 +129,8 @@ mod tests {
     use proptest::prelude::*;
 
     fn comp_vec() -> impl Strategy<Value = Vec<f32>> {
-        (2_usize..50).prop_flat_map(|n| prop::collection::vec(f32::MIN..f32::MAX, n * n))
+        (2_usize..50)
+            .prop_flat_map(|n| prop::collection::vec(f32::MIN..f32::MAX, n.checked_mul(n).unwrap()))
     }
 
     proptest! {

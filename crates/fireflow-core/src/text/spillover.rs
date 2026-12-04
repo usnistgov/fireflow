@@ -169,7 +169,10 @@ impl<'a> GenericSpillover<&'a str> {
                 .ok_or(ParseGenericSpilloverError::Overflow)?;
             let measurements: Vec<_> = xs.by_ref().take(n).collect();
             let values: Vec<_> = xs.collect();
-            let total = measurements.len() + values.len();
+            let total = measurements
+                .len()
+                .checked_add(values.len())
+                .expect("this is bounded by length of parsed input string");
             if total == expected {
                 if let Ok(fvalues) = values
                     .into_iter()

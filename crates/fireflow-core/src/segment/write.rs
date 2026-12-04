@@ -22,6 +22,7 @@ use std::marker::PhantomData;
 #[display("{begin}{end}")]
 #[new(visibility = "")]
 pub struct OffsetsToWrite<I, S, T> {
+    // TODO this needs to be validated such that begin < end and end + 1 will not overflow T
     begin: T,
     end: T,
     _id: PhantomData<I>,

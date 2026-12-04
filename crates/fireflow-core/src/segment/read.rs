@@ -2076,7 +2076,11 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
         let InnerOffsets::NonEmpty(mut ne) = mem::take(&mut self.0.inner) else {
             panic!("offsets should always be non-empty in this struct")
         };
-        let to_truncate = (ne.truncated_len() + n).min(ne.pair.nbytes().get());
+        let total_target_truncation_len = ne.truncated_len().checked_add(n).expect(
+            "previously truncated length plus new truncated length \
+             should not exceed total length of file",
+        );
+        let to_truncate = total_target_truncation_len.min(ne.pair.nbytes().get());
         if to_truncate <= limit
             && let Ok(pair_res) = ne.pair.truncate(n)
         {
@@ -2287,7 +2291,7 @@ impl OtherOffsets20 {
                     .copied()
                     .chain(repeat(OffsetsCorrection::default()));
                 let limit = hconf.max_other.unwrap_or(usize::MAX);
-                // Chop the buffer into chunks sized according to the width we
+                // Chop the buffer into chunks sized accordingly to the width we
                 // chose/found earlier. Operate on pairs of these chunks, and
                 // only try parsing them if both chunks are not entirely
                 // space/null/0 chars.
@@ -2304,7 +2308,7 @@ impl OtherOffsets20 {
                     .filter_map(|(i, ((buf0, buf1), corr))| {
                         let seg_conf = NewOffsetsConfig::from_read_config(corr, dso, conf);
                         let all_are = |c| buf0.iter().chain(buf1.iter()).all(|&x| x == c);
-                        (!(all_are(0) || all_are(32) || all_are(48))).then(|| {
+                        (!(all_are(b'\0') || all_are(b' ') || all_are(b'0'))).then(|| {
                             Self::parse_other(buf0, buf1, &seg_conf)
                                 .map_ok_value(|(s, d)| (IndexedOtherOffsets::new(i, s), d))
                         })
@@ -2314,32 +2318,37 @@ impl OtherOffsets20 {
                     .map_ok_value(|xs| (width, xs))
             })
             .map_ok_value(|(width, xs)| {
-                // Once we parse all the offset pairs we can, also
-                // return the unparsed dark bytes for diagnostics. The
-                // dark bytes will be all bytes after the last OTHER
-                // offset pair up to the first segment. The only tricky
-                // bit with this is that this function was called with
-                // the offset of the first segment known at call time.
-                // However, the OTHER offsets might start before this
-                // (it would be weird, but nothing is stopping this from
-                // happening). Therefore, we need to update this minimum
-                // with the OTHER offsets we just parsed.
+                // Once we parse all the offset pairs we can, also return the
+                // unparsed dark bytes for diagnostics. The dark bytes will be
+                // all bytes after the last OTHER offset pair up to the first
+                // segment. The only tricky bit with this is that this function
+                // was called with the offset of the first segment known at call
+                // time. However, the OTHER offsets might start before this (it
+                // would be weird, but nothing is stopping this from happening).
+                // Therefore, we need to update this minimum with the OTHER
+                // offsets we just parsed.
                 if let Some(ne) = NEVec::try_from_vec(xs) {
                     let max_index = ne.nonempty_iter().map(|(x, _)| x.index).max();
-                    let min_other_start = ne
+                    let next_seg_start = ne
                         .iter()
                         .filter_map(|(x, _)| x.offsets.as_nonempty())
                         .map(|n| n.begin())
-                        .min();
-                    let dark_start = (max_index + 1) * 2 * usize::from(u8::from(width));
-                    // It is possible that the updated minimum offset
-                    // start (the end of the dark bytes) occurs in
-                    // HEADER. This is obviously illegal; we can assume
-                    // this error will be caught later when all the
-                    // offset pairs are validated against the HEADER.
-                    // Just ignore the issue here.
-                    let dark_bytes = if let Some(dark_end) = min_other_start
-                        .map_or(first_seg_begin, |x| x.min(first_seg_begin))
+                        .min()
+                        .map_or(first_seg_begin, |x| x.min(first_seg_begin));
+                    let dark_start = max_index
+                        .checked_add(1)
+                        .and_then(|x| x.checked_mul(2))
+                        .and_then(|x| x.checked_mul(usize::from(u8::from(width))))
+                        .expect(
+                            "this should be less than the length of \
+                             the byte buffer which is bounded by usize",
+                        );
+                    // It is possible that the updated minimum offset start (the
+                    // end of the dark bytes) occurs in HEADER. This is
+                    // obviously illegal; we can assume this error will be
+                    // caught later when all the offset pairs are validated
+                    // against the HEADER. Just ignore the issue here.
+                    let dark_bytes = if let Some(dark_end) = next_seg_start
                         .u64_to_usize()
                         .checked_sub(usize::from(HEADER_LEN))
                         && dark_start <= dark_end

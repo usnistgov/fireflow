@@ -200,6 +200,8 @@ impl<'a> ToDisplayNE<'a> for BitsOrChars {
 }
 
 /// Internal version of `BitsOrChars`.
+///
+/// Internal value is not validated to be in any particular range.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, From, Into, Debug, Display)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[from(Chars)]
@@ -207,12 +209,17 @@ impl<'a> ToDisplayNE<'a> for BitsOrChars {
 pub(crate) struct PrivBitsOrChars(NonZeroU8);
 
 impl PrivBitsOrChars {
-    pub(crate) fn next_byte(self) -> Option<Self> {
-        self.0
-            .get()
-            .checked_next_multiple_of(8)
-            .map(|x| NonZeroU8::new(x).expect("value should be non-zero"))
-            .map(Self)
+    /// Try to convert to a numeric byte width.
+    ///
+    /// Fill return error if input is >64.
+    pub(crate) fn next_byte(self) -> Result<(NumericByteWidth, bool), FixedWidthToBytesError> {
+        let x = self.0.get();
+        if let Some(y) = x.checked_next_multiple_of(8) {
+            let changed = y > x;
+            NumericByteWidth::try_from(Self(NonZeroU8::new(y).unwrap())).map(|z| (z, changed))
+        } else {
+            Err(FixedWidthToBytesError(x))
+        }
     }
 }
 

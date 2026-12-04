@@ -3681,7 +3681,7 @@ fn read_delim_inner(
                 col = 0;
                 // In theory, one could make a giant file with one column of all
                 // 0's with >4B rows (~8GB). On a 32-bit system this would
-                // overflow a usize.
+                // overflow a usize. Therefore, this is a u64.
                 row = row
                     .checked_add(1)
                     .expect("bounded by total file size (u64)");
@@ -9205,7 +9205,7 @@ impl<C, I, L, T, D, const ORD: bool> Layout<Vec<C>, VecFamily, I, L, ColumnMarke
     fn try_new<F, W, E>(
         cs: Vec<DataSchemaKeywordValues<D>>,
         byte_layout: L,
-        old_bytes: Option<NonZeroU8>,
+        old_bits: Option<NonZeroU8>,
         old_byteord: Option<ByteOrd2_0>,
         start_time: Instant,
         new_col_f: F,
@@ -9237,7 +9237,7 @@ impl<C, I, L, T, D, const ORD: bool> Layout<Vec<C>, VecFamily, I, L, ColumnMarke
                 let now = Instant::now();
                 let ns = now.duration_since1(start_time).as_nanos();
                 let new_layout = Self::new(new_columns, byte_layout);
-                let diag = DataSchemaDiagnostics::new(truncated, old_bytes, old_byteord, ns);
+                let diag = DataSchemaDiagnostics::new(truncated, old_bits, old_byteord, ns);
                 let schema = NewDataSchema::new(new_layout, now, diag);
                 Ok(schema)
             },
@@ -9249,7 +9249,7 @@ impl<C, I, L, T, D, const ORD: bool> Layout<Vec<C>, VecFamily, I, L, ColumnMarke
     fn try_new_nofail<F, W>(
         cs: Vec<DataSchemaKeywordValues<D>>,
         byte_layout: L,
-        old_bytes: Option<NonZeroU8>,
+        old_bits: Option<NonZeroU8>,
         old_byteord: Option<ByteOrd2_0>,
         start_time: Instant,
         new_col_f: F,
@@ -9274,7 +9274,7 @@ impl<C, I, L, T, D, const ORD: bool> Layout<Vec<C>, VecFamily, I, L, ColumnMarke
         let now = Instant::now();
         let ns = now.duration_since1(start_time).as_nanos();
         let new_layout = Self::new(new_columns, byte_layout);
-        let diag = DataSchemaDiagnostics::new(truncated, old_bytes, old_byteord, ns);
+        let diag = DataSchemaDiagnostics::new(truncated, old_bits, old_byteord, ns);
         let schema = NewDataSchema::new(new_layout, now, diag);
         (schema, rng_errors)
     }
@@ -9547,9 +9547,10 @@ impl<T> AnyOrderedUintDataSchema<T> {
             return (Ok(schema), vec![]);
         };
 
-        // read all $PnB, return Some(width) if one width found, return None if
-        // there are no measurements, return error if they are not unique
-        let get_widths = || {
+        // read all $PnB, return Some(bit_width) if one bit width found, return
+        // None if there are no measurements, return error if they are not
+        // unique
+        let get_bit_width = || {
             let rs = ne_cs
                 .nonempty_iter()
                 .map(|c| c.width)
@@ -9590,7 +9591,7 @@ impl<T> AnyOrderedUintDataSchema<T> {
             }
         };
 
-        let new_from_byteord = |local_cs: NEVec<_>, local_bo, old_bytes, old_byteord| {
+        let new_from_byteord = |local_cs: NEVec<_>, local_bo, old_bits, old_byteord| {
             match_many_to_one!(local_bo, ByteOrd2_0, [O1, O2, O3, O4, O5, O6, O7, O8], o, {
                 // Infallible because the bitmask conversion can never fail
                 // fatally. Width is computed separately and will error on a
@@ -9598,7 +9599,7 @@ impl<T> AnyOrderedUintDataSchema<T> {
                 Layout::try_new_nofail(
                     local_cs.into(),
                     o,
-                    old_bytes,
+                    old_bits,
                     old_byteord,
                     start_time,
                     |i, c| {
@@ -9615,24 +9616,18 @@ impl<T> AnyOrderedUintDataSchema<T> {
         };
 
         let bytes_res = match conf.int_width_override {
-            IntWidthOverride::Never => get_widths().and_then(|width| {
+            IntWidthOverride::Never => get_bit_width().and_then(|width| {
                 NumericByteWidth::try_from(width)
                     .map(|x| (x, None))
                     .map_err(SingleFixedWidthError::from)
                     .map_err(OrderedUintDataSchemaErrors::Single)
             }),
-            IntWidthOverride::NextByte => get_widths().and_then(|width| {
+            IntWidthOverride::NextByte => get_bit_width().and_then(|width| {
                 width
                     .next_byte()
-                    .map_or_else(
-                        || Err(FixedWidthToBytesError(width.into())),
-                        NumericByteWidth::try_from,
-                    )
-                    .map(|x| {
-                        let new_bits = u8::from(x).checked_mul(8).expect("lhs should be 1-8");
-                        let old_bytes =
-                            (new_bits != u8::from(width)).then_some(NonZeroU8::from(width));
-                        (x, old_bytes)
+                    .map(|(new_bytes, changed)| {
+                        let old_bits = changed.then_some(NonZeroU8::from(width));
+                        (new_bytes, old_bits)
                     })
                     .map_err(SingleFixedWidthError::from)
                     .map_err(OrderedUintDataSchemaErrors::Single)
@@ -9648,41 +9643,41 @@ impl<T> AnyOrderedUintDataSchema<T> {
             ByteordOverride::Explicit(cb) => {
                 let b = ByteOrd2_0::from_config_byteord(cb);
                 bytes_res
-                    .and_then(|(new_bytes, old_bytes)| {
-                        check_width_and_byteord(new_bytes, b).map(|x| (x, old_bytes))
+                    .and_then(|(new_bytes, old_bits)| {
+                        check_width_and_byteord(new_bytes, b).map(|x| (x, old_bits))
                     })
                     .map_or_else(
                         |es| (Err(es), vec![]),
-                        |(_, old_bytes)| {
-                            new_from_byteord(ne_cs, b, old_bytes, (b != bo).then_some(bo))
+                        |(_, old_bits)| {
+                            new_from_byteord(ne_cs, b, old_bits, (b != bo).then_some(bo))
                                 .first_once(Ok)
                         },
                     )
             }
             ByteordOverride::Endian => bytes_res
-                .and_then(|(new_bytes, old_bytes)| {
+                .and_then(|(new_bytes, old_bits)| {
                     if let Ok(e) = Endian::try_from(bo) {
                         let new_byteord = ByteOrd2_0::from_endian(e, new_bytes);
                         let old_byteord = (new_byteord != bo).then_some(bo);
-                        Ok((new_byteord, old_byteord, old_bytes))
+                        Ok((new_byteord, old_byteord, old_bits))
                     } else {
-                        check_width_and_byteord(new_bytes, bo).map(|x| (x, old_bytes))?;
-                        Ok((bo, None, old_bytes))
+                        check_width_and_byteord(new_bytes, bo).map(|x| (x, old_bits))?;
+                        Ok((bo, None, old_bits))
                     }
                 })
                 .map_or_else(
                     |es| (Err(es), vec![]),
-                    |(fixed_bo, old_byteord, old_bytes)| {
-                        new_from_byteord(ne_cs, fixed_bo, old_bytes, old_byteord).first_once(Ok)
+                    |(fixed_bo, old_byteord, old_bits)| {
+                        new_from_byteord(ne_cs, fixed_bo, old_bits, old_byteord).first_once(Ok)
                     },
                 ),
             ByteordOverride::None => bytes_res
-                .and_then(|(new_bytes, old_bytes)| {
-                    check_width_and_byteord(new_bytes, bo).map(|x| (x, old_bytes))
+                .and_then(|(new_bytes, old_bits)| {
+                    check_width_and_byteord(new_bytes, bo).map(|x| (x, old_bits))
                 })
                 .map_or_else(
                     |es| (Err(es), vec![]),
-                    |(_, old_bytes)| new_from_byteord(ne_cs, bo, old_bytes, None).first_once(Ok),
+                    |(_, old_bits)| new_from_byteord(ne_cs, bo, old_bits, None).first_once(Ok),
                 ),
         }
     }

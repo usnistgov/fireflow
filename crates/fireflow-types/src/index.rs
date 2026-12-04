@@ -56,15 +56,23 @@ macro_rules! newtype_index {
 }
 
 impl IndexFromOne {
-    pub fn check_index(self, len: usize) -> Result<usize, IndexError> {
-        let i = self.into();
-        if i < len {
-            Ok(i)
+    /// Check that index is less than `len`.
+    ///
+    /// `len` is assumed to describe a collection (Vector, slice, etc). This
+    /// will test if the collection can be accessed by the index.
+    pub fn check_index(self, len: usize) -> Result<(), IndexError> {
+        if usize::from(self) < len {
+            Ok(())
         } else {
             Err(IndexError::new(self, len))
         }
     }
 
+    /// Check that index points to a valid insertion point given `len`.
+    ///
+    /// `len` is assumed to describe a collection (Vector, slice, etc). This
+    /// will test if something can be inserted in between two elements of the
+    /// collection.
     pub fn check_boundary_index(self, len: usize) -> Result<(), BoundaryIndexError> {
         if usize::from(self) <= len {
             Ok(())

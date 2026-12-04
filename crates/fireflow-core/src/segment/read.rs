@@ -1851,15 +1851,13 @@ impl NonEmptyOffsetsInner {
 
     /// Read bytes within this segment using mmap
     pub(crate) fn read_contents_mmap<'a>(&self, mmap: &'a Mmap) -> &'a [u8] {
-        let absolute_begin = self.abs_begin().to_usize();
-        let absolute_end = self.abs_end().to_usize();
         // These should not change even if the file is modified during a read.
         // In that case the memory map will be totally invalid (user be warned).
         // If the segment boundaries are outside the length of a valid memory
         // map then this is a code bug since we didn't truncate/validate the
         // offsets properly.
-        assert!(absolute_begin <= mmap.len(), "begin after memmap end");
-        assert!(absolute_end <= mmap.len(), "end after memmap end");
+        let absolute_begin = self.abs_begin().to_usize();
+        let absolute_end = self.abs_end().to_usize();
         &mmap[absolute_begin..absolute_end]
     }
 
@@ -1874,7 +1872,7 @@ impl NonEmptyOffsetsInner {
         self.pair
             .end()
             .checked_add(self.dataset_offset.0)
-            .expect("absolute begin is validated to fit in u64")
+            .expect("absolute end is validated to fit in u64")
     }
 }
 
@@ -2199,7 +2197,7 @@ impl OtherOffsets20 {
         // offset. If zero, exit early.
         let Ok(max_other_len): Result<NonZeroU64, _> = first_seg_begin
             .checked_sub(u64::from(HEADER_LEN))
-            .expect("minimal offset greater than 58")
+            .expect("caller should have checked that first segment does not begin in header")
             .try_into()
         else {
             return LogResult::new_ok(OtherOffsetOutput::default());

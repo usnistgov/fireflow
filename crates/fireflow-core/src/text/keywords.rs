@@ -28,7 +28,7 @@ use crate::text::timestamps::{Btim, Etim, FCSDate, FCSTime, FCSTime60, FCSTime10
 use crate::types::ascii_range::AsciiRangeValue;
 use crate::types::ascii_uint::UintZeroPad20;
 use crate::types::bitmask::BitmaskValue;
-use crate::types::compensation::{Compensation, NewCompError, NewSquareCompError};
+use crate::types::compensation::{Compensation, NewSquareCompError};
 use crate::types::finite_float::{DecimalToFloatError, FiniteFloat};
 use crate::types::read_state::{HeaderReader, HeaderReaderWithDatasetLenError, TEXTReader};
 use crate::types::shortname::{NoCommaNEString, Shortname};
@@ -1614,7 +1614,9 @@ impl FromStrDelim for Compensation3_0 {
             if let Some(remainder) = NonZeroUsize::new(iter.by_ref().count()) {
                 Err(ParseCompError::Extra(remainder, n))
             } else if let Ok(matrix) = Array2::from_shape_vec((n, n), values) {
-                Ok(Compensation::try_from(matrix)
+                // Use restricted try_new method since we know the matrix is
+                // already square
+                Ok(Compensation::try_new_square(matrix)
                     .map(Self)
                     .map_err(|(e, _)| e)?)
             } else {
@@ -1661,7 +1663,7 @@ pub enum ParseCompError {
     #[error("Float could not be parsed")]
     BadFloat,
     #[error("{0}")]
-    New(#[from] NewCompError),
+    New(#[from] NewSquareCompError),
 }
 
 /// The value of the $UNICODE key (3.0 only)
@@ -4851,7 +4853,7 @@ mod tests {
         let conf = EvaledReadStdKeywordsConfig::default();
         assert_eq!(
             Compensation3_0::from_str_with(ne_str!("1,0"), (), &conf),
-            Err(ParseCompError::New(NewCompError::TooSmall))
+            Err(ParseCompError::New(NewSquareCompError::TooSmall))
         );
     }
 

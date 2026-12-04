@@ -1075,10 +1075,7 @@ impl WriteHeaderAndTextConfig<'_> {
     }
 
     pub(crate) fn other_lens(&self) -> Vec<u64> {
-        self.other_segs
-            .iter()
-            .map(|s| s.0.len().to_u64())
-            .collect()
+        self.other_segs.iter().map(|s| s.0.len().to_u64()).collect()
     }
 }
 

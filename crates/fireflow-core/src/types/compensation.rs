@@ -30,10 +30,10 @@ impl TryFrom<Array2<f32>> for Compensation {
     type Error = (NewCompError, Array2<f32>);
 
     fn try_from(matrix: Array2<f32>) -> Result<Self, Self::Error> {
-        if !matrix.is_square() {
-            Err((NewCompError::NotSquare, matrix))
-        } else {
+        if matrix.is_square() {
             Self::try_new_square(matrix).map_err(|(e, m)| (NewCompError::Square(e), m))
+        } else {
+            Err((NewCompError::NotSquare, matrix))
         }
     }
 }
@@ -42,6 +42,7 @@ impl Compensation {
     pub(crate) fn try_new_square(
         matrix: Array2<f32>,
     ) -> Result<Self, (NewSquareCompError, Array2<f32>)> {
+        assert!(matrix.is_square(), "matrix is not square");
         if !matrix.iter().all(|x| x.is_finite()) {
             Err((NewSquareCompError::NotFinite, matrix))
         } else if let Some(dim) = NonZeroUsize::new(matrix.ncols())
@@ -166,8 +167,8 @@ mod tests {
     fn compensation_not_nan() {
         let m = Array2::from_shape_vec((2, 2), vec![0.0, 0.0, 0.0, f32::NAN]).unwrap();
         assert_eq!(
-            Compensation::try_from(m).map_err(|e| e.0),
-            Err(NewCompError::NotFinite)
+            Compensation::try_new_square(m).map_err(|e| e.0),
+            Err(NewSquareCompError::NotFinite)
         );
     }
 
@@ -175,8 +176,8 @@ mod tests {
     fn compensation_not_inf() {
         let m = Array2::from_shape_vec((2, 2), vec![0.0, 0.0, 0.0, f32::INFINITY]).unwrap();
         assert_eq!(
-            Compensation::try_from(m).map_err(|e| e.0),
-            Err(NewCompError::NotFinite)
+            Compensation::try_new_square(m).map_err(|e| e.0),
+            Err(NewSquareCompError::NotFinite)
         );
     }
 
@@ -184,8 +185,8 @@ mod tests {
     fn compensation_not_neg_inf() {
         let m = Array2::from_shape_vec((2, 2), vec![0.0, 0.0, 0.0, f32::NEG_INFINITY]).unwrap();
         assert_eq!(
-            Compensation::try_from(m).map_err(|e| e.0),
-            Err(NewCompError::NotFinite)
+            Compensation::try_new_square(m).map_err(|e| e.0),
+            Err(NewSquareCompError::NotFinite)
         );
     }
 
@@ -202,8 +203,8 @@ mod tests {
     fn compensation_not_toosmall() {
         let m = Array2::from_shape_vec((1, 1), vec![0.0]).unwrap();
         assert_eq!(
-            Compensation::try_from(m).map_err(|e| e.0),
-            Err(NewCompError::TooSmall)
+            Compensation::try_new_square(m).map_err(|e| e.0),
+            Err(NewSquareCompError::TooSmall)
         );
     }
 }

@@ -28,7 +28,7 @@ use crate::text::timestamps::{Btim, Etim, FCSDate, FCSTime, FCSTime60, FCSTime10
 use crate::types::ascii_range::AsciiRangeValue;
 use crate::types::ascii_uint::UintZeroPad20;
 use crate::types::bitmask::BitmaskValue;
-use crate::types::compensation::{Compensation, NewCompError};
+use crate::types::compensation::{Compensation, NewCompError, NewSquareCompError};
 use crate::types::finite_float::{DecimalToFloatError, FiniteFloat};
 use crate::types::read_state::{HeaderReader, HeaderReaderWithDatasetLenError, TEXTReader};
 use crate::types::shortname::{NoCommaNEString, Shortname};
@@ -1434,34 +1434,38 @@ impl Compensation2_0 {
         par: Par,
         conf: &ReadDataKeywordsConfig,
     ) -> DeferredSwitchableErrors<Option<Self>, ProcessOptionalFailure, LookupComp2_0Error> {
-        // column = src measurement
-        // row = target measurement
-        // These are "flipped" in 2.0, where "column" goes TO the "row"
-        let n = par.0;
+        // Some notes for sanity:
+        // - column = src measurement
+        // - row = target measurement
+        // - These are "flipped" in 2.0, where "column" goes TO the "row"
+
+        // Iterate through $PAR x $PAR space to lookup Dfc keywords. Only keep
+        // non-zero values and warnings to save memory.
         let flag = conf.process_optional_failure;
+        let n = par.0;
         let (xs, warnings): (Vec<_>, Vec<_>) = (0..n)
             .cartesian_product(0..n)
-            .map(|(r, c)| {
+            .filter_map(|(r, c)| {
                 let i = BiMeasIndex::new(c.into(), r.into());
                 match Dfc::lookup(kws, i, flag) {
-                    Ok(x) => (x, None),
-                    Err(w) => (None, Some(LookupComp2_0Error::Dfc(w))),
+                    Ok(Some(v)) => v.0.is_zero().then_some(Ok((r, c, v.0))),
+                    Ok(None) => None,
+                    Err(w) => Some(Err(LookupComp2_0Error::Dfc(w))),
                 }
             })
-            .unzip();
-        let res = if xs.iter().all(|x| x.is_none_or(|y| y.0.is_zero())) || xs.is_empty() {
-            // If all entries are either none (failed lookup) or zero
-            // (successful lookup that yielded zero), then the entire matrix is
-            // just zeros and we can ignore it.
+            .partition_result();
+        let res = if xs.is_empty() {
+            // If there are no non-zero values, don't return a matrix since it
+            // will be entirely filled with zeros.
             LogResult::new_switchable_ok(None, flag)
         } else {
-            let ys = xs
-                .into_iter()
-                .map(Option::unwrap_or_default)
-                .map(f32::from)
-                .collect();
-            let matrix = Array2::from_shape_vec((n, n), ys).expect("shape is checked above");
-            Compensation::try_from(matrix)
+            let mut matrix = Array2::zeros((n, n));
+            for (r, c, v) in xs {
+                matrix[[r, c]] = v;
+            }
+            // Use restricted try_new method here since we know that the matrix
+            // is already a square.
+            Compensation::try_new_square(matrix)
                 .map(|x| Some(Self(x)))
                 .map_err(|(e, m)| {
                     // Return non-zero keywords to non-standard list on failure
@@ -1481,7 +1485,7 @@ impl Compensation2_0 {
                 })
                 .into_deferred_switchable3(flag)
         };
-        res.extend_deferred_switchable_errors3(warnings.into_iter().flatten())
+        res.extend_deferred_switchable_errors3(warnings)
     }
 
     pub fn all_keywords(&self) -> impl Iterator<Item = DfcKeyword> {
@@ -1571,7 +1575,7 @@ impl Compensation2_0 {
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum LookupComp2_0Error {
     Dfc(LookupDfcError),
-    Matrix(NewCompError),
+    Matrix(NewSquareCompError),
 }
 
 /// The value of the $COMP keyword (3.0 only)

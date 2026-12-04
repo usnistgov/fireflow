@@ -32,19 +32,27 @@ impl TryFrom<Array2<f32>> for Compensation {
     fn try_from(matrix: Array2<f32>) -> Result<Self, Self::Error> {
         if !matrix.is_square() {
             Err((NewCompError::NotSquare, matrix))
-        } else if !matrix.iter().all(|x| x.is_finite()) {
-            Err((NewCompError::NotFinite, matrix))
-        } else if let Some(dim) = NonZeroUsize::new(matrix.ncols())
-            && dim.get() > 1
-        {
-            Ok(Self { matrix, dim })
         } else {
-            Err((NewCompError::TooSmall, matrix))
+            Self::try_new_square(matrix).map_err(|(e, m)| (NewCompError::Square(e), m))
         }
     }
 }
 
 impl Compensation {
+    pub(crate) fn try_new_square(
+        matrix: Array2<f32>,
+    ) -> Result<Self, (NewSquareCompError, Array2<f32>)> {
+        if !matrix.iter().all(|x| x.is_finite()) {
+            Err((NewSquareCompError::NotFinite, matrix))
+        } else if let Some(dim) = NonZeroUsize::new(matrix.ncols())
+            && dim.get() > 1
+        {
+            Ok(Self { matrix, dim })
+        } else {
+            Err((NewSquareCompError::TooSmall, matrix))
+        }
+    }
+
     /// Add a new row/column corresponding to an identity transform.
     ///
     /// This is useful when inserting new measurements. Since $COMP needs to be
@@ -117,6 +125,18 @@ impl Compensation {
 pub enum NewCompError {
     #[error("compensation matrix must be square")]
     NotSquare,
+    #[error("{0}")]
+    Square(NewSquareCompError),
+}
+
+/// Error when making new compensation matrix from a square float matrix.
+#[derive(Debug, Error, PartialEq, Eq, Clone, Copy)]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(
+    feature = "python",
+    pyerr(fireflow_types::python::InvalidKeywordValueError)
+)]
+pub enum NewSquareCompError {
     #[error("compensation matrix must be 2x2 or bigger")]
     TooSmall,
     #[error("compensation matrix may not have Nan, +Inf, or -Inf")]

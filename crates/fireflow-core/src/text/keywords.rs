@@ -1448,7 +1448,7 @@ impl Compensation2_0 {
             .filter_map(|(r, c)| {
                 let i = BiMeasIndex::new(c.into(), r.into());
                 match Dfc::lookup(kws, i, flag) {
-                    Ok(Some(v)) => v.0.is_zero().then_some(Ok((r, c, v.0))),
+                    Ok(Some(v)) => (!v.0.is_zero()).then_some(Ok((r, c, v.0))),
                     Ok(None) => None,
                     Err(w) => Some(Err(LookupComp2_0Error::Dfc(w))),
                 }

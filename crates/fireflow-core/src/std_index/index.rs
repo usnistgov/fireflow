@@ -19,6 +19,7 @@ use fireflow_types::keys::raw_std::{
 };
 use fireflow_types::keys::{DollarStdKey, PseudoStdKey, StdKey};
 use fireflow_types::keywords::Version;
+use fireflow_types::num::IntExt as _;
 use nonempty::{NEStr, NEString, NEVec};
 
 use derive_more::{Display, From};
@@ -422,14 +423,20 @@ impl<const HAS_PRE: bool> RawStdKeyIndex<HAS_PRE> {
     }
 
     pub(crate) fn n_offsets(&self) -> usize {
+        // A really clever/evil person could theoretically make an index whose
+        // total length exceeds usize.
         self.root
             .len()
-            .checked_add(self.meas.len())
-            .and_then(|x| x.checked_add(self.gate.len()))
-            .and_then(|x| x.checked_add(self.region.len()))
-            .and_then(|x| x.checked_add(self.csv_flag.len()))
-            .and_then(|x| x.checked_add(self.dfc.len()))
-            .expect("number of offsets exceeds usize")
+            .try_add(&self.meas.len())
+            .unwrap()
+            .try_add(&self.gate.len())
+            .unwrap()
+            .try_add(&self.region.len())
+            .unwrap()
+            .try_add(&self.csv_flag.len())
+            .unwrap()
+            .try_add(&self.dfc.len())
+            .unwrap()
     }
 
     pub(crate) fn concat(

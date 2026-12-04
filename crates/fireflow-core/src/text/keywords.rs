@@ -50,6 +50,7 @@ use fireflow_types::keys::raw_std::{
 use fireflow_types::keywords::{
     MeasKeywordClass, OpticalFeature, OpticalFeatureError, RootKeywordClass, Version,
 };
+use fireflow_types::num::{IntExt as _, OverflowMulIntegerError};
 use fireflow_types::ranged_float::{NonNegFloat, PositiveFloat, RangedFloatError};
 use fireflow_types::textdelim::{DelimCollisionError, HasDelim, TEXTDelim};
 use nonempty::{
@@ -1597,27 +1598,22 @@ impl FromStrDelim for Compensation3_0 {
     const DELIM: char = ',';
 
     fn from_iter<'a>(mut iter: impl Iterator<Item = &'a str>) -> Result<Self, Self::Err> {
-        if let Some(first) = iter.next().and_then(|x| x.parse::<usize>().ok()) {
-            let n = first;
-            let expected = n.checked_mul(n).ok_or(ParseCompError::Overflow)?;
+        if let Some(n) = iter.next().and_then(|x| x.parse::<usize>().ok()) {
+            let expected = n.try_mul(&n).map_err(ParseCompError::Overflow)?;
             let values = iter
                 .by_ref()
                 .take(expected)
                 .map(str::parse::<f32>)
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|_| ParseCompError::BadFloat)?;
-            let remainder = iter.by_ref().count();
-            if values.len() == expected {
-                let matrix =
-                    Array2::from_shape_vec((n, n), values).expect("shape is checked above");
+            let found = values.len();
+            if let Some(remainder) = NonZeroUsize::new(iter.by_ref().count()) {
+                Err(ParseCompError::Extra(remainder, n))
+            } else if let Ok(matrix) = Array2::from_shape_vec((n, n), values) {
                 Ok(Compensation::try_from(matrix)
                     .map(Self)
                     .map_err(|(e, _)| e)?)
             } else {
-                let found = values
-                    .len()
-                    .checked_add(remainder)
-                    .expect("this is bounded by the parsed input string which is bounded by usize");
                 Err(ParseCompError::WrongLength { expected, found })
             }
         } else {
@@ -1654,8 +1650,10 @@ pub enum ParseCompError {
     WrongLength { found: usize, expected: usize },
     #[error("Could not determine length")]
     BadLength,
-    #[error("Length could not fit in memory")]
-    Overflow,
+    #[error("Found {0} extra values at the end for matrix width/height {1}")]
+    Extra(NonZeroUsize, usize),
+    #[error("Error when computing length: {0}")]
+    Overflow(OverflowMulIntegerError<usize>),
     #[error("Float could not be parsed")]
     BadFloat,
     #[error("{0}")]
@@ -2843,12 +2841,19 @@ impl<'a> ToDisplayNE<'a> for NEUnstainedCenters {
 pub enum ParseUnstainedCenterError {
     #[error("Names are not unique")]
     NonUnique,
-    #[error("Expected {expected} values, found {found}")]
-    BadLength { found: usize, expected: usize },
+    #[error(
+        "Expected {expected} {which}, found {found}",
+        which = if *.is_meas { "measurement names"} else { "float values" }
+    )]
+    TooFew {
+        found: usize,
+        expected: usize,
+        is_meas: bool,
+    },
+    #[error("Found {0} extra values for length {1}")]
+    Extra(NonZeroUsize, usize),
     #[error("Could not parse N")]
     BadN,
-    #[error("Length could not fit into memory")]
-    Overflow,
     #[error("Error parsing float value(s)")]
     BadFloat,
     #[error("{0}")]
@@ -2931,30 +2936,32 @@ impl FromStrDelim for UnstainedCenters {
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(ParseUnstainedCenterError::Shortname)?;
             if measurements.iter().unique().count() < measurements.len() {
-                return Err(ParseUnstainedCenterError::NonUnique);
-            }
-            let values: Vec<_> = iter
-                .by_ref()
-                .take(n)
-                .map(str::parse::<f32>)
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|_| ParseUnstainedCenterError::BadFloat)?;
-            let remainder = iter.by_ref().count();
-            let expected = n
-                .checked_mul(2)
-                .ok_or(ParseUnstainedCenterError::Overflow)?;
-            let total = values
-                .len()
-                .checked_add(measurements.len())
-                .expect("this is bounded by 'expected' which is validated above");
-            if total == expected {
-                let ys = measurements.into_iter().zip(values).collect();
-                Ok(Self(ys))
+                Err(ParseUnstainedCenterError::NonUnique)
+            } else if measurements.len() < n {
+                Err(ParseUnstainedCenterError::TooFew {
+                    found: measurements.len(),
+                    expected: n,
+                    is_meas: true,
+                })
             } else {
-                let found = total
-                    .checked_add(remainder)
-                    .expect("this is bounded by the length of the input string");
-                Err(ParseUnstainedCenterError::BadLength { found, expected })
+                let values: Vec<_> = iter
+                    .by_ref()
+                    .take(n)
+                    .map(str::parse::<f32>)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| ParseUnstainedCenterError::BadFloat)?;
+                if values.len() < n {
+                    Err(ParseUnstainedCenterError::TooFew {
+                        found: values.len(),
+                        expected: n,
+                        is_meas: false,
+                    })
+                } else if let Some(remainder) = NonZeroUsize::new(iter.by_ref().count()) {
+                    Err(ParseUnstainedCenterError::Extra(remainder, n))
+                } else {
+                    let ys = measurements.into_iter().zip(values).collect();
+                    Ok(Self(ys))
+                }
             }
         } else {
             Err(ParseUnstainedCenterError::BadN)
@@ -4775,13 +4782,27 @@ mod tests {
     }
 
     #[test]
-    fn unstained_centers_wrong_len() {
+    fn unstained_centers_too_few_meas() {
         let conf = EvaledReadStdKeywordsConfig::default();
         assert_eq!(
-            UnstainedCenters::from_str_with(ne_str!("2,X,0"), (), &conf),
-            Err(ParseUnstainedCenterError::BadLength {
-                found: 2,
-                expected: 4
+            UnstainedCenters::from_str_with(ne_str!("2,X"), (), &conf),
+            Err(ParseUnstainedCenterError::TooFew {
+                found: 1,
+                expected: 2,
+                is_meas: true,
+            })
+        );
+    }
+
+    #[test]
+    fn unstained_centers_too_few_values() {
+        let conf = EvaledReadStdKeywordsConfig::default();
+        assert_eq!(
+            UnstainedCenters::from_str_with(ne_str!("2,X,Y,0"), (), &conf),
+            Err(ParseUnstainedCenterError::TooFew {
+                found: 1,
+                expected: 2,
+                is_meas: false,
             })
         );
     }

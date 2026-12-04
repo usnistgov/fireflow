@@ -8,22 +8,22 @@ use std::marker::PhantomData;
 use std::num::{NonZeroU64, NonZeroUsize};
 
 /// Error when adding two integers leads to overflow.
-#[derive(Error, Debug, Clone, Copy, PartialEq)]
+#[derive(Error, Debug, Clone, Copy, PartialEq, Eq)]
 #[error("overflow when adding {0} and {1}")]
 pub struct OverflowAddIntegerError<T>(T, T);
 
 /// Error when multiplying two integers leads to overflow.
-#[derive(Error, Debug, Clone, Copy, PartialEq)]
+#[derive(Error, Debug, Clone, Copy, PartialEq, Eq)]
 #[error("overflow when multiplying {0} and {1}")]
 pub struct OverflowMulIntegerError<T>(T, T);
 
 /// Error when converting integer type to [`usize`]
-#[derive(Error, Debug, Clone, Copy, PartialEq)]
+#[derive(Error, Debug, Clone, Copy, PartialEq, Eq)]
 #[error("could not convert {0} to usize")]
 pub struct IntegerToUsizeError<T>(T);
 
 /// Error when converting integer type from [`usize`]
-#[derive(Error, Debug, Clone, Copy, PartialEq)]
+#[derive(Error, Debug, Clone, Copy, PartialEq, Eq)]
 #[error("could not convert usize {0} to {n}", n = type_name::<T>())]
 pub struct UsizeToIntegerError<T>(usize, PhantomData<T>);
 

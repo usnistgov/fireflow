@@ -11,6 +11,7 @@ use crate::types::shortname::Shortname;
 
 use fireflow_types::config::{ConfigFlag as _, SpilloverMeasurementMode, TrimIntraValueWhitespace};
 use fireflow_types::index::MeasIndex;
+use fireflow_types::num::{IntExt as _, OverflowMulIntegerError};
 use fireflow_types::textdelim::{DelimCollisionError, HasDelim, TEXTDelim};
 use nonempty::{
     IntoIteratorExt as _, NEConcat, NEConcat5, NEDelim, NESlice, NEStr, NEString, NEVec,
@@ -159,35 +160,44 @@ impl<'a> GenericSpillover<&'a str> {
     fn try_from_iter(
         mut xs: impl Iterator<Item = &'a str>,
     ) -> Result<Self, ParseGenericSpilloverError> {
-        if let Some(first) = xs.next().and_then(|x| x.parse::<usize>().ok()) {
-            let n = first;
+        if let Some(n) = xs.next().and_then(|x| x.parse::<usize>().ok()) {
             let nn = n
-                .checked_mul(n)
-                .ok_or(ParseGenericSpilloverError::Overflow)?;
-            let expected = n
-                .checked_add(nn)
-                .ok_or(ParseGenericSpilloverError::Overflow)?;
+                .try_mul(&n)
+                .map_err(ParseGenericSpilloverError::Overflow)?;
             let measurements: Vec<_> = xs.by_ref().take(n).collect();
-            let values: Vec<_> = xs.collect();
-            let total = measurements
-                .len()
-                .checked_add(values.len())
-                .expect("this is bounded by length of parsed input string");
-            if total == expected {
-                if let Ok(fvalues) = values
-                    .into_iter()
-                    .map(str::parse::<f32>)
-                    .collect::<Result<Vec<_>, _>>()
-                {
-                    let matrix =
-                        Array2::from_shape_vec((n, n), fvalues).expect("shape was checked above");
+            let mn = measurements.len();
+            if mn < n {
+                Err(ParseGenericSpilloverError::TooFewNames {
+                    total: mn,
+                    expected: n,
+                })
+            } else if let Ok(values) = xs
+                .by_ref()
+                .take(nn)
+                .map(str::parse::<f32>)
+                .collect::<Result<Vec<_>, _>>()
+            {
+                let vn = values.len();
+                if let Some(remainder) = NonZeroUsize::new(xs.count()) {
+                    Err(ParseGenericSpilloverError::Extra(remainder, n))
+                } else if let Ok(matrix) = Array2::from_shape_vec((n, n), values) {
+                    // NOTE: this will check the following:
+                    // - measurement names are unique
+                    // - matrix is at least 2x2
+                    //
+                    // This also checks if meas length matches matrix side
+                    // length and that the matrix is square but these are
+                    // already enforced here.
                     Ok(Self::try_new(measurements, matrix)
                         .map_err(ParseGenericSpilloverError::New)?)
                 } else {
-                    Err(ParseGenericSpilloverError::BadFloat)
+                    Err(ParseGenericSpilloverError::TooFewValues {
+                        total: vn,
+                        expected: nn,
+                    })
                 }
             } else {
-                Err(ParseGenericSpilloverError::WrongLength { total, expected })
+                Err(ParseGenericSpilloverError::BadFloat)
             }
         } else {
             Err(ParseGenericSpilloverError::BadN)
@@ -323,14 +333,18 @@ pub enum ParseSpilloverError {
 pub enum ParseGenericSpilloverError {
     #[error("{0}")]
     New(NewSpilloverError),
-    #[error("Expected {expected} entries, found {total}")]
-    WrongLength { total: usize, expected: usize },
+    #[error("Expected {expected} measurement names, found {total}")]
+    TooFewNames { total: usize, expected: usize },
+    #[error("Expected {expected} matrix values, found {total}")]
+    TooFewValues { total: usize, expected: usize },
+    #[error("Found {0} extra values for length {1}")]
+    Extra(NonZeroUsize, usize),
     #[error("Float could not be parsed")]
     BadFloat,
     #[error("N could not be parsed")]
     BadN,
-    #[error("Length could not fit in memory")]
-    Overflow,
+    #[error("Could not compute n*n: {0}")]
+    Overflow(OverflowMulIntegerError<usize>),
 }
 
 /// Error when parsing a measurement index in [`Spillover`]
@@ -510,20 +524,35 @@ mod tests {
     }
 
     #[test]
-    fn spillover_name_wrong_length() {
+    fn spillover_values_too_few_names() {
+        let conf = EvaledReadStdKeywordsConfig::default();
+        let ns = [&"wormtail".parse::<Shortname>().unwrap()];
+        let v = ne_str!("2,wormtail");
+        assert_eq!(
+            Spillover::from_str_with(v, &ns, &conf),
+            Err(ParseSpilloverError::Generic(
+                ParseGenericSpilloverError::TooFewNames {
+                    total: 1,
+                    expected: 2
+                }
+            ))
+        );
+    }
+
+    #[test]
+    fn spillover_values_too_few_values() {
         let conf = EvaledReadStdKeywordsConfig::default();
         let ns = [
             &"moody".parse::<Shortname>().unwrap(),
             &"padfoot".parse::<Shortname>().unwrap(),
-            &"prongs".parse::<Shortname>().unwrap(),
         ];
-        let v = ne_str!("2,moody,padfoot,prongs,0,0,0,0");
+        let v = ne_str!("2,moody,padfoot,0,0,0");
         assert_eq!(
             Spillover::from_str_with(v, &ns, &conf),
             Err(ParseSpilloverError::Generic(
-                ParseGenericSpilloverError::WrongLength {
-                    total: 7,
-                    expected: 6
+                ParseGenericSpilloverError::TooFewValues {
+                    total: 3,
+                    expected: 4
                 }
             ))
         );

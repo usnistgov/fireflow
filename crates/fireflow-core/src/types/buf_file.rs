@@ -140,7 +140,7 @@ impl<R> BufFileReader_<R> {
     }
 
     fn advance_pos(&mut self, n: usize) -> io::Result<usize> {
-        self.pos = self.pos.try_add(&n.to_u64()).unwrap();
+        self.pos.add_asn_yolo(&n.to_u64());
         if self.pos > self.file_len {
             let msg = "file was changed on disk and is now longer than when initially read";
             Err(io::Error::other(msg))

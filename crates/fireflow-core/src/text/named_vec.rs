@@ -13,6 +13,7 @@ use crate::text::relational::{
 use crate::types::shortname::Shortname;
 
 use fireflow_types::index::{BoundaryIndexError, IndexError, IndexFromOne, MeasIndex};
+use fireflow_types::num::IntExt as _;
 use nonempty::{IntoIteratorExt as _, NEVec, NonEmptyIterator as _};
 use type_families::{
     BifunctorOnce, Functor, Monoid, Pointed, impl_functor_once, impl_kind1, impl_kind2,
@@ -539,7 +540,7 @@ impl<K, U, V> NamedVec<K, U, V> {
             .enumerate()
             .zip(iter::repeat(pos))
             .map(|((i, r), pos_)| {
-                let j = if i >= pos_ { i + 1 } else { i };
+                let j = if i >= pos_ { i.add_yolo(&1) } else { i };
                 r.both(
                     |x| x.key.clone(),
                     |x| x.key.as_opt().cloned().unwrap_or(MeasIndex::from(j).into()),
@@ -648,7 +649,7 @@ impl<K, U, V> NamedVec<K, U, V> {
                 IndexedElement::new(nleft.into(), &c.key, &mut c.value),
                 it.next().expect("caller should have checked the length"),
             );
-            let right_r = Self::alter_paired_vec(&mut r.right, it.by_ref(), 1 + nleft, &g);
+            let right_r = Self::alter_paired_vec(&mut r.right, it.by_ref(), nleft.add_yolo(&1), &g);
             ret.push(center_r);
             ret.extend(right_r);
         }
@@ -677,7 +678,7 @@ impl<K, U, V> NamedVec<K, U, V> {
                 .enumerate()
                 .map(|(i, x)| x.both(|_| ErrorsResult::new_err(i), ErrorsResult::new_ok))
                 .sequence_commutative()
-                .map_errors(|i| f_error((i + offset).into(), KeyIsOptical(true)))
+                .map_errors(|i| f_error((i.add_yolo(&offset)).into(), KeyIsOptical(true)))
         };
 
         let nleft = self.left.len();
@@ -692,7 +693,7 @@ impl<K, U, V> NamedVec<K, U, V> {
                 .center()
                 .ok_or(f_error(nleft.into(), KeyIsOptical(false)))
                 .into_log();
-            let right_res = check_optical(xs_right, nleft + 1);
+            let right_res = check_optical(xs_right, nleft.add_yolo(&1));
             left_res
                 .zip3_commutative(center_res, right_res)
                 .map_ok_value(|(ys_left, y_center, ys_right)| {
@@ -700,7 +701,7 @@ impl<K, U, V> NamedVec<K, U, V> {
                     let c = &mut r.center;
                     let center_index = IndexedElement::new(nleft.into(), &c.key, &mut c.value);
                     let center_out = f_center(center_index, y_center);
-                    let right_out = go(&mut r.right, ys_right, 1 + nleft);
+                    let right_out = go(&mut r.right, ys_right, nleft.add_yolo(&1));
                     left_out.chain([center_out]).chain(right_out).collect()
                 })
         } else {
@@ -767,7 +768,7 @@ impl<K, U, V> NamedVec<K, U, V> {
             xs.into_iter()
                 .enumerate()
                 .map(|(i, p)| {
-                    let j = i + offset;
+                    let j = i.add_yolo(&offset);
                     f(j.into(), p.value).map_ok_value(|value| Pair::new(p.key, value))
                 })
                 .sequence_commutative()
@@ -775,7 +776,7 @@ impl<K, U, V> NamedVec<K, U, V> {
         if let Some(r) = self.center_right {
             let nleft = self.left.len();
             let lres = go(self.left, 0);
-            let rres = go(r.right, nleft + 1);
+            let rres = go(r.right, nleft.add_yolo(&1));
             lres.zip_commutative(rres)
                 .map_ok_value(|(left, right)| NamedVec::new_split(left, r.center, right))
         } else {
@@ -785,12 +786,11 @@ impl<K, U, V> NamedVec<K, U, V> {
 
     /// Return number of all elements.
     pub(crate) fn len(&self) -> usize {
-        let llen = self.left.len();
         let rlen = self
             .center_right
             .as_ref()
-            .map_or(0, |cr| cr.right.len() + 1);
-        llen + rlen
+            .map_or(0, |cr| cr.right.len().add_yolo(&1));
+        self.left.len().add_yolo(&rlen)
     }
 
     /// Return true if there are no contained elements.
@@ -1160,11 +1160,11 @@ impl<K, U, V> NamedVec<K, U, V> {
                         // if name matches in right vector, remove from right
                         // and put center+right back on tail of parent struct
                         let i = Self::position_by_name(&r.right, n)?;
-                        let offset = self.left.len() + 1;
-                        self.check_removed_key((i + offset).into())?;
+                        let offset = self.left.len().add_yolo(&1);
+                        self.check_removed_key((i.add_yolo(&offset)).into())?;
                         let p = r.right.remove(i);
                         self.center_right = Some(r);
-                        Ok(((offset + i).into(), Element::NonCenter(p.value)))
+                        Ok(((offset.add_yolo(&i)).into(), Element::NonCenter(p.value)))
                     }
                 } else {
                     Err(e.into())
@@ -1595,12 +1595,12 @@ impl<K, U, V> NamedVec<K, U, V> {
         let go = |xs: PairedVec<K, V>, offset: usize| {
             xs.into_iter()
                 .enumerate()
-                .map(|(i, p)| try_go(i + offset, p).into_nowarn())
+                .map(|(i, p)| try_go(i.add_yolo(&offset), p).into_nowarn())
                 .sequence_commutative()
         };
 
         if let Some(r) = self.center_right {
-            let offset = self.left.len() + 1;
+            let offset = self.left.len().add_yolo(&1);
             let lres = go(self.left, 0);
             let rres = go(r.right, offset);
             lres.zip_commutative(rres)
@@ -1688,7 +1688,11 @@ impl<K, U, V> NamedVec<K, U, V> {
             .enumerate()
             .filter(|(i, _)| *i != usize::from(index))
             .map(|(i, r)| {
-                let j = if i > index.into() { i - 1 } else { i };
+                let j = if i > index.into() {
+                    i.checked_sub(1).expect("this will always be > 0")
+                } else {
+                    i
+                };
                 r.both(
                     |x| x.key.clone(),
                     |x| x.key.as_opt().cloned().unwrap_or(MeasIndex::from(j).into()),

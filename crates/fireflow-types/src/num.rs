@@ -27,17 +27,58 @@ where
 }
 
 pub trait IntExt: Sized {
+    /// Add and assign with saturation
+    fn sat_add(&mut self, rhs: Self);
+
+    /// Add and assign with saturation
+    fn sat_inc(&mut self);
+
     /// Add with an explicit error.
     ///
     /// This is intended for situations where overflow is possible and throwing
     /// an error is the right thing to do.
     fn try_add(self, rhs: &Self) -> Result<Self, OverflowAddIntegerError<Self>>;
 
+    /// Add two numbers with the assumption that overflow will not happen.
+    ///
+    /// This is intended for situations where overflow is possible but
+    /// exceedingly unlikely given the scale of the universe.
+    #[must_use]
+    fn add_yolo(self, rhs: &Self) -> Self
+    where
+        Self: fmt::Debug,
+    {
+        self.try_add(rhs).expect("this is very unlikely to happen")
+    }
+
+    /// Add and assign with the assumption that overflow will not happen.
+    ///
+    /// This is intended for situations where overflow is possible but
+    /// exceedingly unlikely given the scale of the universe.
+    fn add_asn_yolo(&mut self, rhs: &Self)
+    where
+        Self: fmt::Debug + Copy,
+    {
+        *self = (*self).add_yolo(rhs);
+    }
+
     /// Multiply with an explicit error.
     ///
     /// This is intended for situations where overflow is possible and throwing
     /// an error is the right thing to do.
     fn try_mul(self, rhs: &Self) -> Result<Self, OverflowMulIntegerError<Self>>;
+
+    /// Multiply two numbers with the assumption that overflow will not happen.
+    ///
+    /// This is intended for situations where overflow is possible but
+    /// exceedingly unlikely given the scale of the universe.
+    #[must_use]
+    fn mul_yolo(self, rhs: &Self) -> Self
+    where
+        Self: fmt::Debug,
+    {
+        self.try_mul(rhs).expect("this is very unlikely to happen")
+    }
 }
 
 pub trait NonZeroU64Ext: Sized {
@@ -68,6 +109,14 @@ impl ToUsizeExt for u64 {}
 macro_rules! impl_int_ext {
     ($t:ident) => {
         impl IntExt for $t {
+            fn sat_add(&mut self, rhs: Self) {
+                *self = self.saturating_add(rhs);
+            }
+
+            fn sat_inc(&mut self) {
+                self.sat_add(1)
+            }
+
             fn try_add(self, rhs: &Self) -> Result<Self, OverflowAddIntegerError<Self>> {
                 self.checked_add(*rhs)
                     .ok_or(OverflowAddIntegerError(self, *rhs))
@@ -86,6 +135,14 @@ impl_int_ext!(u64);
 impl_int_ext!(usize);
 
 impl IntExt for NonZeroUsize {
+    fn sat_add(&mut self, rhs: Self) {
+        *self = self.saturating_add(rhs.get());
+    }
+
+    fn sat_inc(&mut self) {
+        self.sat_add(Self::MIN);
+    }
+
     fn try_add(self, rhs: &Self) -> Result<Self, OverflowAddIntegerError<Self>> {
         self.checked_add(rhs.get())
             .ok_or(OverflowAddIntegerError(self, *rhs))

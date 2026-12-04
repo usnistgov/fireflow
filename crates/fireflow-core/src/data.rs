@@ -2689,10 +2689,7 @@ where
     C: ColumnIsFixed,
 {
     fn nbytes(&self) -> u64 {
-        self.event_width()
-            .to_u64()
-            .try_mul(&self.nrows().to_u64())
-            .unwrap()
+        self.event_width().to_u64().mul_yolo(&self.nrows().to_u64())
     }
 }
 
@@ -2700,11 +2697,7 @@ impl<I, L, M, const ORD: bool> LayoutSize
     for Layout<DataFrame<NativeSeries<DelimAsciiRange>>, DataFrameFamily, I, L, M, ORD>
 {
     fn nbytes(&self) -> u64 {
-        let n = self
-            .nrows()
-            .to_u64()
-            .try_mul(&self.width().to_u64())
-            .unwrap();
+        let n = self.nrows().to_u64().mul_yolo(&self.width().to_u64());
         if let Some(ndelim) = n.checked_sub(1) {
             let go = |col: &NativeSeries<DelimAsciiRange>| -> u64 {
                 col.as_ref()
@@ -2713,7 +2706,7 @@ impl<I, L, M, const ORD: bool> LayoutSize
                     .sum()
             };
             let ndigits: u64 = self.container.as_ref().iter().map(go).sum();
-            ndigits.try_add(&ndelim).unwrap()
+            ndigits.add_yolo(&ndelim)
         } else {
             0
         }
@@ -10535,7 +10528,7 @@ where
     F: Fn(&R) -> NonZeroUsize,
 {
     let (s0, ss) = ranges.nonempty_iter().map(&f).next();
-    let nbytes = ss.fold(s0, |acc, s| acc.try_add(&s).unwrap());
+    let nbytes = ss.fold(s0, |acc, s| acc.add_yolo(&s));
     let offsets = ranges
         .iter()
         .map(f)

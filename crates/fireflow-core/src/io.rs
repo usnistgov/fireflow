@@ -26,7 +26,7 @@ use fireflow_types::config::{
     ReadOffsetConfig, ReadSharedConfig,
 };
 use fireflow_types::keywords::Version;
-use fireflow_types::num::{NonZeroU64Ext as _, ToUsizeExt as _, Usize64Ext as _};
+use fireflow_types::num::{IntExt as _, NonZeroU64Ext as _, ToUsizeExt as _, Usize64Ext as _};
 use nonempty::NESlice;
 
 use derive_more::AsRef;
@@ -281,7 +281,7 @@ impl AnyReader {
             if count >= skip.unwrap_or_default() {
                 outputs.push(ret);
             }
-            count += 1;
+            count.add_asn_yolo(&1);
             // Subsequent start times will be a bit shorter because the file is
             // already open.
             start_time = Instant::now();
@@ -363,7 +363,7 @@ impl AnyReader {
                 Some((ret, std_out))
             };
             outputs.extend(nextdata_res);
-            count += 1;
+            count.add_asn_yolo(&1);
             // Subsequent start times will be a bit shorter because the file is
             // already open.
             start_time = Instant::now();
@@ -519,7 +519,7 @@ impl AnyReader {
                 Some(ret)
             };
             outputs.extend(nextdata_res);
-            count += 1;
+            count.add_asn_yolo(&1);
             // Subsequent start times will be a bit shorter because the file is
             // already open.
             start_time = Instant::now();
@@ -574,8 +574,13 @@ impl AnyReader {
                 }
             },
             |r: &'a _, p0| {
-                let p1 = p0 + nbytes.to_usize();
-                let remaining = r.len() - p0;
+                let p1 = p0
+                    .checked_add(nbytes.to_usize())
+                    .expect("caller must ensure start_pos + nbytes does not overflow u64");
+                let remaining = r
+                    .len()
+                    .checked_sub(p0)
+                    .expect("caller must ensure start_pos is within buffer");
                 if remaining < nbytes.to_usize() {
                     Err(ImpureError::Pure(remaining.to_u64()))
                 } else {
@@ -611,8 +616,13 @@ impl AnyReader {
                 }
             },
             |r, p0| {
-                let p1 = p0 + LEN;
-                let remaining = r.len() - p0;
+                let p1 = p0
+                    .checked_add(LEN)
+                    .expect("caller must ensure start_pos + LEN does not exceed u64");
+                let remaining = r
+                    .len()
+                    .checked_add(p0)
+                    .expect("caller must ensure that start_pos is within buffer");
                 if remaining < LEN {
                     Err(ImpureError::Pure(remaining.to_u64()))
                 } else {
@@ -779,7 +789,9 @@ impl<R> AnyReader_<R> {
         E: From<Ei> + From<io::Error>,
     {
         self.at_pos(inputs, start_pos, fbuf, |r, p0, inputs_| {
-            let p1 = p0 + nbytes.to_usize();
+            let p1 = p0
+                .checked_add(nbytes.to_usize())
+                .expect("caller must ensure that start_pos + nbytes does not exceed u64");
             fmap(&r[p0..p1], inputs_)
         })
     }

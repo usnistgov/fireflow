@@ -3463,7 +3463,6 @@ where
     where
         L: LayoutInsert<C>,
     {
-        assert!(self.meta().len() < usize::MAX, "$PAR cannot grow further");
         self.meta
             .check_push_center(&name)
             .map_errors(PushTemporalError::Center)
@@ -3486,7 +3485,6 @@ where
     where
         L: LayoutInsert<C>,
     {
-        assert!(self.meta().len() < usize::MAX, "$PAR cannot grow further");
         self.meta
             .check_insert_center(i, &name)
             .map_errors(InsertTemporalError::Center)
@@ -3509,7 +3507,6 @@ where
     where
         L: LayoutInsert<C> + LayoutInsertScaleCheck<C>,
     {
-        assert!(self.meta().len() < usize::MAX, "$PAR cannot grow further");
         let scale_res = self
             .data
             .matches_scale(&data_column, &scale)
@@ -3546,7 +3543,6 @@ where
     where
         L: LayoutInsert<C> + LayoutInsertScaleCheck<C>,
     {
-        assert!(self.meta().len() < usize::MAX, "$PAR cannot grow further");
         let scale_res = self
             .data
             .matches_scale(&data_column, &scale)

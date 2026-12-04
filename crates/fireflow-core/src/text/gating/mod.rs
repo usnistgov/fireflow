@@ -27,6 +27,7 @@ use crate::text::relational::{
 use fireflow_types::config::{AllowLoss, ProcessOptionalFailure, ReadDataKeywordsConfig};
 use fireflow_types::index::{GateIndex, MeasIndex, RegionIndex};
 use fireflow_types::keys::nonstd::DollarWrap;
+use fireflow_types::num::IntExt as _;
 use nonempty::{IntoIteratorExt as _, NEVec, NonEmptyIterator as _};
 use type_families::{
     ApplyOnce as _, BifunctorOnce as _, Functor as _, FunctorOnce as _, impl_functor,
@@ -797,13 +798,7 @@ impl<I> Region<I> {
         let ix = usize::from(i);
         let go = |j: &mut MeasIndex| {
             let jx = usize::from(*j);
-            *j = if jx >= ix {
-                jx.checked_add(1)
-                    .expect("caller should have checked that max index is < usize::MAX")
-            } else {
-                jx
-            }
-            .into();
+            *j = if jx >= ix { jx.add_yolo(&1) } else { jx }.into();
         };
         match self {
             Self::Univariate(r) => r.index.meas_index_mut().map(go),

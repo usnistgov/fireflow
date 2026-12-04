@@ -423,20 +423,13 @@ impl<const HAS_PRE: bool> RawStdKeyIndex<HAS_PRE> {
     }
 
     pub(crate) fn n_offsets(&self) -> usize {
-        // A really clever/evil person could theoretically make an index whose
-        // total length exceeds usize.
         self.root
             .len()
-            .try_add(&self.meas.len())
-            .unwrap()
-            .try_add(&self.gate.len())
-            .unwrap()
-            .try_add(&self.region.len())
-            .unwrap()
-            .try_add(&self.csv_flag.len())
-            .unwrap()
-            .try_add(&self.dfc.len())
-            .unwrap()
+            .add_yolo(&self.meas.len())
+            .add_yolo(&self.gate.len())
+            .add_yolo(&self.region.len())
+            .add_yolo(&self.csv_flag.len())
+            .add_yolo(&self.dfc.len())
     }
 
     pub(crate) fn concat(
@@ -926,14 +919,6 @@ impl IndexSizes {
             );
         };
 
-        // Use saturating add for computing the sum of bytes we need to store.
-        // In theory, a really big file on a 32-bit system could saturate. This
-        // actually won't cause any errors by itself since these sums are only
-        // intended to optimize the memory allocation of the string pool.
-        // However, if we really need more than usize bytes, the allocation
-        // itself will fail, in which case the user has bigger problems.
-        let sat_add = |x: &mut usize, y: usize| *x = (*x).saturating_add(y);
-
         let mut sizes = Self::default();
 
         for (k, v) in pairs {
@@ -942,26 +927,26 @@ impl IndexSizes {
                 // Put first since Pn* keywords are likely the most numerous
                 RawStdKey::Meas(_) => {
                     inc(&mut sizes.meas_size.n_offsets);
-                    sat_add(&mut sizes.meas_size.n_bytes, n_bytes);
+                    sizes.meas_size.n_bytes.sat_add(n_bytes);
                 }
                 RawStdKey::Root(_) => {
-                    sat_add(&mut sizes.root_n_bytes, n_bytes);
+                    sizes.root_n_bytes.sat_add(n_bytes);
                 }
                 RawStdKey::Gate(_) => {
                     inc(&mut sizes.gate_size.n_offsets);
-                    sat_add(&mut sizes.gate_size.n_bytes, n_bytes);
+                    sizes.gate_size.n_bytes.sat_add(n_bytes);
                 }
                 RawStdKey::Region(_) => {
                     inc(&mut sizes.region_size.n_offsets);
-                    sat_add(&mut sizes.region_size.n_bytes, n_bytes);
+                    sizes.region_size.n_bytes.sat_add(n_bytes);
                 }
                 RawStdKey::CsvFlag(_) => {
                     inc(&mut sizes.csv_flag_size.n_offsets);
-                    sat_add(&mut sizes.csv_flag_size.n_bytes, n_bytes);
+                    sizes.csv_flag_size.n_bytes.sat_add(n_bytes);
                 }
                 RawStdKey::Dfc(_) => {
                     inc(&mut sizes.dfc_size);
-                    sat_add(&mut sizes.dfc_n_bytes, n_bytes);
+                    sizes.dfc_n_bytes.sat_add(n_bytes);
                 }
             }
         }

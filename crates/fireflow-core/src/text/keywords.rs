@@ -3722,25 +3722,18 @@ impl KeywordOptimizer {
         let mut score = KeywordVersionScore::default();
 
         // By convention, saturate all score values here. There is almost zero
-        // chance any of these will saturate. In theory the only possibility is
-        // a massive TEXT segment on a 32-bit system where usize is capped at
-        // ~4B.
-        let sat_add = |x: &mut usize, y| {
-            *x = x.saturating_add(y);
-        };
-
-        let sat_inc = |x: &mut usize| sat_add(x, 1);
+        // chance any of these will saturate.
 
         // these can be any version, so automatically count them as good
-        sat_add(&mut score.good_opt, self.n_any);
+        score.good_opt.sat_add(self.n_any);
 
         // count keywords as dropped if the version is not in range
         macro_rules! comp_drop_maybe {
             ($comp:expr, $field:ident) => {
                 if $comp {
-                    sat_add(&mut score.good_opt, self.$field);
+                    score.good_opt.sat_add(self.$field);
                 } else {
-                    sat_add(&mut score.drop, self.$field);
+                    score.drop.sat_add(self.$field);
                 }
             };
         }
@@ -3761,21 +3754,21 @@ impl KeywordOptimizer {
         // ASSUME n_pnn will always be less than $PAR
         let missing_names = par.0.saturating_sub(self.n_pnn);
         if version >= Version::FCS3_1 {
-            sat_add(&mut score.missing_req, missing_names);
-            sat_add(&mut score.good_req, self.n_pnn);
+            score.missing_req.sat_add(missing_names);
+            score.good_req.sat_add(self.n_pnn);
         } else {
-            sat_add(&mut score.missing_opt, missing_names);
-            sat_add(&mut score.good_opt, self.n_pnn);
+            score.missing_opt.sat_add(missing_names);
+            score.good_opt.sat_add(self.n_pnn);
         }
 
         // $PnE are the same as $PnN except for version 3.0
         let missing_scales = par.0.saturating_sub(self.n_pne);
         if version >= Version::FCS3_0 {
-            sat_add(&mut score.missing_req, missing_scales);
-            sat_add(&mut score.good_req, self.n_pne);
+            score.missing_req.sat_add(missing_scales);
+            score.good_req.sat_add(self.n_pne);
         } else {
-            sat_add(&mut score.missing_opt, missing_scales);
-            sat_add(&mut score.good_opt, self.n_pne);
+            score.missing_opt.sat_add(missing_scales);
+            score.good_opt.sat_add(self.n_pne);
         }
 
         // $DFCmTOn were only in 2.0 and replaced in 3.0 with $COMP. Since only
@@ -3785,40 +3778,40 @@ impl KeywordOptimizer {
         // with $DFCmTOn keyword will likely win the optimization simply because
         // these usually come in large collections which will skew the scores.
         if version == Version::FCS2_0 {
-            sat_add(&mut score.good_opt, usize::from(self.n_dfc > 0));
+            score.good_opt.sat_add(usize::from(self.n_dfc > 0));
         } else {
-            sat_add(&mut score.drop, usize::from(self.n_dfc > 0));
+            score.drop.sat_add(usize::from(self.n_dfc > 0));
         }
 
         // $CYT became required in version 3.2, so mark as impossible for this
         // version if not found
         match (version == Version::FCS3_2, self.found_cyt) {
-            (true, true) => sat_inc(&mut score.good_req),
-            (true, false) => sat_inc(&mut score.missing_req),
-            (false, true) => sat_inc(&mut score.good_opt),
-            (false, false) => sat_inc(&mut score.missing_opt),
+            (true, true) => score.good_req.sat_inc(),
+            (true, false) => score.missing_req.sat_inc(),
+            (false, true) => score.good_opt.sat_inc(),
+            (false, false) => score.missing_opt.sat_inc(),
         }
 
         // $TOT became required in version 3.0
         match (version >= Version::FCS3_0, self.found_tot) {
-            (true, true) => sat_inc(&mut score.good_req),
-            (true, false) => sat_inc(&mut score.missing_req),
-            (false, true) => sat_inc(&mut score.good_opt),
-            (false, false) => sat_inc(&mut score.missing_opt),
+            (true, true) => score.good_req.sat_inc(),
+            (true, false) => score.missing_req.sat_inc(),
+            (false, true) => score.good_opt.sat_inc(),
+            (false, false) => score.missing_opt.sat_inc(),
         }
 
         // $(BEGIN/END)(STEXT/ANALYSIS) were not in 2.0 and required in 3.0+
         let go_req_offsets = |s: &mut KeywordVersionScore, found: bool| {
             if version == Version::FCS2_0 {
                 if found {
-                    sat_inc(&mut s.drop);
+                    s.drop.sat_inc();
                 } else {
-                    sat_inc(&mut s.missing_absent);
+                    s.missing_absent.sat_inc();
                 }
             } else if found {
-                sat_inc(&mut s.good_req);
+                s.good_req.sat_inc();
             } else {
-                sat_inc(&mut s.missing_req);
+                s.missing_req.sat_inc();
             }
         };
 
@@ -3830,23 +3823,23 @@ impl KeywordOptimizer {
         let go_opt_offsets = |s: &mut KeywordVersionScore, found: bool| match version {
             Version::FCS2_0 => {
                 if found {
-                    sat_inc(&mut s.drop);
+                    s.drop.sat_inc();
                 } else {
-                    sat_inc(&mut s.missing_absent);
+                    s.missing_absent.sat_inc();
                 }
             }
             Version::FCS3_0 | Version::FCS3_1 => {
                 if found {
-                    sat_inc(&mut s.good_req);
+                    s.good_req.sat_inc();
                 } else {
-                    sat_inc(&mut s.missing_req);
+                    s.missing_req.sat_inc();
                 }
             }
             Version::FCS3_2 => {
                 if found {
-                    sat_inc(&mut s.good_opt);
+                    s.good_opt.sat_inc();
                 } else {
-                    sat_inc(&mut s.missing_opt);
+                    s.missing_opt.sat_inc();
                 }
             }
         };
@@ -3858,19 +3851,19 @@ impl KeywordOptimizer {
 
         // $BYTEORD must only be big or little endian in 3.1+
         if version >= Version::FCS3_1 && self.non_endian_byteord {
-            sat_inc(&mut score.missing_req);
+            score.missing_req.sat_inc();
         } else {
-            sat_inc(&mut score.good_req);
+            score.good_req.sat_inc();
         }
 
         // $MODE can only be U or C in 3.1 or less, and can only be missing
         // in 3.2
         match (version == Version::FCS3_2, self.mode_value) {
-            (true, ModeValue::List) => sat_inc(&mut score.good_opt),
-            (true, ModeValue::Other) => sat_inc(&mut score.drop),
-            (true, ModeValue::Missing) => sat_inc(&mut score.missing_opt),
-            (false, ModeValue::Missing) => sat_inc(&mut score.missing_req),
-            (false, ModeValue::Other | ModeValue::List) => sat_inc(&mut score.good_req),
+            (true, ModeValue::List) => score.good_opt.sat_inc(),
+            (true, ModeValue::Other) => score.drop.sat_inc(),
+            (true, ModeValue::Missing) => score.missing_opt.sat_inc(),
+            (false, ModeValue::Missing) => score.missing_req.sat_inc(),
+            (false, ModeValue::Other | ModeValue::List) => score.good_req.sat_inc(),
         }
 
         // $PnB are incompatible if there are 2 or more widths and version is
@@ -3890,9 +3883,6 @@ impl KeywordOptimizer {
         csmode: Option<CSMode>,
     ) {
         // Use saturating add for same reasons as Self::get_score
-        let sat_inc = |x: &mut usize| {
-            *x = x.saturating_add(1);
-        };
 
         let p = par.0;
         match AnyKeywordClass::classify_keyword(key) {
@@ -3922,65 +3912,65 @@ impl KeywordOptimizer {
                     }
                 }
                 RootKeywordClass::Timestep => {
-                    sat_inc(&mut self.n_opt_min3_0);
+                    self.n_opt_min3_0.sat_inc();
                 }
                 RootKeywordClass::OptGE3_1 => {
-                    sat_inc(&mut self.n_opt_min3_1);
+                    self.n_opt_min3_1.sat_inc();
                 }
                 RootKeywordClass::OptGE3_2 => {
-                    sat_inc(&mut self.n_opt_min3_2);
+                    self.n_opt_min3_2.sat_inc();
                 }
                 RootKeywordClass::OptEQ3_0or3_1 => {
-                    sat_inc(&mut self.n_opt_eq3_0or3_1);
+                    self.n_opt_eq3_0or3_1.sat_inc();
                 }
                 RootKeywordClass::OptLE3_1 => {
-                    sat_inc(&mut self.n_opt_max3_1);
+                    self.n_opt_max3_1.sat_inc();
                 }
-                RootKeywordClass::OptEQ3_0 => sat_inc(&mut self.n_opt_eq3_0),
-                RootKeywordClass::OptAny => sat_inc(&mut self.n_any),
+                RootKeywordClass::OptEQ3_0 => self.n_opt_eq3_0.sat_inc(),
+                RootKeywordClass::OptAny => self.n_any.sat_inc(),
             },
             AnyKeywordClass::Meas(i, r) => {
                 if usize::from(i) < p {
                     match r {
                         MeasKeywordClass::OptGE3_0 => {
-                            sat_inc(&mut self.n_opt_min3_0);
+                            self.n_opt_min3_0.sat_inc();
                         }
                         MeasKeywordClass::OptGE3_1 => {
-                            sat_inc(&mut self.n_opt_min3_1);
+                            self.n_opt_min3_1.sat_inc();
                         }
                         MeasKeywordClass::OptGE3_2 => {
-                            sat_inc(&mut self.n_opt_min3_2);
+                            self.n_opt_min3_2.sat_inc();
                         }
                         MeasKeywordClass::Width => {
                             if let Ok(width) = Width::from_str(value.as_str()) {
                                 self.widths.insert(width);
                             }
-                            sat_inc(&mut self.n_any);
+                            self.n_any.sat_inc();
                         }
-                        MeasKeywordClass::Scale => sat_inc(&mut self.n_pne),
-                        MeasKeywordClass::Shortname => sat_inc(&mut self.n_pnn),
+                        MeasKeywordClass::Scale => self.n_pne.sat_inc(),
+                        MeasKeywordClass::Shortname => self.n_pnn.sat_inc(),
                         MeasKeywordClass::Wavelength => {
                             // if this fails, do nothing since we would end up
                             // dropping this keyword for any version
                             if let Ok(w) = Wavelengths::from_str_delim(value, true.into()).0 {
                                 if w.0.len() > 1 {
-                                    sat_inc(&mut self.n_opt_min3_1);
+                                    self.n_opt_min3_1.sat_inc();
                                 } else {
-                                    sat_inc(&mut self.n_any);
+                                    self.n_any.sat_inc();
                                 }
                             }
                         }
-                        MeasKeywordClass::OptAny => sat_inc(&mut self.n_any),
+                        MeasKeywordClass::OptAny => self.n_any.sat_inc(),
                     }
                 } else {
-                    sat_inc(&mut self.n_any);
+                    self.n_any.sat_inc();
                 }
             }
             AnyKeywordClass::Peak(i) => {
                 if usize::from(i) < p {
-                    sat_inc(&mut self.n_opt_max3_1);
+                    self.n_opt_max3_1.sat_inc();
                 } else {
-                    sat_inc(&mut self.n_any);
+                    self.n_any.sat_inc();
                 }
             }
 
@@ -3988,44 +3978,44 @@ impl KeywordOptimizer {
                 if let Some(g) = gate
                     && usize::from(i) < g.0
                 {
-                    sat_inc(&mut self.n_opt_max3_1);
+                    self.n_opt_max3_1.sat_inc();
                 } else {
-                    sat_inc(&mut self.n_any);
+                    self.n_any.sat_inc();
                 }
             }
             AnyKeywordClass::CSVFlag(i) => {
                 if let Some(c) = csmode
                     && usize::from(i) < c.0
                 {
-                    sat_inc(&mut self.n_opt_eq3_0or3_1);
+                    self.n_opt_eq3_0or3_1.sat_inc();
                 } else {
-                    sat_inc(&mut self.n_any);
+                    self.n_any.sat_inc();
                 }
             }
             AnyKeywordClass::Dfc(i) => {
                 if usize::from(i.i0) < p && usize::from(i.i1) < p {
-                    sat_inc(&mut self.n_dfc);
+                    self.n_dfc.sat_inc();
                 } else {
-                    sat_inc(&mut self.n_any);
+                    self.n_any.sat_inc();
                 }
             }
-            AnyKeywordClass::RegionWindow => sat_inc(&mut self.n_any),
+            AnyKeywordClass::RegionWindow => self.n_any.sat_inc(),
             AnyKeywordClass::RegionIndex => {
                 if RegionGateIndex2_0::from_str_delim(value, true.into())
                     .0
                     .is_ok()
                 {
-                    sat_inc(&mut self.n_opt_eq2_0);
+                    self.n_opt_eq2_0.sat_inc();
                 } else if RegionGateIndex3_0::from_str_delim(value, true.into())
                     .0
                     .is_ok()
                 {
-                    sat_inc(&mut self.n_opt_eq3_0or3_1);
+                    self.n_opt_eq3_0or3_1.sat_inc();
                 } else if RegionGateIndex3_2::from_str_delim(value, true.into())
                     .0
                     .is_ok()
                 {
-                    sat_inc(&mut self.n_opt_eq3_2);
+                    self.n_opt_eq3_2.sat_inc();
                 }
             }
         }

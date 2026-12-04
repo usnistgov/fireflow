@@ -63,6 +63,7 @@ use fireflow_types::keys::nonstd::{DollarWrap, NonStdKey};
 use fireflow_types::keys::raw_std::{RootKey, ToStd as _};
 use fireflow_types::keys::{AnyKey, PseudoNonStdKey, PseudoStdKey, StdKey};
 use fireflow_types::keywords::{Version, Version2_0, Version3_0, Version3_1, Version3_2};
+use fireflow_types::num::IntExt as _;
 use fireflow_types::segment::{OffsetsFromTEXT, SupplementalTextSegmentId};
 use nonempty::{HasNELen as _, NESlice, NEStr, NEString, NEVec};
 
@@ -1249,7 +1250,7 @@ impl fmt::Display for LeadingDelimError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let k = self.kind;
         let extra = self.extra.get();
-        let total = extra + 1;
+        let total = extra.add_yolo(&1);
         if total & 1 == 1 {
             write!(
                 f,
@@ -1935,11 +1936,11 @@ impl SplitTEXTDiagnostics {
 
     fn split_bytes(delim: u8, xs: &[u8]) -> NEVec<&[u8]> {
         let n = memchr_iter(delim, xs).count();
-        let mut ret = Vec::with_capacity(n + 1);
+        let mut ret = Vec::with_capacity(n.add_yolo(&1));
         let mut start = 0;
         for end in memchr_iter(delim, xs) {
             ret.push(&xs[start..end]);
-            start = end + 1;
+            start = end.add_yolo(&1);
         }
         ret.push(&xs[start..]);
         NEVec::try_from_vec(ret).unwrap()
@@ -1981,12 +1982,14 @@ impl SplitTEXTDiagnostics {
         tk: TEXTKind,
         conf: &ReadFlatTEXTInnerConfig,
     ) -> WarningsAndErrorsResult<(), (), ParseKeywordsIssue, ParseKeywordsIssue> {
-        let mut n_errors = 0;
-        let mut n_warnings = 0;
+        let mut n_errors = 0_usize;
+        let mut n_warnings = 0_usize;
 
+        // Use saturating add here since overflow (if it happens) will cause an
+        // allocation error anyways
         let mut count_if = |flag, val| match flag {
-            Some(true) => n_errors += val,
-            Some(false) => n_warnings += val,
+            Some(true) => n_errors.sat_add(val),
+            Some(false) => n_warnings.sat_add(val),
             None => (),
         };
 
@@ -2001,9 +2004,11 @@ impl SplitTEXTDiagnostics {
         let even_delim_flag = conf.allow_even_delims.is_error();
         let extra_delim_flag = delim_bound_flag; // TODO is this right?
 
-        let n_non_unique = self.non_unique_std_keywords.len()
-            + self.non_unique_pstd_keywords.len()
-            + self.non_unique_nonstd_keywords.len();
+        let n_non_unique = self
+            .non_unique_std_keywords
+            .len()
+            .saturating_add(self.non_unique_pstd_keywords.len())
+            .saturating_add(self.non_unique_nonstd_keywords.len());
 
         let blank_pairs_error =
             NonZeroUsize::new(self.empty_pairs).map(|n| BlankPairError::new(tk, n));
@@ -2086,10 +2091,9 @@ impl SplitTEXTDiagnostics {
         extend_if_!(extra_delim_flag, extra_delim_error);
 
         if let Some(ne) = NEVec::try_from_vec(errors) {
-            LogResult::new_from_ne_err_iter(ne, ()).set_commutative_warnings(warnings)
-        } else {
-            LogResult::new_ok(()).set_commutative_warnings(warnings)
+            return LogResult::new_from_ne_err_iter(ne, ()).set_commutative_warnings(warnings);
         }
+        LogResult::new_ok(()).set_commutative_warnings(warnings)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -2140,7 +2144,7 @@ impl SplitTEXTDiagnostics {
         keybuf = if let Some(token0) = it.by_ref().find_map(|token| {
             let ne = NESlice::try_from_slice(token);
             if ne.is_none() {
-                extra_leading_delims += 1;
+                extra_leading_delims = extra_leading_delims.add_yolo(&1);
             }
             ne
         }) {
@@ -2163,7 +2167,12 @@ impl SplitTEXTDiagnostics {
         // TEXT is missing one delimiter if this number is odd (which means the
         // actual number of leading delims is even since we already counted
         // the first before running this function).
-        let has_even_delims = (segs.len().get() - extra_leading_delims) & 1 == 0;
+        let n_non_leading_delims = segs
+            .len()
+            .get()
+            .checked_sub(extra_leading_delims)
+            .expect("number of leading delims is bounded by seg length");
+        let has_even_delims = n_non_leading_delims & 1 == 0;
 
         for token in it {
             if let Some(ne_token) = NESlice::try_from_slice(token) {
@@ -2202,7 +2211,9 @@ impl SplitTEXTDiagnostics {
                 }
                 consec_blanks = 0;
             } else {
-                consec_blanks += 1;
+                consec_blanks = consec_blanks
+                    .checked_add(1)
+                    .expect("consecutive blank number will never exceed length of tokens");
             }
         }
 
@@ -2256,9 +2267,16 @@ impl SplitTEXTDiagnostics {
                     RawStdKeyIndex::from_vec(pnonstd),
                 )
             } else {
-                let mut std = Vec::with_capacity(counts.ascii.std_slice_kws + counts.std_owned_kws);
-                let mut pnonstd =
-                    Vec::with_capacity(counts.ascii.pnonstd_slice_kws + counts.pnonstd_owned_kws);
+                let std_cap = counts
+                    .ascii
+                    .std_slice_kws
+                    .saturating_add(counts.std_owned_kws);
+                let mut std = Vec::with_capacity(std_cap);
+                let pnonstd_cap = counts
+                    .ascii
+                    .pnonstd_slice_kws
+                    .saturating_add(counts.pnonstd_owned_kws);
+                let mut pnonstd = Vec::with_capacity(pnonstd_cap);
                 for p in parsed {
                     p.dispatch_slice_or_owned(&mut std, &mut pnonstd, nonstd, &mut diag);
                 }
@@ -2326,16 +2344,16 @@ impl SplitTEXTDiagnostics {
             .collect();
 
         let mut counts = ParsedAsciiKeywordCounts::default();
-        let mut n_empty_keys = 0;
-        let mut n_empty_values = 0;
-        let mut n_empty_pairs = 0;
+        let mut n_empty_keys = 0_usize;
+        let mut n_empty_values = 0_usize;
+        let mut n_empty_pairs = 0_usize;
 
         for p in &parsed {
             match p {
                 Unescaped::Keyword(k) => k.count(&mut counts),
-                Unescaped::EmptyKey(_) => n_empty_keys += 1,
-                Unescaped::EmptyValue(_) => n_empty_values += 1,
-                Unescaped::EmptyPair => n_empty_pairs += 1,
+                Unescaped::EmptyKey(_) => n_empty_keys.sat_inc(),
+                Unescaped::EmptyValue(_) => n_empty_values.sat_inc(),
+                Unescaped::EmptyPair => n_empty_pairs.sat_inc(),
             }
         }
 
@@ -2381,6 +2399,7 @@ impl SplitTEXTDiagnostics {
         (kws, Self::build(inner, diag))
     }
 
+    #[allow(clippy::too_many_lines)]
     fn parse_unescaped(
         nonstd: &mut ParsedNonStdKeywords,
         delim: u8,
@@ -2424,16 +2443,16 @@ impl SplitTEXTDiagnostics {
             .collect();
 
         let mut counts = ParsedKeywordCounts::default();
-        let mut n_empty_keys = 0;
-        let mut n_empty_values = 0;
-        let mut n_empty_pairs = 0;
+        let mut n_empty_keys = 0_usize;
+        let mut n_empty_values = 0_usize;
+        let mut n_empty_pairs = 0_usize;
 
         for p in &parsed {
             match p {
                 Unescaped::Keyword(k) => k.count(&mut counts),
-                Unescaped::EmptyKey(_) => n_empty_keys += 1,
-                Unescaped::EmptyValue(_) => n_empty_values += 1,
-                Unescaped::EmptyPair => n_empty_pairs += 1,
+                Unescaped::EmptyKey(_) => n_empty_keys.sat_inc(),
+                Unescaped::EmptyValue(_) => n_empty_values.sat_inc(),
+                Unescaped::EmptyPair => n_empty_pairs.sat_inc(),
             }
         }
 
@@ -2464,9 +2483,16 @@ impl SplitTEXTDiagnostics {
                     RawStdKeyIndex::from_vec(pnonstd),
                 )
             } else {
-                let mut std = Vec::with_capacity(counts.ascii.std_slice_kws + counts.std_owned_kws);
-                let mut pnonstd =
-                    Vec::with_capacity(counts.ascii.pnonstd_slice_kws + counts.pnonstd_owned_kws);
+                let std_cap = counts
+                    .ascii
+                    .std_slice_kws
+                    .saturating_add(counts.std_owned_kws);
+                let mut std = Vec::with_capacity(std_cap);
+                let pnonstd_cap = counts
+                    .ascii
+                    .pnonstd_slice_kws
+                    .saturating_add(counts.pnonstd_owned_kws);
+                let mut pnonstd = Vec::with_capacity(pnonstd_cap);
                 for p in parsed {
                     match p {
                         Unescaped::Keyword(k) => {
@@ -3773,18 +3799,26 @@ impl<'a> ParsedKeyword<'a> {
     }
 
     fn count(&self, counts: &mut ParsedKeywordCounts) {
+        // This is only used to allocate vector capacity later so saturating add
+        // makes sense.
         match self {
             Self::Ascii(kw) => kw.count(&mut counts.ascii),
             Self::PseudoNonStdOwned(kv) => {
-                counts.pnonstd_owned_kws += 1;
-                counts.ascii.trimmed += usize::from(kv.original.is_some());
+                counts.pnonstd_owned_kws.sat_inc();
+                counts
+                    .ascii
+                    .trimmed
+                    .sat_add(usize::from(kv.original.is_some()));
             }
             Self::StdOwned(kv) => {
-                counts.std_owned_kws += 1;
-                counts.ascii.trimmed += usize::from(kv.original.is_some());
+                counts.std_owned_kws.sat_inc();
+                counts
+                    .ascii
+                    .trimmed
+                    .sat_add(usize::from(kv.original.is_some()));
             }
-            Self::NonUtf8Value(_, _) => counts.non_utf8_values += 1,
-            Self::BothInvalid(_, _) => counts.invalid_pairs += 1,
+            Self::NonUtf8Value(_, _) => counts.non_utf8_values.sat_inc(),
+            Self::BothInvalid(_, _) => counts.invalid_pairs.sat_inc(),
         }
     }
 }
@@ -3909,23 +3943,23 @@ impl<'a> ParsedAsciiKeyword<'a> {
     fn count(&self, counts: &mut ParsedAsciiKeywordCounts) {
         match self {
             Self::StdSlice(kv) => {
-                counts.std_slice_kws += 1;
-                counts.trimmed += usize::from(kv.original.is_some());
+                counts.std_slice_kws.sat_inc();
+                counts.trimmed.sat_add(usize::from(kv.original.is_some()));
             }
             Self::PseudoNonStdSlice(kv) => {
-                counts.pnonstd_slice_kws += 1;
-                counts.trimmed += usize::from(kv.original.is_some());
+                counts.pnonstd_slice_kws.sat_inc();
+                counts.trimmed.sat_add(usize::from(kv.original.is_some()));
             }
             Self::NonStd(kv) => {
-                counts.nonstd_keys += 1;
-                counts.trimmed += usize::from(kv.original.is_some());
+                counts.nonstd_keys.sat_inc();
+                counts.trimmed.sat_add(usize::from(kv.original.is_some()));
             }
             Self::PseudoStd(kv) => {
-                counts.pstd_keys += 1;
-                counts.trimmed += usize::from(kv.original.is_some());
+                counts.pstd_keys.sat_inc();
+                counts.trimmed.sat_add(usize::from(kv.original.is_some()));
             }
-            Self::TrimmedEmptyValue(_, _) => counts.trimmed_empty_values += 1,
-            Self::NonAsciiKey(_) => counts.non_ascii_keys += 1,
+            Self::TrimmedEmptyValue(_, _) => counts.trimmed_empty_values.sat_inc(),
+            Self::NonAsciiKey(_) => counts.non_ascii_keys.sat_inc(),
         }
     }
 }
@@ -4110,7 +4144,7 @@ fn trunc_bytes(xs: &[u8]) -> String {
                 }
             }
         }
-        if i + 1 < TRUNCATED_BYTES_LIMIT {
+        if i.saturating_add(1) < TRUNCATED_BYTES_LIMIT {
             s.push(',');
         }
     }

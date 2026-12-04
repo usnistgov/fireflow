@@ -1,4 +1,4 @@
-use fireflow_types::num::{IntExt as _, ToUsizeExt as _, UsizeExt as _};
+use fireflow_types::num::{IntExt as _, ToUsizeExt as _, Usize64Ext as _};
 
 use std::fs::File;
 #[cfg(test)]

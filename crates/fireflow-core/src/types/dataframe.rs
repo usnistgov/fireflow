@@ -12,7 +12,7 @@ use fireflow_types::config::{
     AllowOverBitmask, DisallowOverRange, OverBitmaskAction, OverRangeAction,
 };
 
-use fireflow_types::num::UsizeExt as _;
+use fireflow_types::num::Usize64Ext as _;
 use type_families::{FunctorOnce as _, impl_functor, impl_functor_once, impl_kind1};
 
 use ambassador::{Delegate, delegatable_trait};

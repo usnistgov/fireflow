@@ -26,7 +26,7 @@ use fireflow_types::config::{
     ReadOffsetConfig, ReadSharedConfig,
 };
 use fireflow_types::keywords::Version;
-use fireflow_types::num::{NonZeroU64Ext as _, ToUsizeExt as _, UsizeExt as _};
+use fireflow_types::num::{NonZeroU64Ext as _, ToUsizeExt as _, Usize64Ext as _};
 use nonempty::NESlice;
 
 use derive_more::AsRef;

@@ -1,3 +1,6 @@
+#[cfg(not(target_pointer_width = "64"))]
+compile_error!("This crate only supports 64-bit targets.");
+
 pub mod api;
 pub mod config;
 pub mod convert;

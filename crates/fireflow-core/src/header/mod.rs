@@ -37,7 +37,7 @@ use fireflow_types::config::{
 };
 use fireflow_types::keys::raw_std::{RootKey, ToStd as _};
 use fireflow_types::keywords::{Version, VersionFormatError};
-use fireflow_types::num::UsizeExt as _;
+use fireflow_types::num::Usize64Ext as _;
 use fireflow_types::textdelim::{DelimCollisionError, HasDelim as _};
 use nonempty::{IntoIteratorExt as _, NEString, NEVec, NonEmptyIterator as _};
 

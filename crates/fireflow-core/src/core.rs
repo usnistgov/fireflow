@@ -133,7 +133,7 @@ use fireflow_types::keys::{PseudoStdKey, StdKey};
 use fireflow_types::keywords::{
     HasVersion, OpticalFeature, Version, Version2_0, Version3_0, Version3_1, Version3_2,
 };
-use fireflow_types::num::{ToUsizeExt as _, UsizeExt as _};
+use fireflow_types::num::{ToUsizeExt as _, Usize64Ext as _};
 use fireflow_types::segment::{AnalysisSegmentId, DataSegmentId};
 use fireflow_types::textdelim::TEXTDelim;
 use fireflow_types::timepattern::TimePattern;

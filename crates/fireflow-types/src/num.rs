@@ -2,9 +2,7 @@
 
 use thiserror::Error;
 
-use std::any::type_name;
 use std::fmt;
-use std::marker::PhantomData;
 use std::num::{NonZeroU64, NonZeroUsize};
 
 /// Error when adding two integers leads to overflow.
@@ -17,33 +15,14 @@ pub struct OverflowAddIntegerError<T>(T, T);
 #[error("overflow when multiplying {0} and {1}")]
 pub struct OverflowMulIntegerError<T>(T, T);
 
-/// Error when converting integer type to [`usize`]
-#[derive(Error, Debug, Clone, Copy, PartialEq, Eq)]
-#[error("could not convert {0} to usize")]
-pub struct IntegerToUsizeError<T>(T);
-
-/// Error when converting integer type from [`usize`]
-#[derive(Error, Debug, Clone, Copy, PartialEq, Eq)]
-#[error("could not convert usize {0} to {n}", n = type_name::<T>())]
-pub struct UsizeToIntegerError<T>(usize, PhantomData<T>);
-
 pub trait ToUsizeExt
 where
-    Self: Sized + TryInto<usize> + fmt::Debug + Copy,
+    Self: TryInto<usize>,
+    Self::Error: fmt::Debug,
 {
-    /// Convert to usize.
-    ///
-    /// Panic if overflow happens.
+    /// Convert to usize losslessly
     fn to_usize(self) -> usize {
-        self.try_to_usize().unwrap()
-    }
-
-    /// Try to convert to usize with explicit error.
-    ///
-    /// This is intended for situations where conversion could result in
-    /// overflow and throwing an error is the right thing to do.
-    fn try_to_usize(self) -> Result<usize, IntegerToUsizeError<Self>> {
-        self.try_into().map_err(|_| IntegerToUsizeError(self))
+        self.try_into().unwrap()
     }
 }
 
@@ -71,28 +50,19 @@ pub trait NonZeroU64Ext: Sized {
     }
 }
 
-pub trait UsizeExt: Sized {
+pub trait Usize64Ext: Sized {
     fn into_usize(self) -> usize;
 
-    /// Convert usize to u64.
-    ///
-    /// This will panic on overflow, which should not happen unless someone
-    /// happens to make a 128-bit processor.
+    /// Convert usize to u64 losslessly.
     fn to_u64(self) -> u64 {
-        self.try_to_u64().unwrap()
-    }
-
-    /// Convert usize to u64 and return explicit error on overflow.
-    ///
-    /// This is intended for situations where overflow is possible and throwing
-    /// an error is the right thing to do.
-    fn try_to_u64(self) -> Result<u64, UsizeToIntegerError<u64>> {
-        let x = self.into_usize();
-        u64::try_from(x).map_err(|_| UsizeToIntegerError(x, PhantomData))
+        self.into_usize().try_into().unwrap()
     }
 }
 
+#[cfg(any(target_pointer_width = "64", target_pointer_width = "32"))]
 impl ToUsizeExt for u32 {}
+
+#[cfg(target_pointer_width = "64")]
 impl ToUsizeExt for u64 {}
 
 macro_rules! impl_int_ext {
@@ -127,13 +97,15 @@ impl IntExt for NonZeroUsize {
     }
 }
 
+#[cfg(target_pointer_width = "64")]
 impl NonZeroU64Ext for NonZeroU64 {
     fn into_nz_u64(self) -> NonZeroU64 {
         self
     }
 }
 
-impl UsizeExt for usize {
+#[cfg(target_pointer_width = "64")]
+impl Usize64Ext for usize {
     fn into_usize(self) -> usize {
         self
     }

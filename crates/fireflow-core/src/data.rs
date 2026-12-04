@@ -163,7 +163,7 @@ use fireflow_types::config::{
 };
 use fireflow_types::index::MeasIndex;
 use fireflow_types::keys::raw_std::{MeasKeyId, ToStd as _};
-use fireflow_types::num::{IntExt as _, NonZeroU64Ext as _, ToUsizeExt as _, UsizeExt as _};
+use fireflow_types::num::{IntExt as _, NonZeroU64Ext as _, ToUsizeExt as _, Usize64Ext as _};
 use fireflow_types::row_buffer_size::RowBufferSize;
 use nonempty::{DisplayableNE as _, IntoIteratorExt as _, NESlice, NEVec, NonEmptyIterator as _};
 use type_families::{

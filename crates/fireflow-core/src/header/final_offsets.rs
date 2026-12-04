@@ -14,7 +14,7 @@ use crate::types::byte_offsets::ByteOffsets;
 use crate::types::read_state::{DatasetOffset, HeaderReader, TEXTReader};
 
 use fireflow_types::config::{OverlapCorrectionLimit, ReadOffsetConfig};
-use fireflow_types::num::UsizeExt as _;
+use fireflow_types::num::Usize64Ext as _;
 use fireflow_types::other_width::OtherWidth;
 use fireflow_types::segment::{
     AnalysisSegmentId, DataSegmentId, OffsetsFromHeader, OtherSegmentId, PrimaryTextSegmentId,

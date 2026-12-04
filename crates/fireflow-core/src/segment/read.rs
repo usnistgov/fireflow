@@ -535,7 +535,8 @@ pub struct NewOffsetPairError {
 #[derive(Debug, PartialEq, Clone)]
 enum NewOffsetErrorType {
     Flipped,
-    Overflow,
+    OverflowU64,
+    OverflowCorrection(bool),
 }
 
 impl fmt::Display for NewOffsetPairError {
@@ -555,10 +556,17 @@ impl fmt::Display for NewOffsetPairError {
                     "Begin after end for {loc} offsets from {src}; {offset_data}"
                 )
             }
-            NewOffsetErrorType::Overflow => {
+            NewOffsetErrorType::OverflowU64 => {
                 write!(
                     f,
                     "{loc} offsets from {src} could not be converted to u64; {offset_data}"
+                )
+            }
+            NewOffsetErrorType::OverflowCorrection(first_offset) => {
+                let k = if first_offset { "first" } else { "second" };
+                write!(
+                    f,
+                    "{k} corrected offset for {loc} from {src} could not fit in i128; {offset_data}"
                 )
             }
         }
@@ -1736,15 +1744,24 @@ impl InnerOffsets {
         conf: &NewOffsetsConfig<I, S>,
     ) -> Result<Self, NewOffsetPairError> {
         let corr = &conf.corr;
-        let corrected_begin = begin + i128::from(corr.begin());
-        let corrected_end = end + i128::from(corr.end());
 
         let o = conf.dataset_offset;
         let c = (corr.begin(), corr.end());
 
         let err = |t| NewOffsetPairError::new((begin, end), c, o, I::REGION, S::SRC, t);
 
-        if corrected_begin == corrected_end + 1 && conf.allow_pseudoempty.is_set() {
+        let corrected_begin = begin
+            .checked_add(i128::from(corr.begin()))
+            .ok_or(err(NewOffsetErrorType::OverflowCorrection(true)))?;
+        let corrected_end = end
+            .checked_add(i128::from(corr.end()))
+            .ok_or(err(NewOffsetErrorType::OverflowCorrection(false)))?;
+
+        if corrected_end
+            .checked_add(1)
+            .is_some_and(|e| corrected_begin == e)
+            && conf.allow_pseudoempty.is_set()
+        {
             // Check if this offset is pseudoempty
             // TODO possibly throw warning if this happens
             Ok(Self::Empty)
@@ -1761,16 +1778,16 @@ impl InnerOffsets {
                 .checked_sub(corrected_begin)
                 .expect("end should be greater than start")
                 .try_into()
-                .map_err(|_| err(NewOffsetErrorType::Overflow))?;
+                .map_err(|_| err(NewOffsetErrorType::OverflowU64))?;
             let new_length = NonZeroU64::MIN
                 .checked_add(new_length0)
-                .ok_or(err(NewOffsetErrorType::Overflow))?;
+                .ok_or(err(NewOffsetErrorType::OverflowU64))?;
 
             let new_begin =
-                u64::try_from(corrected_begin).map_err(|_| err(NewOffsetErrorType::Overflow))?;
+                u64::try_from(corrected_begin).map_err(|_| err(NewOffsetErrorType::OverflowU64))?;
 
             let ne = NonEmptyOffsetsInner::try_new(new_begin, new_length, conf.dataset_offset)
-                .ok_or(err(NewOffsetErrorType::Overflow))?;
+                .ok_or(err(NewOffsetErrorType::OverflowU64))?;
             Ok(Self::NonEmpty(ne))
         }
     }

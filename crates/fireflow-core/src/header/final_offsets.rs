@@ -542,7 +542,7 @@ impl FinalHeaderOffsets {
 
     fn other_offset_nbytes(&self) -> u64 {
         self.other.as_ref().map_or(0, |(os, width)| {
-            let n = os.len().get().usize_to_u64();
+            let n = os.len().get().to_u64();
             u64::from(u8::from(*width))
                 .checked_mul(n)
                 .and_then(|x| x.checked_mul(2))

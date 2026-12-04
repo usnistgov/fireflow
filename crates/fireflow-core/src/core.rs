@@ -133,7 +133,7 @@ use fireflow_types::keys::{PseudoStdKey, StdKey};
 use fireflow_types::keywords::{
     HasVersion, OpticalFeature, Version, Version2_0, Version3_0, Version3_1, Version3_2,
 };
-use fireflow_types::num::{U64Ext as _, UsizeExt as _};
+use fireflow_types::num::{ToUsizeExt as _, UsizeExt as _};
 use fireflow_types::segment::{AnalysisSegmentId, DataSegmentId};
 use fireflow_types::textdelim::TEXTDelim;
 use fireflow_types::timepattern::TimePattern;
@@ -1077,7 +1077,7 @@ impl WriteHeaderAndTextConfig<'_> {
     pub(crate) fn other_lens(&self) -> Vec<u64> {
         self.other_segs
             .iter()
-            .map(|s| s.0.len().usize_to_u64())
+            .map(|s| s.0.len().to_u64())
             .collect()
     }
 }
@@ -6551,7 +6551,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         let df = self.meas.data();
         let delim = conf.text.delim;
         let tot = Tot(df.nrows());
-        let analysis_len = self.analysis.0.len().usize_to_u64();
+        let analysis_len = self.analysis.0.len().to_u64();
         let other_segs = &self.others.0[..];
         let mut digest = WriteFCSDigest::new(conf.text.compute_crc, V::as_version());
 
@@ -7621,8 +7621,8 @@ impl IntraSegmentDarkBytes {
                     &buf[..]
                 }
                 AnyReader::Mmap(r) => {
-                    let p0 = end0.u64_to_usize();
-                    let p1 = p0 + nbytes.u64_to_usize();
+                    let p0 = end0.to_usize();
+                    let p1 = p0 + nbytes.to_usize();
                     &r[p0..p1]
                 }
             };

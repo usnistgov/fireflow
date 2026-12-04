@@ -5,7 +5,7 @@ use crate::types::unaligned::FCSRepr;
 use crate::types::unaligned::{U24, U40, U48, U56};
 
 use fireflow_types::config::NumericByteWidth;
-use fireflow_types::num::U32Ext as _;
+use fireflow_types::num::ToUsizeExt as _;
 
 use bigdecimal::BigDecimal;
 use derive_new::new;
@@ -141,7 +141,7 @@ impl<T> Bitmask<T> {
                       checked_* versions of the shift operators, so it is easier \
                       to ignore clippy."
         )]
-        let mask = if let Some(value_bits) = NonZeroUsize::new(value64.bit_width().u32_to_usize()) {
+        let mask = if let Some(value_bits) = NonZeroUsize::new(value64.bit_width().to_usize()) {
             let bit_diff = max_bits.checked_sub(value_bits.get()).unwrap();
             T::max_value() >> bit_diff
         } else {

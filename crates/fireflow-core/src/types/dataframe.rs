@@ -1261,8 +1261,8 @@ impl<C> DataFrame<C> {
     #[must_use]
     pub fn size(&self) -> u64 {
         self.ncols()
-            .usize_to_u64()
-            .checked_mul(self.nrows().usize_to_u64())
+            .to_u64()
+            .checked_mul(self.nrows().to_u64())
             .expect("cells in dataframe exceed 2^64")
     }
 

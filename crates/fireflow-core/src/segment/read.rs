@@ -33,7 +33,7 @@ use fireflow_types::config::{
     TriErrorFlag as _,
 };
 use fireflow_types::keywords::Version;
-use fireflow_types::num::U64Ext as _;
+use fireflow_types::num::ToUsizeExt as _;
 use fireflow_types::other_width::{MIN_OTHER_WIDTH, OtherWidth};
 use fireflow_types::segment::{
     AnalysisSegmentId, DataSegmentId, HeaderCorrection, OffsetsCorrection, OffsetsFromHeader,
@@ -1851,8 +1851,8 @@ impl NonEmptyOffsetsInner {
 
     /// Read bytes within this segment using mmap
     pub(crate) fn read_contents_mmap<'a>(&self, mmap: &'a Mmap) -> &'a [u8] {
-        let absolute_begin = self.abs_begin().u64_to_usize();
-        let absolute_end = self.abs_end().u64_to_usize();
+        let absolute_begin = self.abs_begin().to_usize();
+        let absolute_end = self.abs_end().to_usize();
         // These should not change even if the file is modified during a read.
         // In that case the memory map will be totally invalid (user be warned).
         // If the segment boundaries are outside the length of a valid memory
@@ -2349,7 +2349,7 @@ impl OtherOffsets20 {
                     // caught later when all the offset pairs are validated
                     // against the HEADER. Just ignore the issue here.
                     let dark_bytes = if let Some(dark_end) = next_seg_start
-                        .u64_to_usize()
+                        .to_usize()
                         .checked_sub(usize::from(HEADER_LEN))
                         && dark_start <= dark_end
                     {

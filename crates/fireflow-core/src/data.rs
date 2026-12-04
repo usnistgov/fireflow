@@ -163,7 +163,7 @@ use fireflow_types::config::{
 };
 use fireflow_types::index::MeasIndex;
 use fireflow_types::keys::raw_std::{MeasKeyId, ToStd as _};
-use fireflow_types::num::{NonZeroU64Ext as _, U64Ext as _, UsizeExt as _};
+use fireflow_types::num::{IntExt as _, NonZeroU64Ext as _, ToUsizeExt as _, UsizeExt as _};
 use fireflow_types::row_buffer_size::RowBufferSize;
 use nonempty::{DisplayableNE as _, IntoIteratorExt as _, NESlice, NEVec, NonEmptyIterator as _};
 use type_families::{
@@ -2690,9 +2690,9 @@ where
 {
     fn nbytes(&self) -> u64 {
         self.event_width()
-            .usize_to_u64()
-            .checked_mul(self.nrows().usize_to_u64())
-            .expect("attempted to make a 16 EiB dataframe")
+            .to_u64()
+            .try_mul(&self.nrows().to_u64())
+            .unwrap()
     }
 }
 
@@ -2702,9 +2702,9 @@ impl<I, L, M, const ORD: bool> LayoutSize
     fn nbytes(&self) -> u64 {
         let n = self
             .nrows()
-            .usize_to_u64()
-            .checked_mul(self.width().usize_to_u64())
-            .expect("attempted to make a 16 EiB dataframe");
+            .to_u64()
+            .try_mul(&self.width().to_u64())
+            .unwrap();
         if let Some(ndelim) = n.checked_sub(1) {
             let go = |col: &NativeSeries<DelimAsciiRange>| -> u64 {
                 col.as_ref()
@@ -2713,9 +2713,7 @@ impl<I, L, M, const ORD: bool> LayoutSize
                     .sum()
             };
             let ndigits: u64 = self.container.as_ref().iter().map(go).sum();
-            ndigits
-                .checked_add(ndelim)
-                .expect("attempted to make a 16 EiB ASCII bytestring")
+            ndigits.try_add(&ndelim).unwrap()
         } else {
             0
         }
@@ -3440,7 +3438,7 @@ where
                     .map_ok_value(|tot_not_eq| (tot_not_eq, nrow_out))
             })
             .and_then_commutative(|(tot_not_eq, nrow_out)| {
-                let n = nrow_out.total_events.u64_to_usize();
+                let n = nrow_out.total_events.to_usize();
                 self.read_fixed_df(reader, offsets, n, conf)
                     .map_err(IOErrorGroup::from)
                     .map(|df| {
@@ -3559,8 +3557,8 @@ pub(crate) fn read_delim_with_rows<R: Read + Seek>(
             read_delim_with_rows_from_iter(ranges, r.bytes().take(nbytes.get()), nbytes, tot, flag)
         }
         AnyReader_::Mmap(r) => {
-            let p0 = start_pos.u64_to_usize();
-            let p1 = end_pos.u64_to_usize();
+            let p0 = start_pos.to_usize();
+            let p1 = end_pos.to_usize();
             let bytes = r[p0..p1].iter().copied().map(Ok);
             read_delim_with_rows_from_iter(ranges, bytes, nbytes, tot, flag)
         }
@@ -7256,7 +7254,7 @@ fn check_tot_inner(
     tot: Tot,
     flag: AllowTotMismatch,
 ) -> SwitchableErrorResult<bool, (), AllowTotMismatch, TotEventMismatchError> {
-    let count = total_events.u64_to_usize();
+    let count = total_events.to_usize();
     let i = TotEventMismatchError { tot, total_events };
     let tot_eq = tot.0 == count;
     LogResult::new_switchable_ok_if3(tot_eq, !tot_eq, (), i, flag)
@@ -9386,7 +9384,7 @@ impl<C, F, I, L, M, const ORD: bool> Layout<C, F, I, L, M, ORD> {
         L: Clone,
     {
         let n = offsets.nbytes();
-        if let Some(nzw) = NonZeroU64::new(self.event_width().usize_to_u64()) {
+        if let Some(nzw) = NonZeroU64::new(self.event_width().to_u64()) {
             let limit = conf.data_remainder_limit;
             let total_events = n.get() / nzw;
             let remainder = n.get() % nzw;
@@ -10542,10 +10540,7 @@ where
     F: Fn(&R) -> NonZeroUsize,
 {
     let (s0, ss) = ranges.nonempty_iter().map(&f).next();
-    let nbytes = ss.fold(s0, |acc, s| {
-        acc.checked_add(s.get())
-            .expect("event width likely will not exceed usize")
-    });
+    let nbytes = ss.fold(s0, |acc, s| acc.try_add(&s).unwrap());
     let offsets = ranges
         .iter()
         .map(f)
@@ -10597,7 +10592,7 @@ mod tests {
         S: DataSchemaReadOps<T>,
     {
         let mut reader = AnyReader_::open_bytes(data, mmap).unwrap();
-        let mut offsets = Offsets::new_dummy(data.len().usize_to_u64());
+        let mut offsets = Offsets::new_dummy(data.len().to_u64());
         let mut data_offsets = offsets.as_nonempty_mut().expect("data input is non-empty");
         schema.read_df_inner(&mut reader, tot, &mut data_offsets, conf)
     }

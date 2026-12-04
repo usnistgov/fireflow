@@ -8,7 +8,7 @@ use crate::text::keywords::Nextdata;
 use crate::types::byte_offsets::ByteOffsets;
 use crate::types::string_or_bytes::StringOrBytes;
 
-use fireflow_types::num::U64Ext as _;
+use fireflow_types::num::ToUsizeExt as _;
 use fireflow_types::{
     config::{ComputeCRC, ComputeWriteCRC, ConfigFlag as _, ReadDatasetConfig},
     keywords::Version,
@@ -341,14 +341,14 @@ impl TEXTReader {
                 buf
             }
             AnyReader::Mmap(r) => {
-                let p0 = abs_crc_begin.u64_to_usize();
+                let p0 = abs_crc_begin.to_usize();
                 let p1 = abs_crc_begin
                     .checked_add(to_read)
                     .expect(
                         "CRC start + bytes to read should be less than file \
                          length and should also be a valid u64",
                     )
-                    .u64_to_usize();
+                    .to_usize();
                 r.as_ref()[p0..p1].to_vec()
             }
         };
@@ -377,8 +377,8 @@ impl TEXTReader {
             }
             AnyReader::Mmap(r) => {
                 let offsets = self.state.inner.offsets;
-                let p0 = offsets.begin().u64_to_usize();
-                let p1 = offsets.end().u64_to_usize();
+                let p0 = offsets.begin().to_usize();
+                let p1 = offsets.end().to_usize();
                 digest.write_all(&r.as_ref()[p0..p1])?;
             }
         }

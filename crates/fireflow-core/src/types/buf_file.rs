@@ -1,4 +1,4 @@
-use fireflow_types::num::{U64Ext as _, UsizeExt as _};
+use fireflow_types::num::{IntExt as _, ToUsizeExt as _, UsizeExt as _};
 
 use std::fs::File;
 #[cfg(test)]
@@ -115,7 +115,7 @@ impl BufFileReader {
 impl<'a> BufFileReader_<Cursor<&'a [u8]>> {
     pub(crate) fn open_bytes(bs: &'a [u8]) -> Self {
         Self {
-            file_len: bs.len().usize_to_u64(),
+            file_len: bs.len().to_u64(),
             reader: BufReader::new(Cursor::new(bs)),
             pos: 0,
         }
@@ -140,10 +140,7 @@ impl<R> BufFileReader_<R> {
     }
 
     fn advance_pos(&mut self, n: usize) -> io::Result<usize> {
-        self.pos = self
-            .pos
-            .checked_add(n.usize_to_u64())
-            .expect("tried to address end of 16 EiB file");
+        self.pos = self.pos.try_add(&n.to_u64()).unwrap();
         if self.pos > self.file_len {
             let msg = "file was changed on disk and is now longer than when initially read";
             Err(io::Error::other(msg))
@@ -155,7 +152,7 @@ impl<R> BufFileReader_<R> {
 
 /// Like [`Read::read_exact`] but returns an owned vector.
 pub(crate) fn read_exact_owned<R: Read>(h: &mut R, n: u64) -> io::Result<Vec<u8>> {
-    let mut buf = Vec::with_capacity(n.u64_to_usize());
+    let mut buf = Vec::with_capacity(n.to_usize());
     read_to_end_checked(h, n, &mut buf)?;
     Ok(buf)
 }
@@ -163,7 +160,7 @@ pub(crate) fn read_exact_owned<R: Read>(h: &mut R, n: u64) -> io::Result<Vec<u8>
 /// Like [`Read::read_to_end`] but checks that we actually read the full amount.
 pub(crate) fn read_to_end_checked<R: Read>(h: &mut R, n: u64, buf: &mut Vec<u8>) -> io::Result<()> {
     h.take(n).read_to_end(buf)?;
-    if buf.len() == n.u64_to_usize() {
+    if buf.len() == n.to_usize() {
         Ok(())
     } else {
         Err(io::ErrorKind::UnexpectedEof.into())

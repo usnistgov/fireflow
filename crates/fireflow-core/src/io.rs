@@ -26,7 +26,7 @@ use fireflow_types::config::{
     ReadOffsetConfig, ReadSharedConfig,
 };
 use fireflow_types::keywords::Version;
-use fireflow_types::num::{NonZeroU64Ext as _, U64Ext as _, UsizeExt as _};
+use fireflow_types::num::{NonZeroU64Ext as _, ToUsizeExt as _, UsizeExt as _};
 use nonempty::NESlice;
 
 use derive_more::AsRef;
@@ -530,7 +530,7 @@ impl AnyReader {
     pub(crate) fn file_len(&self) -> u64 {
         match self {
             Self::Buffered(r) => r.file_len(),
-            Self::Mmap(r) => r.len().usize_to_u64(),
+            Self::Mmap(r) => r.len().to_u64(),
         }
     }
 
@@ -574,10 +574,10 @@ impl AnyReader {
                 }
             },
             |r: &'a _, p0| {
-                let p1 = p0 + nbytes.u64_to_usize();
+                let p1 = p0 + nbytes.to_usize();
                 let remaining = r.len() - p0;
-                if remaining < nbytes.u64_to_usize() {
-                    Err(ImpureError::Pure(remaining.usize_to_u64()))
+                if remaining < nbytes.to_usize() {
+                    Err(ImpureError::Pure(remaining.to_u64()))
                 } else {
                     Ok(Cow::Borrowed(&r[p0..p1]))
                 }
@@ -602,7 +602,7 @@ impl AnyReader {
             start_pos,
             |r| {
                 let remaining = r.remaining_bytes();
-                if remaining.u64_to_usize() < LEN {
+                if remaining.to_usize() < LEN {
                     Err(ImpureError::Pure(remaining))
                 } else {
                     let mut buf = [0_u8; LEN];
@@ -614,7 +614,7 @@ impl AnyReader {
                 let p1 = p0 + LEN;
                 let remaining = r.len() - p0;
                 if remaining < LEN {
-                    Err(ImpureError::Pure(remaining.usize_to_u64()))
+                    Err(ImpureError::Pure(remaining.to_u64()))
                 } else {
                     Ok(r[p0..p1].try_into().unwrap())
                 }
@@ -692,7 +692,7 @@ impl<R> AnyReader_<R> {
                 Ok(fbuf(r, inputs_)?)
             },
             |r, inputs_| {
-                let p0 = start_pos.u64_to_usize();
+                let p0 = start_pos.to_usize();
                 Ok(fmap(r, p0, inputs_)?)
             },
         )
@@ -736,8 +736,8 @@ impl<R> AnyReader_<R> {
                 Ok(fbuf(r, nbytes, inputs_)?)
             },
             |r, inputs_| {
-                let p0 = start_pos.u64_to_usize();
-                let p1 = end_pos.u64_to_usize();
+                let p0 = start_pos.to_usize();
+                let p1 = end_pos.to_usize();
                 let bytes = &r[p0..p1];
                 Ok(fmap(bytes, inputs_)?)
             },
@@ -779,7 +779,7 @@ impl<R> AnyReader_<R> {
         E: From<Ei> + From<io::Error>,
     {
         self.at_pos(inputs, start_pos, fbuf, |r, p0, inputs_| {
-            let p1 = p0 + nbytes.u64_to_usize();
+            let p1 = p0 + nbytes.to_usize();
             fmap(&r[p0..p1], inputs_)
         })
     }
@@ -855,7 +855,7 @@ where
         tmp.copy_from_slice(&buf[buf.len() - OVERLAP_SIZE..]);
         buf.clear();
         buf.extend(tmp);
-        let overlap_nbytes = BUF_SIZE - OVERLAP_SIZE.usize_to_u64();
+        let overlap_nbytes = BUF_SIZE - OVERLAP_SIZE.to_u64();
         reader.take(overlap_nbytes).read_to_end(&mut buf)?;
     }
     Ok(())
@@ -865,7 +865,7 @@ pub(crate) fn scan_dataset_boundaries_mmap(reader: &Mmap) -> Vec<(Version, Datas
     let mut bounds = vec![];
     for (i, w) in reader[..].array_windows().enumerate() {
         if let Some(v) = match_bytes_version(w) {
-            bounds.push((v, DatasetOffset(i.usize_to_u64())));
+            bounds.push((v, DatasetOffset(i.to_u64())));
         }
     }
     bounds
@@ -877,7 +877,7 @@ pub(crate) fn next_dataset_boundary_mmap(
 ) -> Option<DatasetOffset> {
     for (i, w) in reader.as_ref()[file_offset..].array_windows().enumerate() {
         if match_bytes_version(w).is_some() {
-            let o = (file_offset + i).usize_to_u64();
+            let o = (file_offset + i).to_u64();
             return Some(DatasetOffset(o));
         }
     }

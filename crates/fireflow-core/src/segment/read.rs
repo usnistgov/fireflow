@@ -12,7 +12,7 @@ use crate::logging::{
     SwitchableErrorsResult, WarningsAndErrorsResult, WarningsAndIOGroupResult, io_to_log,
 };
 use crate::segment::KeyedOffsets;
-use crate::segment::nonempty::NonEmptyOffsetsInner;
+use crate::segment::nonempty::AbsoluteNEOffsetPair;
 use crate::std_index::index::StdLookupTx;
 use crate::text::keywords::ValueToStdKey;
 use crate::text::lookup::{
@@ -20,7 +20,7 @@ use crate::text::lookup::{
     ReqValue,
 };
 use crate::types::ascii_uint::{ParseFixedUintError, UintSpacePad20, ascii_str_from_bytes};
-use crate::types::byte_offsets::ByteOffsets;
+use crate::types::byte_offsets::ByteOffsetPair;
 use crate::types::read_state::{
     DatasetOffset, DatasetReader, HasDatasetBegin, HeaderReader, TEXTReader,
 };
@@ -164,7 +164,7 @@ pub type TextToHeaderOrSuppOffsetsOverlap =
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct NamedOffsets<N> {
     pub(crate) name: N,
-    pub(crate) pair: ByteOffsets,
+    pub(crate) pair: ByteOffsetPair,
 }
 
 impl_kind1!(pub NamedOffsetsFamily, NamedOffsets);
@@ -297,11 +297,14 @@ impl<I, S> NewOffsetsConfig<I, S> {
     }
 }
 
-/// A reference to offsets which are guaranteed to be non-empty.
-///
-/// This needs to wrap the entire struct since one of the operations this will
-/// permit will be truncating offsets, possibly down to empty.
-pub struct NonEmptyOffsets<I, S>(Offsets<I, S>);
+/// A segment offset pair which is guaranteed to be non-empty.
+#[derive(new)]
+#[new(visibility(""))]
+pub struct NonEmptyOffsets<I, S> {
+    inner: AbsoluteNEOffsetPair,
+    _id: PhantomData<I>,
+    _src: PhantomData<S>,
+}
 
 /// A mutable reference to offsets which are guaranteed to be non-empty.
 ///
@@ -316,7 +319,7 @@ pub(crate) type AnyNonEmptyDataOffsets<'a> =
 /// Inner wrapper for [`Offsets`]
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 enum InnerOffsets {
-    NonEmpty(NonEmptyOffsetsInner),
+    NonEmpty(AbsoluteNEOffsetPair),
     #[default]
     Empty,
 }
@@ -719,7 +722,7 @@ pub(crate) trait IsOffsetPair {
     type NBytes;
 
     /// Return offsets as validated pair.
-    fn as_offset_pair(&self) -> ByteOffsets;
+    fn as_offset_pair(&self) -> ByteOffsetPair;
 
     /// The first position
     fn begin(&self) -> u64 {
@@ -791,7 +794,7 @@ pub(crate) trait IsAbsoluteOffsetPair {
 
 impl<N> IsOffsetPair for NamedOffsets<N> {
     type NBytes = u64;
-    fn as_offset_pair(&self) -> ByteOffsets {
+    fn as_offset_pair(&self) -> ByteOffsetPair {
         self.pair
     }
 
@@ -803,19 +806,19 @@ impl<N> IsOffsetPair for NamedOffsets<N> {
 impl<I, S> IsOffsetPair for NonEmptyOffsets<I, S> {
     type NBytes = NonZeroU64;
 
-    fn as_offset_pair(&self) -> ByteOffsets {
-        self.inner().as_offset_pair()
+    fn as_offset_pair(&self) -> ByteOffsetPair {
+        self.inner.as_offset_pair()
     }
 
     fn nbytes(&self) -> NonZeroU64 {
-        self.inner().nbytes()
+        self.inner.nbytes()
     }
 }
 
 impl<I, S> IsOffsetPair for NonEmptyOffsetsMut<'_, I, S> {
     type NBytes = NonZeroU64;
 
-    fn as_offset_pair(&self) -> ByteOffsets {
+    fn as_offset_pair(&self) -> ByteOffsetPair {
         self.inner().as_offset_pair()
     }
 
@@ -826,11 +829,11 @@ impl<I, S> IsOffsetPair for NonEmptyOffsetsMut<'_, I, S> {
 
 impl<I, S> IsAbsoluteOffsetPair for NonEmptyOffsets<I, S> {
     fn abs_begin(&self) -> u64 {
-        self.inner().abs_begin_inner()
+        self.inner.abs_begin_inner()
     }
 
     fn abs_end(&self) -> u64 {
-        self.inner().abs_end_inner()
+        self.inner.abs_end_inner()
     }
 }
 
@@ -1711,7 +1714,11 @@ impl<I, S> Offsets<I, S> {
     }
 
     pub(crate) fn as_nonempty(&self) -> Option<NonEmptyOffsets<I, S>> {
-        matches!(self.inner, InnerOffsets::NonEmpty(_)).then_some(NonEmptyOffsets(*self))
+        if let InnerOffsets::NonEmpty(ne) = &self.inner {
+            Some(NonEmptyOffsets::new(*ne))
+        } else {
+            None
+        }
     }
 
     pub(crate) fn as_nonempty_mut(&mut self) -> Option<NonEmptyOffsetsMut<'_, I, S>> {
@@ -1773,7 +1780,7 @@ impl InnerOffsets {
             let new_begin =
                 u64::try_from(corrected_begin).map_err(|_| err(NewOffsetErrorType::OverflowU64))?;
 
-            let ne = NonEmptyOffsetsInner::try_new(new_begin, new_length, conf.dataset_offset)
+            let ne = AbsoluteNEOffsetPair::try_new(new_begin, new_length, conf.dataset_offset)
                 .ok_or(err(NewOffsetErrorType::OverflowU64))?;
             Ok(Self::NonEmpty(ne))
         }
@@ -1781,7 +1788,7 @@ impl InnerOffsets {
 
     #[cfg(test)]
     pub(crate) fn new_dummy(len: u64) -> Self {
-        NonEmptyOffsetsInner::new_dummy(len).map_or(Self::Empty, Self::NonEmpty)
+        AbsoluteNEOffsetPair::new_dummy(len).map_or(Self::Empty, Self::NonEmpty)
     }
 
     fn is_empty(&self) -> bool {
@@ -1809,13 +1816,13 @@ impl<I, S> NonEmptyOffsets<I, S> {
     where
         R: Read + Seek,
     {
-        let buf = self.inner().read_contents(h)?;
+        let buf = self.inner.read_contents(h)?;
         Ok(NEVec::try_from_vec(buf).expect("offsets are non-empty, therefore vec is non-empty"))
     }
 
     /// Read bytes within this segment (memory mapped)
     pub(crate) fn read_contents_mmap<'a>(&self, mmap: &'a Mmap) -> &'a NESlice<u8> {
-        let buf = self.inner().read_contents_mmap(mmap);
+        let buf = self.inner.read_contents_mmap(mmap);
         NESlice::try_from_slice(buf).expect("offsets are non-empty, therefore vec is non-empty")
     }
 
@@ -1823,15 +1830,8 @@ impl<I, S> NonEmptyOffsets<I, S> {
     where
         I: AreNamedOffsets<N>,
     {
-        let inner = self.inner().pair();
+        let inner = self.inner.pair();
         NamedOffsets::new(I::segname(args), inner.as_maybe_empty())
-    }
-
-    fn inner(&self) -> &NonEmptyOffsetsInner {
-        let InnerOffsets::NonEmpty(ne) = &self.0.inner else {
-            panic!("offsets should always be non-empty in this struct")
-        };
-        ne
     }
 }
 
@@ -1967,12 +1967,12 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
     /// Return new (possibly empty) pair if successful, otherwise `None` if
     /// requested truncation is larger than limit or is larger than
     /// the offset pair.
-    pub(crate) fn truncate(&mut self, n: u64, limit: u64) -> Option<ByteOffsets> {
+    pub(crate) fn truncate(&mut self, n: u64, limit: u64) -> Option<ByteOffsetPair> {
         let InnerOffsets::NonEmpty(ne) = mem::take(&mut self.0.inner) else {
             panic!("offsets should always be non-empty in this struct")
         };
         match ne.truncate(n, limit) {
-            TruncateNonEmptyResult::Empty(begin) => Some(ByteOffsets::new_empty(begin)),
+            TruncateNonEmptyResult::Empty(begin) => Some(ByteOffsetPair::new_empty(begin)),
             TruncateNonEmptyResult::Truncated(inner) => {
                 self.0.inner = InnerOffsets::NonEmpty(inner);
                 Some(inner.pair().as_maybe_empty())
@@ -1984,7 +1984,7 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
         }
     }
 
-    fn inner(&self) -> &NonEmptyOffsetsInner {
+    fn inner(&self) -> &AbsoluteNEOffsetPair {
         let InnerOffsets::NonEmpty(ne) = &self.0.inner else {
             panic!("offsets should always be non-empty in this struct")
         };
@@ -2557,12 +2557,12 @@ mod serialize {
 #[cfg(feature = "python")]
 mod python {
     use super::{
-        HeaderOffsetsName, HeaderOrSuppOffsetsName, IndexedOtherOffsets, InnerOffsets,
-        NamedOffsets, NonEmptyOffsetsInner, Offsets, OriginalOffsets, OtherOffsets20,
-        SuppTextOffsetsName, TextOffsetsName,
+        AbsoluteNEOffsetPair, HeaderOffsetsName, HeaderOrSuppOffsetsName, IndexedOtherOffsets,
+        InnerOffsets, NamedOffsets, Offsets, OriginalOffsets, OtherOffsets20, SuppTextOffsetsName,
+        TextOffsetsName,
     };
 
-    use crate::types::byte_offsets::ByteOffsets;
+    use crate::types::byte_offsets::ByteOffsetPair;
     use crate::types::read_state::DatasetOffset;
 
     use fireflow_types::python as py;
@@ -2586,7 +2586,7 @@ mod python {
                 .ok_or(PyValueError::new_err("end must be >= begin"))?;
             let inner = if let Some(n) = NonZeroU64::new(length) {
                 let dso = DatasetOffset(0);
-                if let Some(ret) = NonEmptyOffsetsInner::try_new(begin, n, dso) {
+                if let Some(ret) = AbsoluteNEOffsetPair::try_new(begin, n, dso) {
                     Ok(InnerOffsets::NonEmpty(ret))
                 } else {
                     Err(PyOverflowError::new_err("could not fit offset into u64"))
@@ -2804,7 +2804,7 @@ mod python {
         type Error = PyErr;
         fn extract(obj: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
             let (name, begin, nbytes) = obj.extract::<(N, u64, u64)>()?;
-            if let Some(pair) = ByteOffsets::try_new(begin, nbytes) {
+            if let Some(pair) = ByteOffsetPair::try_new(begin, nbytes) {
                 Ok(Self::new(name, pair))
             } else {
                 Err(PyOverflowError::new_err(

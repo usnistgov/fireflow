@@ -1,6 +1,6 @@
 use crate::segment::read::{IsAbsoluteOffsetPair, IsOffsetPair};
 use crate::types::buf_file::read_exact_owned;
-use crate::types::byte_offsets::{ByteOffsets, NEByteOffsets};
+use crate::types::byte_offsets::{ByteOffsetPair, NEByteOffsetPair};
 use crate::types::read_state::DatasetOffset;
 
 use fireflow_types::num::ToUsizeExt as _;
@@ -13,15 +13,18 @@ use std::num::NonZeroU64;
 #[cfg(feature = "serde")]
 use serde::Serialize;
 
-/// An offset as shown in an FCS file.
+/// An absolute offset pair for a byte segment in an FCS file.
+///
+/// This can be truncated and will keep a record of its original length for
+/// error and diagnostic reporting.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-pub(crate) struct NonEmptyOffsetsInner {
+pub(crate) struct AbsoluteNEOffsetPair {
     /// Offset coordinates
     ///
     /// Validated to not overflow given the dataset offset in addition to
     /// the checks done for this type.
-    pair: NEByteOffsets,
+    pair: NEByteOffsetPair,
 
     /// The length of the original segment as written in the FCS file.
     ///
@@ -57,14 +60,14 @@ pub(crate) struct NonEmptyOffsetsInner {
 
 pub(crate) enum TruncateNonEmptyResult {
     Empty(u64),
-    Truncated(NonEmptyOffsetsInner),
-    Unchanged(NonEmptyOffsetsInner),
+    Truncated(AbsoluteNEOffsetPair),
+    Unchanged(AbsoluteNEOffsetPair),
 }
 
-impl IsOffsetPair for NonEmptyOffsetsInner {
+impl IsOffsetPair for AbsoluteNEOffsetPair {
     type NBytes = NonZeroU64;
 
-    fn as_offset_pair(&self) -> ByteOffsets {
+    fn as_offset_pair(&self) -> ByteOffsetPair {
         self.pair.as_maybe_empty()
     }
 
@@ -73,7 +76,7 @@ impl IsOffsetPair for NonEmptyOffsetsInner {
     }
 }
 
-impl IsAbsoluteOffsetPair for NonEmptyOffsetsInner {
+impl IsAbsoluteOffsetPair for AbsoluteNEOffsetPair {
     fn abs_begin(&self) -> u64 {
         self.abs_begin_inner()
     }
@@ -83,8 +86,8 @@ impl IsAbsoluteOffsetPair for NonEmptyOffsetsInner {
     }
 }
 
-impl NonEmptyOffsetsInner {
-    pub(crate) fn pair(&self) -> &NEByteOffsets {
+impl AbsoluteNEOffsetPair {
+    pub(crate) fn pair(&self) -> &NEByteOffsetPair {
         &self.pair
     }
 
@@ -93,7 +96,7 @@ impl NonEmptyOffsetsInner {
         nbytes: NonZeroU64,
         dataset_offset: DatasetOffset,
     ) -> Option<Self> {
-        let pair = NEByteOffsets::try_new(begin, nbytes)?;
+        let pair = NEByteOffsetPair::try_new(begin, nbytes)?;
         let _ = dataset_offset.0.checked_add(pair.end())?;
         let new = Self {
             pair,
@@ -106,7 +109,7 @@ impl NonEmptyOffsetsInner {
     #[cfg(test)]
     pub(crate) fn new_dummy(len: u64) -> Option<Self> {
         NonZeroU64::new(len).map(|nbytes| Self {
-            pair: NEByteOffsets::new_dummy(nbytes),
+            pair: NEByteOffsetPair::new_dummy(nbytes),
             original_length: nbytes,
             dataset_offset: DatasetOffset(0),
         })

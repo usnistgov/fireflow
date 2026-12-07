@@ -5,7 +5,7 @@ use crate::logging::{
     IOErrorGroup, LogResult, SwitchableErrorResult, WarningAndIOGroupResult, io_to_log,
 };
 use crate::text::keywords::Nextdata;
-use crate::types::byte_offsets::ByteOffsets;
+use crate::types::byte_offsets::ByteOffsetPair;
 use crate::types::string_or_bytes::StringOrBytes;
 
 use fireflow_types::num::ToUsizeExt as _;
@@ -161,7 +161,7 @@ pub struct ReadDatasetState<D> {
 /// The upper boundary of a dataset in an FCS file.
 #[derive(Clone, Copy, new)]
 pub struct DatasetOffsetsFromNextdata {
-    pub(crate) offsets: ByteOffsets,
+    pub(crate) offsets: ByteOffsetPair,
     pub(crate) from_nextdata: bool,
 }
 
@@ -209,7 +209,7 @@ impl HeaderReader {
     pub(crate) fn into_text_reader_no_nextdata(self) -> TEXTReader {
         let file_len = self.inner.file_len();
         let dataset_begin = self.state.inner.0;
-        let offsets = ByteOffsets::try_new_with_file_len(dataset_begin, file_len)
+        let offsets = ByteOffsetPair::try_new_with_file_len(dataset_begin, file_len)
             .expect("dataset begin offset should be less than file length");
         let state = ReadDatasetState {
             inner: DatasetOffsetsFromNextdata::new(offsets, false),
@@ -246,7 +246,7 @@ impl HeaderReader {
     ) -> Result<TEXTReader, HeaderReaderWithDatasetLenError> {
         let file_len = self.inner.file_len();
         let dataset_begin = self.state.inner;
-        if let Some(offsets) = ByteOffsets::try_new(dataset_begin.0, dataset_len.0) {
+        if let Some(offsets) = ByteOffsetPair::try_new(dataset_begin.0, dataset_len.0) {
             if offsets.end() <= self.inner.file_len() {
                 let file_offsets = DatasetOffsetsFromNextdata::new(offsets, from_nextdata);
                 let state = ReadDatasetState {

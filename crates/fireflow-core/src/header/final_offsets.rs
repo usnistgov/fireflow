@@ -11,7 +11,7 @@ use crate::segment::read::{
     SuppToHeaderOffsetsOverlap, SupplementalTextOffsets, TEXTOffsets, TextOffsetsName,
     TextToHeaderOffsetsOverlap,
 };
-use crate::types::byte_offsets::ByteOffsets;
+use crate::types::byte_offsets::ByteOffsetPair;
 use crate::types::read_state::{DatasetOffset, HeaderReader, TEXTReader};
 
 use fireflow_types::config::{OverlapCorrectionLimit, ReadOffsetConfig};
@@ -594,7 +594,7 @@ enum AnyHeaderOffsetsMut<'a> {
 impl IsOffsetPair for AnyHeaderOffsetsMut<'_> {
     type NBytes = NonZeroU64;
 
-    fn as_offset_pair(&self) -> ByteOffsets {
+    fn as_offset_pair(&self) -> ByteOffsetPair {
         match self {
             Self::Text(s) => s.as_offset_pair(),
             Self::Data(s) => s.as_offset_pair(),
@@ -680,7 +680,7 @@ impl AnyHeaderOffsetsMut<'_> {
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 pub struct PrimaryTEXTOverflowError {
-    pair: ByteOffsets,
+    pair: ByteOffsetPair,
     dataset_offset: DatasetOffset,
     file_len: u64,
     overflow: NonZeroU64,

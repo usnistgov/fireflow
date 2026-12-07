@@ -12,7 +12,7 @@ use serde::Serialize;
 /// It is validated such that the ending offset is guaranteed to fit in a u64.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-pub(crate) struct ByteOffsets {
+pub(crate) struct ByteOffsetPair {
     begin: u64,
     nbytes: u64,
 }
@@ -22,12 +22,12 @@ pub(crate) struct ByteOffsets {
 /// It is validated such that the ending offset is guaranteed to fit in a u64.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-pub(crate) struct NEByteOffsets {
+pub(crate) struct NEByteOffsetPair {
     begin: u64,
     nbytes: NonZeroU64,
 }
 
-impl ByteOffsets {
+impl ByteOffsetPair {
     pub(crate) fn new_empty(begin: u64) -> Self {
         Self { begin, nbytes: 0 }
     }
@@ -57,7 +57,7 @@ impl ByteOffsets {
     }
 }
 
-impl NEByteOffsets {
+impl NEByteOffsetPair {
     #[cfg(test)]
     pub(crate) fn new_dummy(nbytes: NonZeroU64) -> Self {
         Self { begin: 0, nbytes }
@@ -82,8 +82,8 @@ impl NEByteOffsets {
         self.nbytes
     }
 
-    pub(crate) fn as_maybe_empty(&self) -> ByteOffsets {
-        ByteOffsets {
+    pub(crate) fn as_maybe_empty(&self) -> ByteOffsetPair {
+        ByteOffsetPair {
             begin: self.begin,
             nbytes: self.nbytes.get(),
         }

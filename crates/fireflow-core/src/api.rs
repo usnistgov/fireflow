@@ -535,7 +535,6 @@ pub struct FlatTEXTDiagnostics {
     /// HEADER data and supplemental TEXT offsets
     pub header_supp: HeaderAndSuppOffsets,
 
-    // TODO add original $NEXTDATA (so we can see if it was corrected).
     /// Amount by which which primary TEXT exceeded EOF.
     pub primary_text_overflow: u64,
 
@@ -566,6 +565,7 @@ pub struct HeaderAndSuppOffsets {
     /// Supplemental TEXT offsets and their reason for exclusion if not present.
     pub supp_text: SuppTEXTOffsetsOutput,
 
+    // TODO add original $NEXTDATA (so we can see if it was corrected).
     /// NEXTDATA offset
     ///
     /// This will be copied as represented in TEXT. If it is 0, there is no next

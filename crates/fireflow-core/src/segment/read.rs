@@ -1,7 +1,5 @@
 //! Types and methods to deal with offsets when reading FCS files.
 
-use super::KeyedOffsets;
-
 use crate::api::HeaderAndSuppOffsets;
 use crate::core::{DarkBytes, MismatchedTEXTOffsetOrigin, TEXTOffsetsOrigin};
 use crate::fixed_vec::OneOrTwo;
@@ -13,6 +11,8 @@ use crate::logging::{
     CommutativeResultIter as _, ErrorsResult, IOErrorGroup, LogResult, ResultExt as _,
     SwitchableErrorsResult, WarningsAndErrorsResult, WarningsAndIOGroupResult, io_to_log,
 };
+use crate::segment::KeyedOffsets;
+use crate::segment::nonempty::NonEmptyOffsetsInner;
 use crate::std_index::index::StdLookupTx;
 use crate::text::keywords::ValueToStdKey;
 use crate::text::lookup::{
@@ -20,8 +20,7 @@ use crate::text::lookup::{
     ReqValue,
 };
 use crate::types::ascii_uint::{ParseFixedUintError, UintSpacePad20, ascii_str_from_bytes};
-use crate::types::buf_file::read_exact_owned;
-use crate::types::byte_offsets::{ByteOffsets, NEByteOffsets};
+use crate::types::byte_offsets::ByteOffsets;
 use crate::types::read_state::{
     DatasetOffset, DatasetReader, HasDatasetBegin, HeaderReader, TEXTReader,
 };
@@ -58,7 +57,7 @@ use thiserror::Error;
 
 use std::borrow::Cow;
 use std::fmt::{self, Debug};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek};
 use std::iter::repeat;
 use std::marker::PhantomData;
 use std::mem;
@@ -66,6 +65,8 @@ use std::num::{NonZeroU64, NonZeroUsize, ParseIntError};
 
 #[cfg(feature = "serde")]
 use serde::Serialize;
+
+use super::nonempty::TruncateNonEmptyResult;
 
 #[cfg(feature = "python")]
 use {
@@ -318,49 +319,6 @@ enum InnerOffsets {
     NonEmpty(NonEmptyOffsetsInner),
     #[default]
     Empty,
-}
-
-// TODO this should be in its own mod to ensure proper validation of the innards
-/// An offset as shown in an FCS file.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "serde", derive(Serialize))]
-struct NonEmptyOffsetsInner {
-    /// Offset coordinates
-    ///
-    /// Validated to not overflow given the dataset offset in addition to
-    /// the checks done for this type.
-    pair: NEByteOffsets,
-
-    /// The length of the original segment as written in the FCS file.
-    ///
-    /// This is only used to check if a truncation of a given length can be
-    /// done. Truncation can be performed in multiple passes for different
-    /// reasons, but it makes sense to have one global limit to how much a
-    /// segment can be truncated. Keeping the original ending offset will allow
-    /// us to track how much a segment has been truncated across multiple
-    /// truncations.
-    ///
-    /// Note that only the second offset can be truncated, so we don't need to
-    /// have one of these for the first offset.
-    ///
-    /// Also note, this technically will open an inconsistency for any case that
-    /// allows offsets to be created from scratch (for instance, when reading
-    /// TEXT and DATA separately and serially using separate functions). Since
-    /// this involves passing offsets "outside" the read workflow, we can alter
-    /// them however we want. This means we can "reset" this counter which will
-    /// allow more truncation than otherwise. This is quite minor compared to
-    /// the fact that the user can wholesale modify the offsets to their
-    /// choosing (not that they should). This is mentioned here since the
-    /// behavior is not necessarily expected and could be confusing.
-    original_length: NonZeroU64,
-
-    /// The absolute position of the segment in the FCS file.
-    ///
-    /// `begin` is relative to this number. This will be the sum of all
-    /// $NEXTDATA values for all previous datasets relative to the dataset in
-    /// which this segment belongs (which implies it will be zero for the first
-    /// dataset)
-    dataset_offset: DatasetOffset,
 }
 
 /// Segment offsets which can either be from HEADER or TEXT.
@@ -866,18 +824,6 @@ impl<I, S> IsOffsetPair for NonEmptyOffsetsMut<'_, I, S> {
     }
 }
 
-impl IsOffsetPair for NonEmptyOffsetsInner {
-    type NBytes = NonZeroU64;
-
-    fn as_offset_pair(&self) -> ByteOffsets {
-        self.pair.as_maybe_empty()
-    }
-
-    fn nbytes(&self) -> NonZeroU64 {
-        self.pair.nbytes()
-    }
-}
-
 impl<I, S> IsAbsoluteOffsetPair for NonEmptyOffsets<I, S> {
     fn abs_begin(&self) -> u64 {
         self.inner().abs_begin_inner()
@@ -895,16 +841,6 @@ impl<I, S> IsAbsoluteOffsetPair for NonEmptyOffsetsMut<'_, I, S> {
 
     fn abs_end(&self) -> u64 {
         self.inner().abs_end_inner()
-    }
-}
-
-impl IsAbsoluteOffsetPair for NonEmptyOffsetsInner {
-    fn abs_begin(&self) -> u64 {
-        self.abs_begin_inner()
-    }
-
-    fn abs_end(&self) -> u64 {
-        self.abs_end_inner()
     }
 }
 
@@ -1853,80 +1789,6 @@ impl InnerOffsets {
     }
 }
 
-impl NonEmptyOffsetsInner {
-    fn try_new(begin: u64, nbytes: NonZeroU64, dataset_offset: DatasetOffset) -> Option<Self> {
-        let pair = NEByteOffsets::try_new(begin, nbytes)?;
-        let _ = dataset_offset.0.checked_add(pair.end())?;
-        let new = Self {
-            pair,
-            original_length: nbytes,
-            dataset_offset,
-        };
-        Some(new)
-    }
-
-    #[cfg(test)]
-    fn new_dummy(len: u64) -> Option<Self> {
-        NonZeroU64::new(len).map(|nbytes| Self {
-            pair: NEByteOffsets::new_dummy(nbytes),
-            original_length: nbytes,
-            dataset_offset: DatasetOffset(0),
-        })
-    }
-
-    /// Return the number of bytes in this segment
-    fn nbytes(&self) -> NonZeroU64 {
-        self.pair.nbytes()
-    }
-
-    /// Return length by which the segment was already truncated.
-    pub(crate) fn truncated_len(&self) -> u64 {
-        let o = self.original_length.get();
-        let l = self.pair.nbytes().get();
-        o.checked_sub(l)
-            .unwrap_or_else(|| panic!("original length ({o}) should be >= length ({l})"))
-    }
-
-    /// Read bytes within this segment using [`Read`].
-    pub(crate) fn read_contents<R>(&self, reader: &mut R) -> io::Result<Vec<u8>>
-    where
-        R: Read + Seek,
-    {
-        reader.seek(SeekFrom::Start(self.abs_begin_inner()))?;
-        // This will emit an IO error if the segment runs off the end of the
-        // file. IO errors are not exactly pretty for the user, so this should
-        // be checked elsewhere to give the user a more instructive message
-        // about which segment failed, file length, etc.
-        read_exact_owned(reader, self.nbytes().get())
-    }
-
-    /// Read bytes within this segment using mmap
-    pub(crate) fn read_contents_mmap<'a>(&self, mmap: &'a Mmap) -> &'a [u8] {
-        // These should not change even if the file is modified during a read.
-        // In that case the memory map will be totally invalid (user be warned).
-        // If the segment boundaries are outside the length of a valid memory
-        // map then this is a code bug since we didn't truncate/validate the
-        // offsets properly.
-        let absolute_begin = self.abs_begin_inner().to_usize();
-        let absolute_end = self.abs_end_inner().to_usize();
-        &mmap[absolute_begin..absolute_end]
-    }
-
-    pub(crate) fn abs_begin_inner(&self) -> u64 {
-        self.pair
-            .begin()
-            .checked_add(self.dataset_offset.0)
-            .expect("absolute begin is validated to fit in u64")
-    }
-
-    pub(crate) fn abs_end_inner(&self) -> u64 {
-        self.pair
-            .end()
-            .checked_add(self.dataset_offset.0)
-            .expect("absolute end is validated to fit in u64")
-    }
-}
-
 // Implement methods for non-empty read-only offset wrapper
 
 impl<I, S> NonEmptyOffsets<I, S> {
@@ -1961,7 +1823,7 @@ impl<I, S> NonEmptyOffsets<I, S> {
     where
         I: AreNamedOffsets<N>,
     {
-        let inner = self.inner().pair;
+        let inner = self.inner().pair();
         NamedOffsets::new(I::segname(args), inner.as_maybe_empty())
     }
 
@@ -1998,7 +1860,7 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
         );
         if let Some(n) = self.tail_overlap_offset(offset) {
             let to_truncate = n.saturating_add(self.inner().truncated_len());
-            let trunc_limit = limit.min(self.inner().pair.nbytes().get());
+            let trunc_limit = limit.min(self.inner().pair().nbytes().get());
             (to_truncate.get() > trunc_limit).then_some(to_truncate)
         } else {
             None
@@ -2103,33 +1965,23 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
     /// Will ensure that the truncated length won't be more than `limit`.
     ///
     /// Return new (possibly empty) pair if successful, otherwise `None` if
-    ///  requested truncation is larger than limit or is larger than
+    /// requested truncation is larger than limit or is larger than
     /// the offset pair.
     pub(crate) fn truncate(&mut self, n: u64, limit: u64) -> Option<ByteOffsets> {
-        let InnerOffsets::NonEmpty(mut ne) = mem::take(&mut self.0.inner) else {
+        let InnerOffsets::NonEmpty(ne) = mem::take(&mut self.0.inner) else {
             panic!("offsets should always be non-empty in this struct")
         };
-        let total_target_truncation_len = ne.truncated_len().checked_add(n).expect(
-            "previously truncated length plus new truncated length \
-             should not exceed total length of file",
-        );
-        let to_truncate = total_target_truncation_len.min(ne.pair.nbytes().get());
-        if to_truncate <= limit
-            && let Ok(pair_res) = ne.pair.truncate(n)
-        {
-            let new_pair = if let Some(ne_pair) = pair_res {
-                ne.pair = ne_pair;
-                self.0.inner = InnerOffsets::NonEmpty(ne);
-                ne_pair.as_maybe_empty()
-            } else {
-                ByteOffsets::new_empty(ne.begin())
-            };
-            return Some(new_pair);
+        match ne.truncate(n, limit) {
+            TruncateNonEmptyResult::Empty(begin) => Some(ByteOffsets::new_empty(begin)),
+            TruncateNonEmptyResult::Truncated(inner) => {
+                self.0.inner = InnerOffsets::NonEmpty(inner);
+                Some(inner.pair().as_maybe_empty())
+            }
+            TruncateNonEmptyResult::Unchanged(inner) => {
+                self.0.inner = InnerOffsets::NonEmpty(inner);
+                None
+            }
         }
-        // Amount to truncate is larger than offset pair length or exceeds
-        // allowed limit, return unchanged
-        self.0.inner = InnerOffsets::NonEmpty(ne);
-        None
     }
 
     fn inner(&self) -> &NonEmptyOffsetsInner {

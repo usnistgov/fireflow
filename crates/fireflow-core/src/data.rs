@@ -10596,7 +10596,7 @@ mod tests {
     {
         let mut reader = AnyReader_::open_bytes(data, mmap).unwrap();
         let mut offsets = Offsets::new_dummy(data.len().to_u64());
-        let mut data_offsets = offsets.as_nonempty_mut().expect("data input is non-empty");
+        let data_offsets = offsets.as_nonempty_mut().expect("data input is non-empty");
         schema.read_df_inner(&mut reader, tot, data_offsets, conf)
     }
 

@@ -60,8 +60,10 @@ pub(crate) struct AbsoluteNEOffsetPair {
 
 pub(crate) enum TruncateNonEmptyResult {
     Empty(u64),
-    Truncated(AbsoluteNEOffsetPair),
-    Unchanged(AbsoluteNEOffsetPair),
+    NonEmpty {
+        offsets: AbsoluteNEOffsetPair,
+        truncated: bool,
+    },
 }
 
 impl IsOffsetPair for AbsoluteNEOffsetPair {
@@ -156,25 +158,31 @@ impl AbsoluteNEOffsetPair {
     /// Subtract n bytes off the end of this offset pair.
     ///
     /// Will ensure that the truncated length won't be more than `limit`.
-    pub(crate) fn truncate(mut self, n: u64, limit: u64) -> TruncateNonEmptyResult {
-        let total_target_truncation_len = self.truncated_len().checked_add(n).expect(
+    pub(crate) fn truncate(mut self, n: NonZeroU64, limit: u64) -> TruncateNonEmptyResult {
+        let total_target_truncation_len = n.checked_add(self.truncated_len()).expect(
             "previously truncated length plus new truncated length \
              should not exceed total length of file",
         );
-        let to_truncate = total_target_truncation_len.min(self.pair.nbytes().get());
-        if to_truncate <= limit
+        let to_truncate = total_target_truncation_len.min(self.pair.nbytes());
+        if to_truncate.get() <= limit
             && let Ok(pair_res) = self.pair().truncate(n)
         {
             if let Some(ne_pair) = pair_res {
                 self.pair = ne_pair;
-                TruncateNonEmptyResult::Truncated(self)
+                TruncateNonEmptyResult::NonEmpty {
+                    offsets: self,
+                    truncated: true,
+                }
             } else {
                 TruncateNonEmptyResult::Empty(self.begin())
             }
         } else {
             // Amount to truncate is larger than offset pair length or exceeds
             // allowed limit, return unchanged
-            TruncateNonEmptyResult::Unchanged(self)
+            TruncateNonEmptyResult::NonEmpty {
+                offsets: self,
+                truncated: false,
+            }
         }
     }
 

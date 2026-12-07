@@ -92,8 +92,8 @@ impl NEByteOffsetPair {
     /// Remove 'n' bytes from the end of this offset pair.
     ///
     /// Return `None` if `n` is >= the number of bytes of the segment.
-    pub(crate) fn truncate(self, n: u64) -> Result<Option<Self>, ()> {
-        if let Some(a) = self.nbytes.get().checked_sub(n) {
+    pub(crate) fn truncate(self, n: NonZeroU64) -> Result<Option<Self>, ()> {
+        if let Some(a) = self.nbytes.get().checked_sub(n.get()) {
             if let Some(nbytes) = NonZeroU64::new(a) {
                 // Since we only subtracted bytes off the end of a validated
                 // offset pair, we know the new offset pair will have an ending

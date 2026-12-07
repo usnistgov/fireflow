@@ -243,7 +243,7 @@ impl FinalHeaderOffsets {
     ) -> Result<u64, PrimaryTEXTOverflowError> {
         let local_file_len = reader.local_file_len();
         let limit = conf.dataset_overflow_limit;
-        if let Some(mut ne) = self.text.as_nonempty_mut() {
+        if let Some(ne) = self.text.as_nonempty_mut() {
             if let Some(res) = ne.tail_overlap_offset_and_truncate(local_file_len, limit.0, ()) {
                 if res.truncated {
                     Ok(res.overflow.get())
@@ -350,7 +350,7 @@ impl FinalHeaderOffsets {
             OffsetPairsOverlapError(OffsetsOverlap::new(txt_named, hdr_named, overlap))
         };
 
-        if let Some(mut txt_ne) = offsets.as_nonempty_mut() {
+        if let Some(txt_ne) = offsets.as_nonempty_mut() {
             let mut last_hdr_ne = None;
             // Skip all HEADER offsets that come before TEXT offsets
             for hdr_ne in it.by_ref() {
@@ -404,7 +404,7 @@ impl FinalHeaderOffsets {
         // All the remaining HEADER offset pairs should now begin within TEXT or
         // after. Try to get TEXT offsets as non-empty again since we may have
         // truncated it down to empty in the above code.
-        if let Some(mut txt_ne) = offsets.as_nonempty_mut() {
+        if let Some(txt_ne) = offsets.as_nonempty_mut() {
             let exceeded = peekable_map_while(it.by_ref(), |x| {
                 let n = txt_ne.exceeds_limit(x.begin(), limit.0)?;
                 let overlap = OffsetsOverlap::new(txt_ne.as_named1(), x.as_named1(), n);
@@ -643,10 +643,10 @@ impl AnyHeaderOffsetsMut<'_> {
         P: IsOffsetPair + HasOneName<N>,
     {
         match self {
-            Self::Text(mut s) => s.tail_overlap_pair_and_truncate(other, limit, ()),
-            Self::Data(mut s) => s.tail_overlap_pair_and_truncate(other, limit, ()),
-            Self::Analysis(mut s) => s.tail_overlap_pair_and_truncate(other, limit, ()),
-            Self::Other(mut s, i) => s.tail_overlap_pair_and_truncate(other, limit, i),
+            Self::Text(s) => s.tail_overlap_pair_and_truncate(other, limit, ()),
+            Self::Data(s) => s.tail_overlap_pair_and_truncate(other, limit, ()),
+            Self::Analysis(s) => s.tail_overlap_pair_and_truncate(other, limit, ()),
+            Self::Other(s, i) => s.tail_overlap_pair_and_truncate(other, limit, i),
         }
     }
 
@@ -656,10 +656,10 @@ impl AnyHeaderOffsetsMut<'_> {
         limit: u64,
     ) -> Option<OverflowResult<HeaderOffsetsName>> {
         match self {
-            Self::Text(mut s) => s.tail_overlap_offset_and_truncate(other, limit, ()),
-            Self::Data(mut s) => s.tail_overlap_offset_and_truncate(other, limit, ()),
-            Self::Analysis(mut s) => s.tail_overlap_offset_and_truncate(other, limit, ()),
-            Self::Other(mut s, i) => s.tail_overlap_offset_and_truncate(other, limit, i),
+            Self::Text(s) => s.tail_overlap_offset_and_truncate(other, limit, ()),
+            Self::Data(s) => s.tail_overlap_offset_and_truncate(other, limit, ()),
+            Self::Analysis(s) => s.tail_overlap_offset_and_truncate(other, limit, ()),
+            Self::Other(s, i) => s.tail_overlap_offset_and_truncate(other, limit, i),
         }
     }
 }

@@ -16,9 +16,7 @@ use crate::logging::{
     IOAnonErrorGroup, IOErrorGroup, IOResult, ImpureError, LogResult, ResultExt as _,
     WarningsAndIOGroupResult, io_to_log, split_log,
 };
-use crate::segment::read::{
-    AnyAnalysisOffsets, IsAbsoluteOffsetPair, IsOffsetPair, NonEmptyOffsetsMut,
-};
+use crate::segment::read::{AnyAnalysisOffsets, IsAbsoluteOffsetPair, IsOffsetPair};
 use crate::types::buf_file::{BufFileReader, BufFileReader_};
 use crate::types::read_state::{DatasetOffset, HeaderReader, TEXTReader};
 use crate::types::string_or_bytes::StringOrBytes;
@@ -762,9 +760,9 @@ impl<R> AnyReader_<R> {
         )
     }
 
-    pub(crate) fn at_offsets_<'a, X, E, Ei, Fb, Fm, I, S>(
+    pub(crate) fn at_offsets_<'a, X, E, Ei, Fb, Fm, S>(
         &'a mut self,
-        offsets: &NonEmptyOffsetsMut<'_, I, S>,
+        offsets: &S,
         mut fbuf: Fb,
         mut fmap: Fm,
     ) -> Result<X, E>
@@ -773,6 +771,7 @@ impl<R> AnyReader_<R> {
         Fb: FnMut(&'a mut BufFileReader_<R>, NonZeroUsize) -> Result<X, Ei>,
         Fm: FnMut(&'a [u8]) -> Result<X, Ei>,
         E: From<Ei> + From<io::Error>,
+        S: IsAbsoluteOffsetPair + IsOffsetPair<NBytes = NonZeroU64>,
     {
         self.at_offsets(
             (),

@@ -16,7 +16,9 @@ use crate::logging::{
     IOAnonErrorGroup, IOErrorGroup, IOResult, ImpureError, LogResult, ResultExt as _,
     WarningsAndIOGroupResult, io_to_log, split_log,
 };
-use crate::segment::read::{AnyAnalysisOffsets, IsOffsetPair as _, NonEmptyOffsetsMut};
+use crate::segment::read::{
+    AnyAnalysisOffsets, IsAbsoluteOffsetPair, IsOffsetPair, NonEmptyOffsetsMut,
+};
 use crate::types::buf_file::{BufFileReader, BufFileReader_};
 use crate::types::read_state::{DatasetOffset, HeaderReader, TEXTReader};
 use crate::types::string_or_bytes::StringOrBytes;
@@ -266,8 +268,10 @@ impl AnyReader {
             let ((ret, next_reader), ()) = succ.resolve(|ws| warnings.extend(ws));
             this_reader = next_reader;
             let scanned_dataset_offset = if scan_next_dataset {
-                let pos = ret.flat_diagnostics.header_supp.text_other_max_end_offset();
-                let abs_pos = pos + u64::from(dso);
+                let abs_pos = ret
+                    .flat_diagnostics
+                    .header_supp
+                    .text_other_max_end_offset(true);
                 io_to_log!(this_reader.next_dataset_boundary(abs_pos))
             } else {
                 None
@@ -333,8 +337,10 @@ impl AnyReader {
                     .map_error(|e| e.set_group(StdTEXTSummary));
                 let ((ret, next_reader), ()) = split_log!(res).resolve(|ws| warnings.extend(ws));
                 this_reader = next_reader;
-                let pos = ret.flat_diagnostics.header_supp.text_other_max_end_offset();
-                let abs_pos = pos + u64::from(dso);
+                let abs_pos = ret
+                    .flat_diagnostics
+                    .header_supp
+                    .text_other_max_end_offset(true);
                 let scanned_dataset_offset = get_scanned!(this_reader, abs_pos);
                 let hns = ret.flat_diagnostics.header_supp;
                 let nd = hns.nextdata.map(u64::from);
@@ -350,11 +356,10 @@ impl AnyReader {
                 let ((ret, std_out, next_reader), ()) =
                     split_log!(res).resolve(|ws| warnings.extend(ws));
                 this_reader = next_reader;
-                let pos = std_out
+                let abs_pos = std_out
                     .flat_diagnostics
                     .header_supp
-                    .text_other_max_end_offset();
-                let abs_pos = pos + u64::from(dso);
+                    .text_other_max_end_offset(true);
                 let scanned_dataset_offset = get_scanned!(this_reader, abs_pos);
                 dataset_offset = scanned_dataset_offset.or_else(|| {
                     let nd = u64::from(std_out.flat_diagnostics.header_supp.nextdata?);
@@ -493,8 +498,10 @@ impl AnyReader {
                     .map_pure_errors(E::from)
                     .map_error(|e| e.set_group(g));
                 let ((ret, next_reader), ()) = split_log!(res).resolve(|ws| warnings.extend(ws));
-                let pos = ret.flat_diagnostics.header_supp.text_other_max_end_offset();
-                let abs_pos = pos + u64::from(dso);
+                let abs_pos = ret
+                    .flat_diagnostics
+                    .header_supp
+                    .text_other_max_end_offset(true);
                 this_reader = next_reader;
                 let scanned_dataset_offset = if scan_next_dataset {
                     io_to_log!(this_reader.next_dataset_boundary(abs_pos))
@@ -723,10 +730,10 @@ impl<R> AnyReader_<R> {
         self.at_pos((), start_pos, |r, ()| fbuf(r), |r, p0, ()| fmap(r, p0))
     }
 
-    pub(crate) fn at_offsets<'a, T, X, E, Ei, Fb, Fm, I, S>(
+    pub(crate) fn at_offsets<'a, T, X, E, Ei, Fb, Fm, S>(
         &'a mut self,
         inputs: T,
-        offsets: &NonEmptyOffsetsMut<'_, I, S>,
+        offsets: &S,
         mut fbuf: Fb,
         mut fmap: Fm,
     ) -> Result<X, E>
@@ -735,6 +742,7 @@ impl<R> AnyReader_<R> {
         Fb: FnMut(&'a mut BufFileReader_<R>, NonZeroUsize, T) -> Result<X, Ei>,
         Fm: FnMut(&'a [u8], T) -> Result<X, Ei>,
         E: From<Ei> + From<io::Error>,
+        S: IsAbsoluteOffsetPair + IsOffsetPair<NBytes = NonZeroU64>,
     {
         let start_pos = offsets.abs_begin();
         let end_pos = offsets.abs_end();

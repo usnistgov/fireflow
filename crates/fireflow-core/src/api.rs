@@ -33,12 +33,12 @@ use crate::logging::{
 use crate::macros::def_summary;
 use crate::segment::read::{
     AnyRegion, AreNamedOffsets, DatasetOverflowError, GuessOtherWidthError, HasOneName as _,
-    HasRegion, HeaderOffsetsName, HeaderOffsetsOverflow, IsDataOrAnalysis, IsOffsetPair as _,
-    KeyedOptSegment as _, KeyedReqSegment as _, NonEmptyOffsets, OffsetPairsOverlapError,
-    OffsetsOverlap, OptOffsetsError, OptSegmentKeyError, OriginalOffsets, PairResult,
-    PrimaryTextOffsets, ReqOffsetsError, ReqSegmentKeyError, SuppOffsetsOverflow,
-    SuppTextOffsetsName, SuppToHeaderOffsetsOverlap, SupplementalTextOffsets, TEXTOffsets,
-    TextOffsetsName, TextToHeaderOrSuppOffsetsOverlap,
+    HasRegion, HeaderOffsetsName, HeaderOffsetsOverflow, IsAbsoluteOffsetPair as _,
+    IsDataOrAnalysis, IsOffsetPair as _, KeyedOptSegment as _, KeyedReqSegment as _,
+    NonEmptyOffsets, OffsetPairsOverlapError, OffsetsOverlap, OptOffsetsError, OptSegmentKeyError,
+    OriginalOffsets, PairResult, PrimaryTextOffsets, ReqOffsetsError, ReqSegmentKeyError,
+    SuppOffsetsOverflow, SuppTextOffsetsName, SuppToHeaderOffsetsOverlap, SupplementalTextOffsets,
+    TEXTOffsets, TextOffsetsName, TextToHeaderOrSuppOffsetsOverlap,
 };
 use crate::std_index::index::{RawStdKeyIndex, StdLookupTx};
 use crate::text::keywords::{
@@ -1481,12 +1481,13 @@ impl HeaderAndSuppOffsets {
         }
     }
 
-    pub(crate) fn text_other_max_end_offset(&self) -> u64 {
-        let hdr_max = self.header.final_offsets.ptext_other_max_end_offset();
+    /// Return maximum offset given TEXT and OTHER offsets.
+    pub(crate) fn text_other_max_end_offset(&self, abs: bool) -> u64 {
+        let hdr_max = self.header.final_offsets.ptext_other_max_end_offset(abs);
         self.supp_text
             .final_offsets()
             .and_then(|o| o.as_nonempty())
-            .map_or(hdr_max, |o| o.end().max(hdr_max))
+            .map_or(hdr_max, |o| o.abs_or_rel_end(abs).max(hdr_max))
     }
 }
 

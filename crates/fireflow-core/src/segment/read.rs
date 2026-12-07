@@ -747,7 +747,7 @@ pub type ReqOffsetsWithDefaultError<T> =
 pub type OptOffsetsWithDefaultWarning<T> =
     OptOffsetsWithDefaultWarningInner<T, <T as KeyedOffsets>::B, <T as KeyedOffsets>::E>;
 
-// Implement trait for general offset pair-like operations
+// Implement traits for general offset pair-like operations
 //
 // NOTE "offset pair" here refers to a "real" offset pair that acts like a slice
 // in most programming languages (A <= x < B) and not what is in FCS files
@@ -810,6 +810,27 @@ pub(crate) trait IsOffsetPair {
     }
 }
 
+/// A type encoding an offset pair that has absolute coordinates in a file.
+pub(crate) trait IsAbsoluteOffsetPair {
+    fn abs_begin(&self) -> u64;
+
+    fn abs_end(&self) -> u64;
+
+    // fn abs_or_rel_begin(&self, abs: bool) -> u64
+    // where
+    //     Self: IsOffsetPair,
+    // {
+    //     if abs { self.abs_begin() } else { self.begin() }
+    // }
+
+    fn abs_or_rel_end(&self, abs: bool) -> u64
+    where
+        Self: IsOffsetPair,
+    {
+        if abs { self.abs_end() } else { self.end() }
+    }
+}
+
 impl<N> IsOffsetPair for NamedOffsets<N> {
     type NBytes = u64;
     fn as_offset_pair(&self) -> ByteOffsets {
@@ -854,6 +875,36 @@ impl IsOffsetPair for NonEmptyOffsetsInner {
 
     fn nbytes(&self) -> NonZeroU64 {
         self.pair.nbytes()
+    }
+}
+
+impl<I, S> IsAbsoluteOffsetPair for NonEmptyOffsets<I, S> {
+    fn abs_begin(&self) -> u64 {
+        self.inner().abs_begin_inner()
+    }
+
+    fn abs_end(&self) -> u64 {
+        self.inner().abs_end_inner()
+    }
+}
+
+impl<I, S> IsAbsoluteOffsetPair for NonEmptyOffsetsMut<'_, I, S> {
+    fn abs_begin(&self) -> u64 {
+        self.inner().abs_begin_inner()
+    }
+
+    fn abs_end(&self) -> u64 {
+        self.inner().abs_end_inner()
+    }
+}
+
+impl IsAbsoluteOffsetPair for NonEmptyOffsetsInner {
+    fn abs_begin(&self) -> u64 {
+        self.abs_begin_inner()
+    }
+
+    fn abs_end(&self) -> u64 {
+        self.abs_end_inner()
     }
 }
 
@@ -911,7 +962,7 @@ pub(crate) trait KeyedSegmentInner: KeyedOffsets + HasRegion {
         Self::E: Copy,
         D: HasDatasetBegin,
     {
-        let new_conf = NewOffsetsConfig::from_read_config(corr, reader.dataset_offset(), conf);
+        let new_conf = NewOffsetsConfig::from_read_config(corr, reader.dataset_abs_begin(), conf);
         let raw = OriginalOffsets::new(x0, x1);
         (Offsets::try_new(x0, x1, &new_conf), raw)
     }
@@ -1094,7 +1145,7 @@ where
             // mismatch_warn and header_is_empty need to be independent because we
             // may or may not throw a warning if a mismatch actually happened
             let offsets_conf =
-                NewOffsetsConfig::from_read_config(corr, reader.dataset_offset(), conf);
+                NewOffsetsConfig::from_read_config(corr, reader.dataset_abs_begin(), conf);
             let offsets_res = Offsets::try_new(txt_orig.begin, txt_orig.end, &offsets_conf)
                 .map_err(ReqOffsetsError::Segment);
             match offsets_res {
@@ -1368,7 +1419,7 @@ where
             // mismatch_warn and header_is_empty need to be independent because we
             // may or may not throw a warning if a mismatch actually happened
             let offsets_conf =
-                NewOffsetsConfig::from_read_config(corr, reader.dataset_offset(), conf);
+                NewOffsetsConfig::from_read_config(corr, reader.dataset_abs_begin(), conf);
             let offsets_res = Offsets::try_new(txt_orig.begin, txt_orig.end, &offsets_conf)
                 .map_err(OptOffsetsError::Segment);
             match offsets_res {
@@ -1841,7 +1892,7 @@ impl NonEmptyOffsetsInner {
     where
         R: Read + Seek,
     {
-        reader.seek(SeekFrom::Start(self.abs_begin()))?;
+        reader.seek(SeekFrom::Start(self.abs_begin_inner()))?;
         // This will emit an IO error if the segment runs off the end of the
         // file. IO errors are not exactly pretty for the user, so this should
         // be checked elsewhere to give the user a more instructive message
@@ -1856,19 +1907,19 @@ impl NonEmptyOffsetsInner {
         // If the segment boundaries are outside the length of a valid memory
         // map then this is a code bug since we didn't truncate/validate the
         // offsets properly.
-        let absolute_begin = self.abs_begin().to_usize();
-        let absolute_end = self.abs_end().to_usize();
+        let absolute_begin = self.abs_begin_inner().to_usize();
+        let absolute_end = self.abs_end_inner().to_usize();
         &mmap[absolute_begin..absolute_end]
     }
 
-    pub(crate) fn abs_begin(&self) -> u64 {
+    pub(crate) fn abs_begin_inner(&self) -> u64 {
         self.pair
             .begin()
             .checked_add(self.dataset_offset.0)
             .expect("absolute begin is validated to fit in u64")
     }
 
-    pub(crate) fn abs_end(&self) -> u64 {
+    pub(crate) fn abs_end_inner(&self) -> u64 {
         self.pair
             .end()
             .checked_add(self.dataset_offset.0)
@@ -1879,14 +1930,6 @@ impl NonEmptyOffsetsInner {
 // Implement methods for non-empty read-only offset wrapper
 
 impl<I, S> NonEmptyOffsets<I, S> {
-    pub(crate) fn abs_begin(&self) -> u64 {
-        self.inner().abs_begin()
-    }
-
-    pub(crate) fn abs_end(&self) -> u64 {
-        self.inner().abs_end()
-    }
-
     /// Read bytes within this segment using [`Read`].
     pub(crate) fn read_contents<'a>(
         &self,
@@ -1933,14 +1976,6 @@ impl<I, S> NonEmptyOffsets<I, S> {
 // Implement methods for non-empty read-write offset wrapper
 
 impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
-    pub(crate) fn abs_begin(&self) -> u64 {
-        self.inner().abs_begin()
-    }
-
-    pub(crate) fn abs_end(&self) -> u64 {
-        self.inner().abs_end()
-    }
-
     #[allow(clippy::unused_self, reason = "needed for coherence")]
     pub(crate) fn segname<N>(&self, args: I::Params) -> N
     where
@@ -2122,7 +2157,7 @@ impl<I: Copy> HeaderOffsets<I> {
         I: HasRegion + Copy,
     {
         let hconf: &ReadHeaderInnerConfig = conf.as_ref();
-        let seg_conf = NewOffsetsConfig::from_read_config(corr, reader.dataset_offset(), conf);
+        let seg_conf = NewOffsetsConfig::from_read_config(corr, reader.dataset_abs_begin(), conf);
 
         let parse_one = |bs: [u8; 8], is_begin| {
             // TEXT segment should never be blank
@@ -2191,7 +2226,7 @@ impl OtherOffsets20 {
         C: AsRef<ReadHeaderInnerConfig> + AsRef<ReadOffsetConfig>,
     {
         let hconf: &ReadHeaderInnerConfig = conf.as_ref();
-        let dso = reader.dataset_offset();
+        let dso = reader.dataset_abs_begin();
 
         // Get maximum length of OTHER offset region according to first required
         // offset. If zero, exit early.

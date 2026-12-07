@@ -171,7 +171,7 @@ impl Header {
         let oconf: &ReadOffsetConfig = conf.as_ref();
         let limit = oconf.overlap_correction_limit;
 
-        let start_pos = reader.dataset_offset().0;
+        let start_pos = reader.dataset_abs_begin().0;
         let req = io_to_log!(ReqHeader::read(reader, start_pos, conf));
 
         let (text, text_orig) = req.text;
@@ -198,7 +198,7 @@ impl Header {
                 let (os_final, os_orig, dark_other) = other.finalize();
                 let original =
                     OriginalHeaderOffsets::new(text_orig, data_orig, analysis_orig, os_orig);
-                let d = reader.dataset_offset();
+                let d = reader.dataset_abs_begin();
                 FinalHeaderOffsets::try_new_with_limit(primary, os_final, limit)
                     .map_errors(HeaderError::from)
                     .nowarn_into_warn()

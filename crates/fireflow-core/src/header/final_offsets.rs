@@ -5,10 +5,11 @@ use crate::segment::read::{
     AreNamedOffsets, DatasetOverflowError, HasOneName, HasRegion, HasSource, HeaderAnalysisOffsets,
     HeaderDataOffsets, HeaderOffsetPairOverlapOverlapError, HeaderOffsetsName,
     HeaderOffsetsOverflow, HeaderOrSuppOffsetsName, HeaderToHeaderOffsetsOverlap, InHeaderError,
-    IndexedOtherOffsets, IsDataOrAnalysis, IsOffsetPair, NonEmptyOffsetsMut,
-    OffsetPairsOverlapError, Offsets, OffsetsOverflow, OffsetsOverlap, OverflowResult,
-    OverlapResult, PrimaryTextOffsets, SuppTextOffsetsName, SuppToHeaderOffsetsOverlap,
-    SupplementalTextOffsets, TEXTOffsets, TextOffsetsName, TextToHeaderOffsetsOverlap,
+    IndexedOtherOffsets, IsAbsoluteOffsetPair as _, IsDataOrAnalysis, IsOffsetPair,
+    NonEmptyOffsetsMut, OffsetPairsOverlapError, Offsets, OffsetsOverflow, OffsetsOverlap,
+    OverflowResult, OverlapResult, PrimaryTextOffsets, SuppTextOffsetsName,
+    SuppToHeaderOffsetsOverlap, SupplementalTextOffsets, TEXTOffsets, TextOffsetsName,
+    TextToHeaderOffsetsOverlap,
 };
 use crate::types::byte_offsets::ByteOffsets;
 use crate::types::read_state::{DatasetOffset, HeaderReader, TEXTReader};
@@ -249,7 +250,7 @@ impl FinalHeaderOffsets {
                 } else {
                     let e = PrimaryTEXTOverflowError::new(
                         res.offsets.pair,
-                        reader.dataset_offset(),
+                        reader.dataset_abs_begin(),
                         reader.inner().file_len(),
                         res.overflow,
                     );
@@ -553,23 +554,26 @@ impl FinalHeaderOffsets {
         })
     }
 
-    pub(crate) fn ptext_other_max_end_offset(&self) -> u64 {
+    /// Return the maximum absolute offset given primary TEXT or OTHER offsets.
+    ///
+    /// Will panic if primary TEXT is non-empty.
+    pub(crate) fn ptext_other_max_end_offset(&self, abs: bool) -> u64 {
         // Don't include ANALYSIS or DATA here because this will be called in
         // order to find the CRC, in which case we need to take the TEXT
-        // versions of these offsets into account which may more may not be
+        // versions of these offsets into account which may/may not be
         // different.
         let text_end = self
             .text
             .as_nonempty()
             .expect("TEXT should not be empty")
-            .end();
+            .abs_or_rel_end(abs);
         let other_max = self
             .other
             .as_ref()
             .into_iter()
             .flat_map(|(o, _)| o.iter())
             .filter_map(|o| o.offsets.as_nonempty())
-            .map(|o| o.end())
+            .map(|o| o.abs_or_rel_end(abs))
             .max();
         other_max.map_or(text_end, |o| o.max(text_end))
     }

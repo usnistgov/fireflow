@@ -119,7 +119,9 @@ use crate::meas::{
     CheckedScaleTransform, MeasMeta, ScaleDatatypeMismatchError, VMeasMeta,
     VNamedTemporalsAndOpticalsWithScale, VersionMeasSet, wrap_scaled_opticals,
 };
-use crate::segment::read::{AnyDataOffsets, AnyNonEmptyDataOffsets, IsOffsetPair as _};
+use crate::segment::read::{
+    AnyDataOffsets, AnyNonEmptyDataOffsets, IsAbsoluteOffsetPair as _, IsOffsetPair as _,
+};
 use crate::std_index::index::StdLookupTx;
 use crate::text::byteord::{
     AnyByteOrder, ArgBytes, ArrayByteOrd, ArrayByteOrd_, BitsOrChars, ByteOrdToSizedError, Bytes,

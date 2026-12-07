@@ -55,12 +55,12 @@ use crate::meas::{
 };
 use crate::segment::read::{
     AnyAnalysisOffsets, AnyDataOffsets, HeaderOrTextOffsets, IndexedOtherOffsets,
-    IsOffsetPair as _, KeyedOptSegmentWithDefault as _, KeyedReqSegmentWithDefault as _,
-    OffsetPairsOverlapError, OffsetsMismatchError, OptOffsetsWithDefaultWarning, OriginalOffsets,
-    ReqOffsetsWithDefaultError, ReqOffsetsWithDefaultWarning, TextOffsetsName, TextOffsetsOverflow,
+    IsAbsoluteOffsetPair as _, IsOffsetPair as _, KeyedOptSegmentWithDefault as _,
+    KeyedReqSegmentWithDefault as _, OffsetPairsOverlapError, OffsetsMismatchError,
+    OptOffsetsWithDefaultWarning, OriginalOffsets, PrimaryTextOffsets, ReqOffsetsWithDefaultError,
+    ReqOffsetsWithDefaultWarning, SupplementalTextOffsets, TextOffsetsName, TextOffsetsOverflow,
     TextToHeaderOrSuppOffsetsOverlap,
 };
-use crate::segment::read::{PrimaryTextOffsets, SupplementalTextOffsets};
 use crate::std_index::index::{
     DroppedStdKeywords, ExtraStdKeywordError, ExtraStdKeywords, StdLookupTx,
 };
@@ -7480,9 +7480,15 @@ impl DatasetOffsets {
         Ok(Self::new(dseg, aseg, dorig, aorig, da_overlap))
     }
 
-    pub(crate) fn max_end_offset(&self) -> Option<u64> {
-        let d = self.final_data.as_nonempty().map(|o| o.end());
-        let a = self.final_analysis.as_nonempty().map(|o| o.end());
+    /// Return maximum ending offset for DATA or ANALYSIS segments.
+    ///
+    /// Return `None` if both are empty.
+    pub(crate) fn max_end_offset(&self, abs: bool) -> Option<u64> {
+        let d = self.final_data.as_nonempty().map(|o| o.abs_or_rel_end(abs));
+        let a = self
+            .final_analysis
+            .as_nonempty()
+            .map(|o| o.abs_or_rel_end(abs));
         d.max(a)
     }
 }
@@ -7687,9 +7693,9 @@ impl DatasetDiagnostics {
         // HEADER, and this data is in a separate struct. At minimum, this
         // should always be at least the byte after TEXT since TEXT should be
         // valid and non-empty if we got this far.
-        let hns_max = header_supp_offsets.text_other_max_end_offset();
-        let da_max = dataset_offsets.max_end_offset();
-        let max_end_offset = da_max.map_or(hns_max, |x| x.max(hns_max));
+        let hns_max = header_supp_offsets.text_other_max_end_offset(true);
+        let da_max = dataset_offsets.max_end_offset(true);
+        let max_abs_end_offset = da_max.map_or(hns_max, |x| x.max(hns_max));
 
         // If desired, read any "dark bytes" between segments that have been
         // previously read. This involves many scattered reads across the file
@@ -7721,8 +7727,7 @@ impl DatasetDiagnostics {
         // we do not know a priori if the CRC exists or not, and we should not
         // bother trying to parse it if there are no bytes left in the dataset.
         let (next_dataset_abs_start, scan_next_end) = if scan_next_dataset {
-            let start = reader.dataset_offset().0 + max_end_offset;
-            let coord = io_to_log!(reader.inner_mut().next_dataset_boundary(start));
+            let coord = io_to_log!(reader.inner_mut().next_dataset_boundary(max_abs_end_offset));
             (coord, Instant::now())
         } else {
             let coord = reader
@@ -7740,7 +7745,7 @@ impl DatasetDiagnostics {
         // CRC; therefore it is turned off by default.
         reader
             .test_crc(
-                max_end_offset,
+                max_abs_end_offset,
                 dataset_abs_end,
                 version,
                 scan_next_end,
@@ -7759,7 +7764,14 @@ impl DatasetDiagnostics {
                 } else {
                     0
                 };
-                let dataset_len = crc_len + max_end_offset;
+                let post_dataset_abs_start = max_abs_end_offset.checked_add(crc_len).expect(
+                    "this is bounded by file length and therefore will not exceed u64::MAX",
+                );
+                let dataset_len = post_dataset_abs_start
+                    .checked_sub(reader.dataset_abs_begin().0)
+                    .expect(
+                        "dataset absolute end offset should be after dataset absolute begin offset",
+                    );
 
                 // If desired, read the "dark bytes" after the CRC and before
                 // the next dataset. This is turned off by default since it
@@ -7771,7 +7783,6 @@ impl DatasetDiagnostics {
                 // dumps at the end of an FCS file. This is meant for such cases
                 // where one wants/knows that this data exists, but most users
                 // won't care and it is alot of extra overhead.
-                let post_dataset_abs_start = reader.dataset_offset().0 + dataset_len;
                 let (post_dark, read_post_dark_end) = if let Some(post_dataset_nbytes) =
                     dataset_abs_end.checked_sub(post_dataset_abs_start)
                     && dconf.read_post_dataset_dark_bytes.is_set()

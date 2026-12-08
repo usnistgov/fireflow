@@ -1,17 +1,23 @@
-use super::abs_pair::{AbsoluteNEOffsetPair, TruncateNonEmptyResult};
+//! A non-empty, mutable reference to a non-empty offset pair.
+//!
+//! This is mostly used for truncating offsets in place, which in turn is used
+//! for solving overlaps, file/dataset limit overflows, and ensuring that DATA
+//! is a multiple of the event width.
+
+use super::abs_pair::{AbsoluteNEOffsetPair, TruncateResult};
 use super::{
     AreNamedOffsets, DatasetOverflowError, HasOneName, IsAbsoluteOffsetPair, IsOffsetPair,
     NamedOffsets, NonEmptyOffsets, OffsetsOverflow, OffsetsOverlap, OverflowResult, OverlapResult,
 };
 
-use crate::types::byte_offsets::ByteOffsetPair;
+use crate::types::byte_offsets::SegmentOffsetPair;
 use crate::types::read_state::TEXTReader;
 
 use derive_new::new;
 use fireflow_types::config::ReadOffsetConfig;
+use fireflow_types::offset::{AbsoluteOffset, NBytes, NonZeroNBytes, RelativeOffset};
 
 use std::marker::PhantomData;
-use std::num::NonZeroU64;
 
 /// A mutable reference to offsets which are guaranteed to be non-empty.
 #[derive(Debug, new)]
@@ -22,32 +28,24 @@ pub struct NonEmptyOffsetsMut<'a, I, S> {
     _src: PhantomData<S>,
 }
 
-pub(crate) enum TruncateResult<'a, I, S> {
-    NonEmpty {
-        offsets: NonEmptyOffsetsMut<'a, I, S>,
-        truncated: bool,
-    },
-    Empty(u64),
-}
-
 impl<I, S> IsOffsetPair for NonEmptyOffsetsMut<'_, I, S> {
-    type NBytes = NonZeroU64;
+    type NBytes = NonZeroNBytes;
 
-    fn as_offset_pair(&self) -> ByteOffsetPair {
+    fn as_offset_pair(&self) -> SegmentOffsetPair {
         self.inner.as_offset_pair()
     }
 
-    fn nbytes(&self) -> NonZeroU64 {
+    fn nbytes(&self) -> NonZeroNBytes {
         self.inner.nbytes()
     }
 }
 
 impl<I, S> IsAbsoluteOffsetPair for NonEmptyOffsetsMut<'_, I, S> {
-    fn abs_begin(&self) -> u64 {
+    fn abs_begin(&self) -> AbsoluteOffset {
         self.inner.abs_begin_inner()
     }
 
-    fn abs_end(&self) -> u64 {
+    fn abs_end(&self) -> AbsoluteOffset {
         self.inner.abs_end_inner()
     }
 }
@@ -61,7 +59,7 @@ where
     }
 }
 
-impl<'a, I, S> NonEmptyOffsetsMut<'a, I, S> {
+impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
     #[allow(clippy::unused_self, reason = "needed for coherence")]
     pub(crate) fn segname<N>(&self, args: I::Params) -> N
     where
@@ -75,7 +73,11 @@ impl<'a, I, S> NonEmptyOffsetsMut<'a, I, S> {
     /// Will panic if other offset is less than the beginning of this offset
     /// pair. This implies the other offset is from another segment offset pair
     /// and that said pairs are sorted.
-    pub(crate) fn exceeds_limit(&self, offset: u64, limit: u64) -> Option<NonZeroU64> {
+    pub(crate) fn exceeds_limit(
+        &self,
+        offset: RelativeOffset,
+        limit: NBytes,
+    ) -> Option<NonZeroNBytes> {
         assert!(
             self.begin() <= offset,
             "other ({offset}) must start after this pair ({}, {})",
@@ -83,9 +85,11 @@ impl<'a, I, S> NonEmptyOffsetsMut<'a, I, S> {
             self.end()
         );
         if let Some(n) = self.tail_overlap_offset(offset) {
-            let to_truncate = n.saturating_add(self.inner.truncated_len());
-            let trunc_limit = limit.min(self.inner.pair().nbytes().get());
-            (to_truncate.get() > trunc_limit).then_some(to_truncate)
+            let to_truncate = n
+                .checked_add(self.inner.truncated_len())
+                .expect("this should not exceed length of offset pair being truncated");
+            let trunc_limit = limit.min(self.inner.pair().nbytes().to_monoid());
+            (to_truncate.to_monoid() > trunc_limit).then_some(to_truncate)
         } else {
             None
         }
@@ -99,7 +103,7 @@ impl<'a, I, S> NonEmptyOffsetsMut<'a, I, S> {
     pub(crate) fn tail_overlap_pair_and_truncate<P, N0, N1>(
         self,
         other: &P,
-        limit: u64,
+        limit: NBytes,
         args0: I::Params,
     ) -> Option<OverlapResult<N0, N1>>
     where
@@ -117,7 +121,7 @@ impl<'a, I, S> NonEmptyOffsetsMut<'a, I, S> {
         let named1 = other.as_named1();
         let n0 = self.segname(args0);
         let (new_pair, truncated) = match self.truncate(truncated_len, limit) {
-            TruncateResult::Empty(begin) => (ByteOffsetPair::new_empty(begin), true),
+            TruncateResult::Empty(begin) => (SegmentOffsetPair::new_empty(begin), true),
             TruncateResult::NonEmpty { offsets, truncated } => {
                 (offsets.as_offset_pair(), truncated)
             }
@@ -143,9 +147,10 @@ impl<'a, I, S> NonEmptyOffsetsMut<'a, I, S> {
     {
         let bounds = reader.dataset_offsets();
         let dataset_nbytes = bounds.offsets.nbytes();
+        let dataset_end = RelativeOffset(dataset_nbytes.0);
         let oconf: &ReadOffsetConfig = conf.as_ref();
         let limit = oconf.dataset_overflow_limit;
-        if let Some(res) = self.tail_overlap_offset_and_truncate(dataset_nbytes, limit.0, args) {
+        if let Some(res) = self.tail_overlap_offset_and_truncate(dataset_end, limit.0, args) {
             let o = OffsetsOverflow::new(
                 res.offsets,
                 res.overflow,
@@ -164,8 +169,8 @@ impl<'a, I, S> NonEmptyOffsetsMut<'a, I, S> {
 
     pub(crate) fn tail_overlap_offset_and_truncate<N>(
         self,
-        other: u64,
-        limit: u64,
+        other: RelativeOffset,
+        limit: NBytes,
         args: I::Params,
     ) -> Option<OverflowResult<N>>
     where
@@ -174,7 +179,7 @@ impl<'a, I, S> NonEmptyOffsetsMut<'a, I, S> {
         let truncated_len = self.tail_overlap_offset(other)?;
         let name = self.segname(args);
         let (new_pair, truncated) = match self.truncate(truncated_len, limit) {
-            TruncateResult::Empty(begin) => (ByteOffsetPair::new_empty(begin), true),
+            TruncateResult::Empty(begin) => (SegmentOffsetPair::new_empty(begin), true),
             TruncateResult::NonEmpty { offsets, truncated } => {
                 (offsets.as_offset_pair(), truncated)
             }
@@ -190,10 +195,10 @@ impl<'a, I, S> NonEmptyOffsetsMut<'a, I, S> {
     /// Return new (possibly empty) pair if successful, otherwise `None` if
     /// requested truncation is larger than limit or is larger than
     /// the offset pair.
-    pub(crate) fn truncate(self, n: NonZeroU64, limit: u64) -> TruncateResult<'a, I, S> {
+    pub(crate) fn truncate(self, n: NonZeroNBytes, limit: NBytes) -> TruncateResult<Self> {
         match self.inner.truncate(n, limit) {
-            TruncateNonEmptyResult::Empty(begin) => TruncateResult::Empty(begin),
-            TruncateNonEmptyResult::NonEmpty { offsets, truncated } => {
+            TruncateResult::Empty(begin) => TruncateResult::Empty(begin),
+            TruncateResult::NonEmpty { offsets, truncated } => {
                 *self.inner = offsets;
                 TruncateResult::NonEmpty {
                     offsets: self,

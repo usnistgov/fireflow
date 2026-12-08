@@ -63,7 +63,8 @@ use fireflow_types::keys::nonstd::{DollarWrap, NonStdKey};
 use fireflow_types::keys::raw_std::{RootKey, ToStd as _};
 use fireflow_types::keys::{AnyKey, PseudoNonStdKey, PseudoStdKey, StdKey};
 use fireflow_types::keywords::{Version, Version2_0, Version3_0, Version3_1, Version3_2};
-use fireflow_types::num::IntExt as _;
+use fireflow_types::num::{IntExt as _, Usize64Ext as _};
+use fireflow_types::offset::{AbsoluteOffset, NBytes};
 use fireflow_types::segment::{OffsetsFromTEXT, SupplementalTextSegmentId};
 use nonempty::{HasNELen as _, NESlice, NEStr, NEString, NEVec};
 
@@ -536,7 +537,7 @@ pub struct FlatTEXTDiagnostics {
     pub header_supp: HeaderAndSuppOffsets,
 
     /// Amount by which which primary TEXT exceeded EOF.
-    pub primary_text_overflow: u64,
+    pub primary_text_overflow: NBytes,
 
     /// Amounts by which non-primary-TEXT HEADER offsets exceeded the dataset length.
     pub header_overflows: Vec<HeaderOffsetsOverflow>,
@@ -724,13 +725,13 @@ pub struct DatasetSummary {
     pub version: Version,
 
     /// Length of TEXT (in bytes)
-    pub text_len: u64,
+    pub text_len: NBytes,
 
     /// Length of DATA (in bytes)
-    pub data_len: u64,
+    pub data_len: NBytes,
 
     /// Length of ANALYSIS (in bytes)
-    pub analysis_len: u64,
+    pub analysis_len: NBytes,
 
     /// Number of events ($TOT)
     pub n_events: usize,
@@ -742,7 +743,7 @@ pub struct DatasetSummary {
     pub n_other: usize,
 
     /// Total length of OTHER segments (in bytes)
-    pub others_len: usize,
+    pub others_len: NBytes,
 
     /// The value of $DATATYPE
     pub datatype: Option<AlphaNumType>,
@@ -1482,12 +1483,12 @@ impl HeaderAndSuppOffsets {
     }
 
     /// Return maximum offset given TEXT and OTHER offsets.
-    pub(crate) fn text_other_max_end_offset(&self, abs: bool) -> u64 {
-        let hdr_max = self.header.final_offsets.ptext_other_max_end_offset(abs);
+    pub(crate) fn text_other_max_end_offset(&self) -> AbsoluteOffset {
+        let hdr_max = self.header.final_offsets.ptext_other_max_end_offset();
         self.supp_text
             .final_offsets()
             .and_then(|o| o.as_nonempty())
-            .map_or(hdr_max, |o| o.abs_or_rel_end(abs).max(hdr_max))
+            .map_or(hdr_max, |o| o.abs_end().max(hdr_max))
     }
 }
 
@@ -1502,6 +1503,7 @@ impl FlatDatasetOutput {
             .std
             .get(&RootKey::Datatype.to_std0())
             .and_then(|s| s.as_str().parse().ok());
+        let others_len = ds.others.0.iter().map(|x| NBytes(x.0.len().to_u64())).sum();
         DatasetSummary {
             version: hdr.version,
             text_len: txt.nbytes(),
@@ -1510,7 +1512,7 @@ impl FlatDatasetOutput {
             n_events: ds.data.nrows(),
             n_measurements: ds.data.ncols(),
             n_other: ds.others.0.len(),
-            others_len: ds.others.0.iter().map(|x| x.0.len()).sum(),
+            others_len,
             datatype,
             dataset_offset: hdr.dataset_offset,
             file_crc: ds.dataset_diagnostics.file_crc,

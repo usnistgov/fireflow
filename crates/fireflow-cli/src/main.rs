@@ -12,6 +12,7 @@ use fireflow_types::config::{
 };
 use fireflow_types::keys::{AnyKey, AnyKeyError, StdKey, StdKeyError};
 use fireflow_types::keystring_pairs::KeyPairsError;
+use fireflow_types::offset::AbsoluteOffset;
 use fireflow_types::other_width::{OTHER_WIDTH_DEFAULT, OtherWidth};
 use fireflow_types::ranged_float::PositiveFloat;
 use fireflow_types::row_buffer_size::{DEFAULT_ROW_BUFFER_SIZE, RowBufferSize};
@@ -2088,7 +2089,7 @@ impl HeaderCmdArgs {
     fn run<Wout: Write, Werr: Write>(&self, stdout: Wout, mut stderr: Werr) -> AppResult<()> {
         let conf = self.config();
         let filepath = &self.input.inner;
-        let (ws, res) = api::fcs_read_header(filepath, DatasetOffset(0), &conf)
+        let (ws, res) = api::fcs_read_header(filepath, AbsoluteOffset(0), &conf)
             .resolve_commutative(|ws| ws, |s| s);
         print_warnings(ws, &mut stderr)?;
         to_writer(stdout, &res?)?;

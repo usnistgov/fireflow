@@ -134,6 +134,9 @@ use fireflow_types::keywords::{
     HasVersion, OpticalFeature, Version, Version2_0, Version3_0, Version3_1, Version3_2,
 };
 use fireflow_types::num::{ToUsizeExt as _, Usize64Ext as _};
+use fireflow_types::offset::{
+    AbsoluteOffset, AddNBytes as _, NBytes, NonZeroNBytes, SubNBytes as _,
+};
 use fireflow_types::segment::{AnalysisSegmentId, DataSegmentId};
 use fireflow_types::textdelim::TEXTDelim;
 use fireflow_types::timepattern::TimePattern;
@@ -890,7 +893,7 @@ pub struct DatasetDiagnostics {
     /// The total length of the dataset in bytes.
     ///
     /// Will count from the first byte of HEADER to the last segment or the CRC.
-    pub dataset_len: u64,
+    pub dataset_len: NBytes,
 
     /// The offset of the next dataset if it exists.
     ///
@@ -956,7 +959,7 @@ pub struct DatasetOffsets {
     /// Will only be `Some` if both TEXT offsets exist, are different from
     /// HEADER (either they mismatch or HEADER is empty), and overlap each
     /// other.
-    pub data_analysis_overlap: Option<NonZeroU64>,
+    pub data_analysis_overlap: Option<NonZeroNBytes>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -999,10 +1002,10 @@ pub struct IntraSegmentDarkBytes {
     pub prev: FlankingSegmentName,
     /// The name of the segment immediately after.
     pub next: FlankingSegmentName,
-    /// The starting offset of this region.
-    pub start: u64,
-    /// The final offset of this region (one greater than offset of the last byte).
-    pub end: u64,
+    /// The beginning offset of this region.
+    pub begin: AbsoluteOffset,
+    /// The ending offset of this region (one greater than offset of last byte).
+    pub end: AbsoluteOffset,
     /// The byte contents of this region.
     pub bytes: DarkBytes,
 }
@@ -7483,12 +7486,9 @@ impl DatasetOffsets {
     /// Return maximum ending offset for DATA or ANALYSIS segments.
     ///
     /// Return `None` if both are empty.
-    pub(crate) fn max_end_offset(&self, abs: bool) -> Option<u64> {
-        let d = self.final_data.as_nonempty().map(|o| o.abs_or_rel_end(abs));
-        let a = self
-            .final_analysis
-            .as_nonempty()
-            .map(|o| o.abs_or_rel_end(abs));
+    pub(crate) fn max_end_offset(&self) -> Option<AbsoluteOffset> {
+        let d = self.final_data.as_nonempty().map(|o| o.abs_end());
+        let a = self.final_analysis.as_nonempty().map(|o| o.abs_end());
         d.max(a)
     }
 }
@@ -7611,21 +7611,22 @@ impl IntraSegmentDarkBytes {
         .sorted_by_key(|(b, _, _)| *b)
         .tuple_windows();
         for ((_, end0, n0), (start1, _, n1)) in pairs {
+            // TODO could use NonZeroNBytes here to clean this up
             let nbytes = start1
-                .checked_sub(end0)
+                .checked_diff(end0)
                 .expect("offsets should not overlap");
-            if nbytes == 0 {
+            if nbytes.is_empty() {
                 continue;
             }
             let bytes = match reader.inner_mut() {
                 AnyReader::Buffered(r) => {
-                    r.seek(io::SeekFrom::Start(end0))?;
+                    r.seek(io::SeekFrom::Start(end0.0))?;
                     r.read_to_end_checked(nbytes, &mut buf)?;
                     &buf[..]
                 }
                 AnyReader::Mmap(r) => {
-                    let p0 = end0.to_usize();
-                    let p1 = p0 + nbytes.to_usize();
+                    let p0 = end0.0.to_usize();
+                    let p1 = p0 + nbytes.0.to_usize();
                     &r[p0..p1]
                 }
             };
@@ -7633,7 +7634,7 @@ impl IntraSegmentDarkBytes {
             let dark = Self {
                 prev: n0,
                 next: n1,
-                start: end0,
+                begin: end0,
                 end: start1,
                 bytes: dark_bytes,
             };
@@ -7693,8 +7694,8 @@ impl DatasetDiagnostics {
         // HEADER, and this data is in a separate struct. At minimum, this
         // should always be at least the byte after TEXT since TEXT should be
         // valid and non-empty if we got this far.
-        let hns_max = header_supp_offsets.text_other_max_end_offset(true);
-        let da_max = dataset_offsets.max_end_offset(true);
+        let hns_max = header_supp_offsets.text_other_max_end_offset();
+        let da_max = dataset_offsets.max_end_offset();
         let max_abs_end_offset = da_max.map_or(hns_max, |x| x.max(hns_max));
 
         // If desired, read any "dark bytes" between segments that have been
@@ -7733,11 +7734,10 @@ impl DatasetDiagnostics {
             let coord = reader
                 .dataset_offsets()
                 .from_nextdata
-                .then_some(reader.dataset_offsets().offsets.end())
-                .map(DatasetOffset);
+                .then_some(reader.dataset_offsets().offsets.end());
             (coord, read_intra_dark_end)
         };
-        let dataset_abs_end = next_dataset_abs_start.map_or(reader.file_len(), |x| x.0);
+        let dataset_abs_end = next_dataset_abs_start.unwrap_or(reader.file_len().to_offset());
 
         // Read the CRC value, and optionally test the CRC against the CRC
         // computed from the dataset contents. The latter is relatively
@@ -7760,15 +7760,15 @@ impl DatasetDiagnostics {
                     .as_ref()
                     .is_some_and(|c| matches!(c, CRCOutput::Valid(_)))
                 {
-                    u64::from(CRC_LEN)
+                    NBytes::from(CRC_LEN)
                 } else {
-                    0
+                    NBytes(0)
                 };
-                let post_dataset_abs_start = max_abs_end_offset.checked_add(crc_len).expect(
+                let post_dataset_abs_start = max_abs_end_offset.checked_add_nbytes(crc_len).expect(
                     "this is bounded by file length and therefore will not exceed u64::MAX",
                 );
                 let dataset_len = post_dataset_abs_start
-                    .checked_sub(reader.dataset_abs_begin().0)
+                    .checked_diff(reader.dataset_abs_begin())
                     .expect(
                         "dataset absolute end offset should be after dataset absolute begin offset",
                     );
@@ -7784,7 +7784,7 @@ impl DatasetDiagnostics {
                 // where one wants/knows that this data exists, but most users
                 // won't care and it is alot of extra overhead.
                 let (post_dark, read_post_dark_end) = if let Some(post_dataset_nbytes) =
-                    dataset_abs_end.checked_sub(post_dataset_abs_start)
+                    dataset_abs_end.checked_diff(post_dataset_abs_start)
                     && dconf.read_post_dataset_dark_bytes.is_set()
                 {
                     let buf_res = reader

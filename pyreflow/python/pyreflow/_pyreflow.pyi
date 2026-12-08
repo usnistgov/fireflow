@@ -4046,7 +4046,7 @@ class IntraSegmentDarkBytes:
         cls,
         prev: pft.FlankingSegmentName,
         next: pft.FlankingSegmentName,
-        start: int,
+        begin: int,
         end: int,
         bytes: pft.DarkBytes,
     ) -> Self: ...
@@ -4056,7 +4056,7 @@ class IntraSegmentDarkBytes:
     @property
     def next(self) -> pft.FlankingSegmentName: ...
     @property
-    def start(self) -> int: ...
+    def begin(self) -> int: ...
     @property
     def end(self) -> int: ...
     @property

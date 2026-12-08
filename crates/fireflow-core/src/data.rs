@@ -167,6 +167,7 @@ use fireflow_types::config::{
 use fireflow_types::index::MeasIndex;
 use fireflow_types::keys::raw_std::{MeasKeyId, ToStd as _};
 use fireflow_types::num::{IntExt as _, NonZeroU64Ext as _, ToUsizeExt as _, Usize64Ext as _};
+use fireflow_types::offset::NonZeroNBytes;
 use fireflow_types::row_buffer_size::RowBufferSize;
 use fireflow_types::segment::DataSegmentId;
 use nonempty::{DisplayableNE as _, IntoIteratorExt as _, NESlice, NEVec, NonEmptyIterator as _};
@@ -1172,7 +1173,7 @@ pub enum EventWidthError {
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 pub struct UnevenEventWidthError {
     event_width: NonZeroU64,
-    nbytes: NonZeroU64,
+    nbytes: NonZeroNBytes,
     remainder: u64,
 }
 
@@ -1182,7 +1183,7 @@ pub struct UnevenEventWidthError {
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 pub struct ZeroEventWidthError {
-    nbytes: NonZeroU64,
+    nbytes: NonZeroNBytes,
 }
 
 /// Intermediate result of looking up measurement keywords.
@@ -3546,9 +3547,9 @@ pub(crate) fn read_delim_with_rows<R: Read + Seek>(
     ReadDelimWithRowsAsciiError,
     (),
 > {
-    let start_pos = offsets.abs_begin();
-    let end_pos = offsets.abs_end();
-    let nbytes = offsets.nbytes().nz_u64_to_nz_usize();
+    let start_pos = offsets.abs_begin().0;
+    let end_pos = offsets.abs_end().0;
+    let nbytes = offsets.nbytes().0.nz_u64_to_nz_usize();
     match reader {
         AnyReader_::Buffered(r) => {
             io_to_log!(r.seek(SeekFrom::Start(start_pos)));
@@ -9388,14 +9389,14 @@ impl<C, F, I, L, M, const ORD: bool> Layout<C, F, I, L, M, ORD> {
         let n = offsets.nbytes();
         if let Some(nzw) = NonZeroU64::new(self.event_width().to_u64()) {
             let limit = conf.data_remainder_limit;
-            let total_events = n.get() / nzw;
-            let remainder = n.get() % nzw;
+            let total_events = n.0.get() / nzw;
+            let remainder = n.0.get() % nzw;
             let make_out =
                 |new_offsets| ComputedRowsResult::new(total_events, nzw, remainder, new_offsets);
             // If within remainder limit, truncate offset and return without
             // error
             if let Some(nzr) = NonZeroU64::new(remainder) {
-                match offsets.truncate(nzr, limit.0) {
+                match offsets.truncate(NonZeroNBytes(nzr), limit.0) {
                     // TODO what to do with this?
                     TruncateResult::Empty(_) => LogResult::new_ok(make_out(None)),
                     TruncateResult::NonEmpty {
@@ -10572,6 +10573,8 @@ mod tests {
     use crate::types::dataframe::InternalSeries;
 
     use fireflow_types::config::{OverLimitAction as OLA, TriFlag};
+    use fireflow_types::offset::NBytes;
+
     use proptest::prelude::*;
 
     type AnyAsciiDataSchema2_0<T> = AnyAsciiDataSchema<true, ColumnMarkers<T, Nothing<NumType>>>;
@@ -10595,7 +10598,7 @@ mod tests {
         S: DataSchemaReadOps<T>,
     {
         let mut reader = AnyReader_::open_bytes(data, mmap).unwrap();
-        let mut offsets = Offsets::new_dummy(data.len().to_u64());
+        let mut offsets = Offsets::new_dummy(NBytes(data.len().to_u64()));
         let data_offsets = offsets.as_nonempty_mut().expect("data input is non-empty");
         schema.read_df_inner(&mut reader, tot, data_offsets, conf)
     }

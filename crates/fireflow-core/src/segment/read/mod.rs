@@ -4,8 +4,8 @@ mod abs_pair;
 mod mut_pair;
 
 use self::abs_pair::AbsoluteNEOffsetPair;
+pub(crate) use self::abs_pair::TruncateResult;
 pub use self::mut_pair::NonEmptyOffsetsMut;
-pub(crate) use self::mut_pair::TruncateResult;
 
 use crate::api::HeaderAndSuppOffsets;
 use crate::core::{DarkBytes, MismatchedTEXTOffsetOrigin, TEXTOffsetsOrigin};
@@ -26,7 +26,7 @@ use crate::text::lookup::{
     ReqValue,
 };
 use crate::types::ascii_uint::{ParseFixedUintError, UintSpacePad20, ascii_str_from_bytes};
-use crate::types::byte_offsets::ByteOffsetPair;
+use crate::types::byte_offsets::SegmentOffsetPair;
 use crate::types::read_state::{
     DatasetOffset, DatasetReader, HasDatasetBegin, HeaderReader, TEXTReader,
 };
@@ -39,6 +39,9 @@ use fireflow_types::config::{
 };
 use fireflow_types::keywords::Version;
 use fireflow_types::num::ToUsizeExt as _;
+use fireflow_types::offset::{
+    AbsoluteOffset, NBytes, NonZeroNBytes, RelativeOffset, SubNBytes as _,
+};
 use fireflow_types::other_width::{MIN_OTHER_WIDTH, OtherWidth};
 use fireflow_types::segment::{
     AnalysisSegmentId, DataSegmentId, HeaderCorrection, OffsetsCorrection, OffsetsFromHeader,
@@ -108,9 +111,9 @@ pub struct OffsetsOverflow<N> {
     /// The offsets with a name.
     pub offsets: NamedOffsets<N>,
     /// Amount by which the end of the segment offsets exceeds EOF/$NEXTDATA.
-    pub overflow: NonZeroU64,
+    pub overflow: NonZeroNBytes,
     /// The length of the dataset that was exceeded.
-    pub dataset_len: u64,
+    pub dataset_len: NBytes,
     /// `true` if upper dataset bound is imposed by $NEXTDATA (EOF otherwise).
     pub bound_is_nextdata: bool,
 }
@@ -128,7 +131,7 @@ pub struct OffsetsOverlap<N0, N1> {
     /// Second offsets
     pub offsets1: NamedOffsets<N1>,
     /// Amount of overlap between two segments
-    pub overlap: NonZeroU64,
+    pub overlap: NonZeroNBytes,
 }
 
 impl<N0, N1> OffsetsOverlap<N0, N1> {
@@ -167,7 +170,7 @@ pub type TextToHeaderOrSuppOffsetsOverlap =
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct NamedOffsets<N> {
     pub(crate) name: N,
-    pub(crate) pair: ByteOffsetPair,
+    pub(crate) pair: SegmentOffsetPair,
 }
 
 impl_kind1!(pub NamedOffsetsFamily, NamedOffsets);
@@ -378,7 +381,7 @@ pub(crate) struct OverflowResult<N> {
     /// The offsets with an overflow.
     pub(crate) offsets: NamedOffsets<N>,
     /// The amount of overflow.
-    pub(crate) overflow: NonZeroU64,
+    pub(crate) overflow: NonZeroNBytes,
     /// `true` if overflow was truncated off.
     pub(crate) truncated: bool,
 }
@@ -395,7 +398,7 @@ pub(crate) struct OverflowResult<N> {
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 #[cfg_attr(feature = "python", bound(N: fmt::Display))]
 pub struct InHeaderError<N> {
-    pub header_len: u64,
+    pub header_len: NBytes,
     pub offsets: NamedOffsets<N>,
 }
 
@@ -474,8 +477,8 @@ pub enum HeaderOffsetsError {
      only {remaining} bytes left in file"
 )]
 pub struct OtherOffsetsNoBytesError {
-    remaining: u64,
-    required: NonZeroU64,
+    remaining: NBytes,
+    required: NonZeroNBytes,
 }
 
 /// Error when creating a new segment
@@ -720,15 +723,15 @@ pub(crate) trait IsOffsetPair {
     type NBytes;
 
     /// Return offsets as validated pair.
-    fn as_offset_pair(&self) -> ByteOffsetPair;
+    fn as_offset_pair(&self) -> SegmentOffsetPair;
 
     /// The first position
-    fn begin(&self) -> u64 {
+    fn begin(&self) -> RelativeOffset {
         self.as_offset_pair().begin()
     }
 
     /// The second position
-    fn end(&self) -> u64 {
+    fn end(&self) -> RelativeOffset {
         self.as_offset_pair().end()
     }
 
@@ -736,7 +739,7 @@ pub(crate) trait IsOffsetPair {
     ///
     /// This is NOT the same as what is written in FCS files. For instance,
     /// the interval 5,11 here means "bytes 5 up to and including 10".
-    fn slice_pair(&self) -> (u64, u64) {
+    fn slice_pair(&self) -> (RelativeOffset, RelativeOffset) {
         (self.begin(), self.end())
     }
 
@@ -746,7 +749,7 @@ pub(crate) trait IsOffsetPair {
     /// Get the overlap between two offset pairs.
     ///
     /// Will panic if first `other` offset is less than first offset of `self`.
-    fn tail_overlap_pair<P>(&self, other: &P) -> Option<NonZeroU64>
+    fn tail_overlap_pair<P>(&self, other: &P) -> Option<NonZeroNBytes>
     where
         P: IsOffsetPair,
     {
@@ -754,71 +757,57 @@ pub(crate) trait IsOffsetPair {
             self.begin() <= other.begin(),
             "other pair must start after this pair"
         );
-        NonZeroU64::new(self.end().saturating_sub(other.begin()))
+        self.end().saturating_diff(other.begin()).to_semigroup()
     }
 
     /// Get the overlap between this pair and another offset.
     ///
     /// If `other` is less than beginning of this offset, return entire
     /// length of segment if non-empty.
-    fn tail_overlap_offset(&self, other: u64) -> Option<NonZeroU64>
+    fn tail_overlap_offset(&self, other: RelativeOffset) -> Option<NonZeroNBytes>
     where
         Self::NBytes: Into<u64>,
     {
-        NonZeroU64::new(self.end().saturating_sub(other).min(self.nbytes().into()))
+        self.end().saturating_diff(other).to_semigroup()
     }
 }
 
 /// A type encoding an offset pair that has absolute coordinates in a file.
 pub(crate) trait IsAbsoluteOffsetPair {
-    fn abs_begin(&self) -> u64;
+    fn abs_begin(&self) -> AbsoluteOffset;
 
-    fn abs_end(&self) -> u64;
-
-    // fn abs_or_rel_begin(&self, abs: bool) -> u64
-    // where
-    //     Self: IsOffsetPair,
-    // {
-    //     if abs { self.abs_begin() } else { self.begin() }
-    // }
-
-    fn abs_or_rel_end(&self, abs: bool) -> u64
-    where
-        Self: IsOffsetPair,
-    {
-        if abs { self.abs_end() } else { self.end() }
-    }
+    fn abs_end(&self) -> AbsoluteOffset;
 }
 
 impl<N> IsOffsetPair for NamedOffsets<N> {
-    type NBytes = u64;
-    fn as_offset_pair(&self) -> ByteOffsetPair {
+    type NBytes = NBytes;
+    fn as_offset_pair(&self) -> SegmentOffsetPair {
         self.pair
     }
 
-    fn nbytes(&self) -> u64 {
+    fn nbytes(&self) -> Self::NBytes {
         self.pair.nbytes()
     }
 }
 
 impl<I, S> IsOffsetPair for NonEmptyOffsets<I, S> {
-    type NBytes = NonZeroU64;
+    type NBytes = NonZeroNBytes;
 
-    fn as_offset_pair(&self) -> ByteOffsetPair {
+    fn as_offset_pair(&self) -> SegmentOffsetPair {
         self.inner.as_offset_pair()
     }
 
-    fn nbytes(&self) -> NonZeroU64 {
+    fn nbytes(&self) -> Self::NBytes {
         self.inner.nbytes()
     }
 }
 
 impl<I, S> IsAbsoluteOffsetPair for NonEmptyOffsets<I, S> {
-    fn abs_begin(&self) -> u64 {
+    fn abs_begin(&self) -> AbsoluteOffset {
         self.inner.abs_begin_inner()
     }
 
-    fn abs_end(&self) -> u64 {
+    fn abs_end(&self) -> AbsoluteOffset {
         self.inner.abs_end_inner()
     }
 }
@@ -1618,11 +1607,11 @@ impl<I, S> Offsets<I, S> {
 
     /// Return the first and last byte with offset or `0,0` if empty.
     #[cfg(feature = "python")]
-    pub(crate) fn slice_pair(&self) -> (u64, u64) {
+    pub(crate) fn slice_pair(&self) -> (RelativeOffset, RelativeOffset) {
         if let InnerOffsets::NonEmpty(ne) = self.inner {
             ne.slice_pair()
         } else {
-            (0, 0)
+            Default::default()
         }
     }
 
@@ -1659,13 +1648,14 @@ impl<I, S> Offsets<I, S> {
     }
 
     /// Return the number of bytes in this segment
-    pub(crate) fn nbytes(&self) -> u64 {
+    pub(crate) fn nbytes(&self) -> NBytes {
         // NOTE In FCS a 0,0 means "empty" but this also means one byte
         // according to the spec's own definitions. The first number points to
         // the first byte in a segment, and the second number points to the last
         // byte, therefore 0,0 means "0 is both the first and last byte, which
         // also means there is one byte".
-        self.as_nonempty().map_or(0, |s| s.nbytes().get())
+        self.as_nonempty()
+            .map_or_default(|s| s.nbytes().to_monoid())
     }
 
     fn try_new(
@@ -1697,7 +1687,7 @@ impl<I, S> Offsets<I, S> {
     }
 
     #[cfg(test)]
-    pub(crate) fn new_dummy(len: u64) -> Self {
+    pub(crate) fn new_dummy(len: NBytes) -> Self {
         Self::new(InnerOffsets::new_dummy(len))
     }
 }
@@ -1751,14 +1741,18 @@ impl InnerOffsets {
             let new_begin =
                 u64::try_from(corrected_begin).map_err(|_| err(NewOffsetErrorType::OverflowU64))?;
 
-            let ne = AbsoluteNEOffsetPair::try_new(new_begin, new_length, conf.dataset_offset)
-                .ok_or(err(NewOffsetErrorType::OverflowU64))?;
+            let ne = AbsoluteNEOffsetPair::try_new(
+                new_begin.into(),
+                new_length.into(),
+                conf.dataset_offset,
+            )
+            .ok_or(err(NewOffsetErrorType::OverflowU64))?;
             Ok(Self::NonEmpty(ne))
         }
     }
 
     #[cfg(test)]
-    pub(crate) fn new_dummy(len: u64) -> Self {
+    pub(crate) fn new_dummy(len: NBytes) -> Self {
         AbsoluteNEOffsetPair::new_dummy(len).map_or(Self::Empty, Self::NonEmpty)
     }
 
@@ -1884,8 +1878,8 @@ impl OtherOffsets20 {
     #[allow(clippy::too_many_lines)]
     pub(crate) fn read_others<C>(
         reader: &mut HeaderReader,
-        start_pos: u64,
-        first_seg_begin: u64,
+        begin_pos: AbsoluteOffset,
+        first_seg_begin: RelativeOffset,
         conf: &C,
     ) -> WarningsAndIOGroupResult<OtherOffsetOutput, GuessOtherWidthError, HeaderOffsetsError, ()>
     where
@@ -1896,10 +1890,10 @@ impl OtherOffsets20 {
 
         // Get maximum length of OTHER offset region according to first required
         // offset. If zero, exit early.
-        let Ok(max_other_len): Result<NonZeroU64, _> = first_seg_begin
-            .checked_sub(u64::from(HEADER_LEN))
+        let Some(max_other_len) = first_seg_begin
+            .checked_diff(RelativeOffset::from(HEADER_LEN))
             .expect("caller should have checked that first segment does not begin in header")
-            .try_into()
+            .to_semigroup()
         else {
             return LogResult::new_ok(OtherOffsetOutput::default());
         };
@@ -1919,7 +1913,7 @@ impl OtherOffsets20 {
         // they will be read and ignored).
         let buf_res = reader
             .inner_mut()
-            .read_ne_bytes_checked(start_pos, max_other_len)
+            .read_ne_bytes_checked(begin_pos, max_other_len)
             // ASSUME this will always be at byte 58 (that's what the error says)
             .map_err(|e| {
                 e.fmap_once(|remaining| {
@@ -2027,14 +2021,14 @@ impl OtherOffsets20 {
                 // Therefore, we need to update this minimum with the OTHER
                 // offsets we just parsed.
                 if let Some(ne) = NEVec::try_from_vec(xs) {
-                    let max_index = ne.nonempty_iter().map(|(x, _)| x.index).max();
                     let next_seg_start = ne
                         .iter()
                         .filter_map(|(x, _)| x.offsets.as_nonempty())
                         .map(|n| n.begin())
                         .min()
                         .map_or(first_seg_begin, |x| x.min(first_seg_begin));
-                    let dark_start = max_index
+                    let last_index = ne.last().0.index;
+                    let dark_start = last_index
                         .checked_add(1)
                         .and_then(|x| x.checked_mul(2))
                         .and_then(|x| x.checked_mul(usize::from(u8::from(width))))
@@ -2048,6 +2042,7 @@ impl OtherOffsets20 {
                     // caught later when all the offset pairs are validated
                     // against the HEADER. Just ignore the issue here.
                     let dark_bytes = if let Some(dark_end) = next_seg_start
+                        .0
                         .to_usize()
                         .checked_sub(usize::from(HEADER_LEN))
                         && dark_start <= dark_end
@@ -2376,9 +2371,9 @@ mod python {
         TextOffsetsName,
     };
 
-    use crate::types::byte_offsets::ByteOffsetPair;
-    use crate::types::read_state::DatasetOffset;
+    use crate::types::byte_offsets::SegmentOffsetPair;
 
+    use fireflow_types::offset::{AbsoluteOffset, NBytes, RelativeOffset, SubNBytes as _};
     use fireflow_types::python as py;
 
     use pyo3::exceptions::{PyOverflowError, PyValueError};
@@ -2386,7 +2381,9 @@ mod python {
     use pyo3::{IntoPyObjectExt as _, prelude::*};
 
     use std::convert::Infallible;
-    use std::num::NonZeroU64;
+
+    // TODO this won't allow anyone to access datasets after the first using
+    // anything that requires an offset.
 
     // offsets will be tuples like (int, int) where first number is starting
     // offset and second is byte after last in segment (NOT the final byte as in
@@ -2394,12 +2391,12 @@ mod python {
     impl<'a, 'py, I, S> FromPyObject<'a, 'py> for Offsets<I, S> {
         type Error = PyErr;
         fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
-            let (begin, end): (u64, u64) = obj.extract()?;
+            let (begin, end): (RelativeOffset, RelativeOffset) = obj.extract()?;
             let length = end
-                .checked_sub(begin)
+                .checked_diff(begin)
                 .ok_or(PyValueError::new_err("end must be >= begin"))?;
-            let inner = if let Some(n) = NonZeroU64::new(length) {
-                let dso = DatasetOffset(0);
+            let inner = if let Some(n) = length.to_semigroup() {
+                let dso = AbsoluteOffset(0);
                 if let Some(ret) = AbsoluteNEOffsetPair::try_new(begin, n, dso) {
                     Ok(InnerOffsets::NonEmpty(ret))
                 } else {
@@ -2617,8 +2614,8 @@ mod python {
     {
         type Error = PyErr;
         fn extract(obj: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
-            let (name, begin, nbytes) = obj.extract::<(N, u64, u64)>()?;
-            if let Some(pair) = ByteOffsetPair::try_new(begin, nbytes) {
+            let (name, begin, nbytes) = obj.extract::<(N, RelativeOffset, NBytes)>()?;
+            if let Some(pair) = SegmentOffsetPair::try_new(begin, nbytes) {
                 Ok(Self::new(name, pair))
             } else {
                 Err(PyOverflowError::new_err(

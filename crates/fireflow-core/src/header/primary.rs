@@ -5,6 +5,8 @@ use crate::segment::read::{
     HeaderOffsetsName, IsOffsetPair as _, NamedOffsets, Offsets, PrimaryTextOffsets,
 };
 
+use fireflow_types::offset::RelativeOffset;
+
 use derive_more::Display;
 use thiserror::Error;
 
@@ -62,7 +64,7 @@ impl PrimaryHeaderOffsets {
         (self.text, self.data, self.analysis)
     }
 
-    pub(crate) fn min_coord(&self) -> Option<u64> {
+    pub(crate) fn min_coord(&self) -> Option<RelativeOffset> {
         [
             self.text.as_nonempty().map(|x| x.begin()),
             self.data.as_nonempty().map(|x| x.begin()),
@@ -88,6 +90,6 @@ impl PrimaryHeaderOffsets {
         S: HasSource,
     {
         let q = s.as_nonempty()?;
-        (q.begin() < u64::from(HEADER_LEN)).then_some(InPrimaryHeaderError(q.as_named(())))
+        (q.begin().0 < u64::from(HEADER_LEN)).then_some(InPrimaryHeaderError(q.as_named(())))
     }
 }

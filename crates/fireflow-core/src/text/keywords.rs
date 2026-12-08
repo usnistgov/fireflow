@@ -51,6 +51,7 @@ use fireflow_types::keywords::{
     MeasKeywordClass, OpticalFeature, OpticalFeatureError, RootKeywordClass, Version,
 };
 use fireflow_types::num::{IntExt as _, OverflowMulIntegerError};
+use fireflow_types::offset::RelativeOffset;
 use fireflow_types::ranged_float::{NonNegFloat, PositiveFloat, RangedFloatError};
 use fireflow_types::textdelim::{DelimCollisionError, HasDelim, TEXTDelim};
 use nonempty::{
@@ -155,8 +156,8 @@ impl Nextdata {
                 // read and b) beyond the end of the TEXT segment from which it
                 // was read.
                 let res = if let Some(nd) = nextdata {
-                    let n = u64::from(nd);
-                    if n == 0 {
+                    let n = RelativeOffset::from(u64::from(nd));
+                    if n.is_zero() {
                         Ok(reader.into_text_reader_no_nextdata())
                     } else if let Some(ptext_end) = primary_text.as_nonempty().map(|t| t.end())
                         // TODO this should always be some since we know that
@@ -239,7 +240,7 @@ pub enum ParseNextdataError {
 )]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::ParseKeyError))]
-pub struct NextdataInPrimaryError(Nextdata, u64);
+pub struct NextdataInPrimaryError(Nextdata, RelativeOffset);
 
 /// Error when $NEXTDATA is negative
 #[derive(Debug, Error, PartialEq, Clone)]

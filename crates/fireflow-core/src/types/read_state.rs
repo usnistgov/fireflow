@@ -5,31 +5,28 @@ use crate::logging::{
     IOErrorGroup, LogResult, SwitchableErrorResult, WarningAndIOGroupResult, io_to_log,
 };
 use crate::text::keywords::Nextdata;
-use crate::types::byte_offsets::ByteOffsetPair;
 use crate::types::string_or_bytes::StringOrBytes;
 
-use fireflow_types::num::ToUsizeExt as _;
+use fireflow_types::offset::{AbsoluteOffset, FileNBytes, NBytes, SubNBytes as _};
 use fireflow_types::{
     config::{ComputeCRC, ComputeWriteCRC, ConfigFlag as _, ReadDatasetConfig},
     keywords::Version,
 };
 
 use crc_fast::{CrcAlgorithm, Digest};
-use derive_more::{Display, From, Into};
+use derive_more::{Display, From};
 use derive_new::new;
 use thiserror::Error;
 
 use std::io::{self, Read as _, Seek as _, Write as _};
 use std::time::{Duration, Instant};
 
-#[cfg(feature = "serde")]
-use serde::Serialize;
+use super::byte_offsets::DatasetOffsetPair;
 
 #[cfg(feature = "python")]
 use {
-    fireflow_core_proc::{AllIntoPyErr, DisplayAsPyErr, FromInnerPyObject},
+    fireflow_core_proc::{AllIntoPyErr, DisplayAsPyErr},
     fireflow_types::python as py,
-    pyo3::prelude::*,
 };
 
 /// Read state after HEADER is parsed.
@@ -50,18 +47,13 @@ pub struct WriteFCSDigest {
 /// For files with one dataset, this will be exactly equal to the file length;
 /// this is 99% of files. For files with multiple datasets via $NEXTDATA, this
 /// will be the length of the current individual dataset.
-#[derive(From, Into, Clone, Copy, Debug, Display, PartialEq, Eq)]
-#[cfg_attr(feature = "python", derive(FromInnerPyObject))]
-pub struct DatasetLen(pub u64);
+pub type DatasetLen = NBytes;
 
 /// The absolute offset of the current dataset in bytes.
 ///
 /// This will be zero except in files with multiple datasets for all but the
 /// first dataset.
-#[derive(From, Into, Clone, Copy, Debug, PartialEq, Default, Display)]
-#[cfg_attr(feature = "serde", derive(Serialize))]
-#[cfg_attr(feature = "python", derive(FromInnerPyObject, IntoPyObject))]
-pub struct DatasetOffset(pub u64);
+pub type DatasetOffset = AbsoluteOffset;
 
 #[derive(new, Error, Debug, PartialEq, Clone)]
 #[error("dataset offset ({offset}) exceeds file length ({file_len})")]
@@ -69,7 +61,7 @@ pub struct DatasetOffset(pub u64);
 #[cfg_attr(feature = "python", pyerr(py::ConfigError))]
 pub struct DatasetOffsetError {
     offset: DatasetOffset,
-    file_len: u64,
+    file_len: FileNBytes,
 }
 
 #[derive(Debug, Display, Error, PartialEq, Clone, From)]
@@ -89,7 +81,7 @@ pub enum HeaderReaderWithDatasetLenError {
 pub struct DatasetLenEOFError {
     dataset_offset: DatasetOffset,
     dataset_len: DatasetLen,
-    file_len: u64,
+    file_len: FileNBytes,
 }
 
 #[derive(new, Error, Debug, PartialEq, Clone)]
@@ -114,7 +106,7 @@ pub enum CRCError {
 #[error("CRC word is missing at absolute offset {0}")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
-pub struct MissingCRCError(u64);
+pub struct MissingCRCError(AbsoluteOffset);
 
 /// Error when computed checksum of a dataset does not match the CRC word
 #[derive(Error, Debug, PartialEq, Clone, new)]
@@ -161,7 +153,7 @@ pub struct ReadDatasetState<D> {
 /// The upper boundary of a dataset in an FCS file.
 #[derive(Clone, Copy, new)]
 pub struct DatasetOffsetsFromNextdata {
-    pub(crate) offsets: ByteOffsetPair,
+    pub(crate) offsets: DatasetOffsetPair,
     pub(crate) from_nextdata: bool,
 }
 
@@ -184,9 +176,9 @@ impl HeaderReader {
         dataset_offset: DatasetOffset,
         start_time: Instant,
     ) -> Result<Self, DatasetOffsetError> {
-        let fl = reader.file_len();
-        if fl < u64::from(dataset_offset) {
-            return Err(DatasetOffsetError::new(dataset_offset, fl));
+        let file_len = reader.file_len();
+        if file_len.0 < dataset_offset.0 {
+            return Err(DatasetOffsetError::new(dataset_offset, file_len));
         }
         let state = ReadDatasetState {
             inner: dataset_offset,
@@ -202,14 +194,14 @@ impl HeaderReader {
         self,
         nd: Nextdata,
     ) -> Result<TEXTReader, HeaderReaderWithDatasetLenError> {
-        self.try_with_dataset_length(DatasetLen(u64::from(nd)), true)
+        self.try_with_dataset_length(NBytes(u64::from(nd)), true)
     }
 
     // this should only be called if $NEXTDATA is 0 or missing (if allowed)
     pub(crate) fn into_text_reader_no_nextdata(self) -> TEXTReader {
         let file_len = self.inner.file_len();
-        let dataset_begin = self.state.inner.0;
-        let offsets = ByteOffsetPair::try_new_with_file_len(dataset_begin, file_len)
+        let dataset_begin = self.state.inner;
+        let offsets = DatasetOffsetPair::try_new_with_file_len(dataset_begin, file_len)
             .expect("dataset begin offset should be less than file length");
         let state = ReadDatasetState {
             inner: DatasetOffsetsFromNextdata::new(offsets, false),
@@ -221,10 +213,10 @@ impl HeaderReader {
         }
     }
 
-    pub(crate) fn local_file_len(&self) -> u64 {
+    pub(crate) fn dataset_len(&self) -> DatasetLen {
         let f = self.inner.file_len();
-        let d = self.state.inner.0;
-        f.checked_sub(d)
+        let d = self.state.inner;
+        f.checked_bytes_from(d)
             .unwrap_or_else(|| panic!("dataset offset ({d}) exceeds file length ({f})"))
     }
 
@@ -246,8 +238,8 @@ impl HeaderReader {
     ) -> Result<TEXTReader, HeaderReaderWithDatasetLenError> {
         let file_len = self.inner.file_len();
         let dataset_begin = self.state.inner;
-        if let Some(offsets) = ByteOffsetPair::try_new(dataset_begin.0, dataset_len.0) {
-            if offsets.end() <= self.inner.file_len() {
+        if let Some(offsets) = DatasetOffsetPair::try_new(dataset_begin, dataset_len) {
+            if offsets.end().0 <= self.inner.file_len().0 {
                 let file_offsets = DatasetOffsetsFromNextdata::new(offsets, from_nextdata);
                 let state = ReadDatasetState {
                     inner: file_offsets,
@@ -279,8 +271,8 @@ impl TEXTReader {
 
     pub(crate) fn test_crc(
         &mut self,
-        crc_abs_begin: u64,
-        next_dataset_abs_offset: u64,
+        crc_begin: AbsoluteOffset,
+        next_dataset_begin: AbsoluteOffset,
         version: Version,
         start_time: Instant,
         conf: &ReadDatasetConfig,
@@ -289,12 +281,12 @@ impl TEXTReader {
             let ret = TestCRCOutput::new(None, None, Duration::default(), start_time);
             return LogResult::new_ok(ret);
         }
-        let file_crc_out = io_to_log!(self.read_crc(crc_abs_begin, next_dataset_abs_offset));
+        let file_crc_out = io_to_log!(self.read_crc(crc_begin, next_dataset_begin));
         let res = match file_crc_out {
             CRCOutput::Invalid(_) => {
-                let e = CRCError::from(MissingCRCError(crc_abs_begin));
+                let e = CRCError::from(MissingCRCError(crc_begin));
                 let computed_crc = if matches!(conf.compute_crc, ComputeCRC::Always) {
-                    Some(io_to_log!(self.compute_crc(crc_abs_begin)))
+                    Some(io_to_log!(self.compute_crc(crc_begin)))
                 } else {
                     None
                 };
@@ -305,7 +297,7 @@ impl TEXTReader {
                 if matches!(conf.compute_crc, ComputeCRC::Never) {
                     LogResult::new_ok(None)
                 } else {
-                    let computed_crc = io_to_log!(self.compute_crc(crc_abs_begin));
+                    let computed_crc = io_to_log!(self.compute_crc(crc_begin));
                     let e = CRCError::from(FailedChecksumError::new(file_crc, computed_crc));
                     let flag = conf.allow_mismatch_crc;
                     let crc_match = file_crc == 0 || file_crc == computed_crc;
@@ -326,31 +318,27 @@ impl TEXTReader {
 
     fn read_crc(
         &mut self,
-        crc_abs_begin: u64,
-        next_dataset_abs_offset: u64,
+        crc_begin: AbsoluteOffset,
+        next_dataset_begin: AbsoluteOffset,
     ) -> io::Result<CRCOutput> {
-        let remaining = next_dataset_abs_offset
-            .checked_sub(crc_abs_begin)
+        let remaining = next_dataset_begin
+            .checked_diff(crc_begin)
             .expect("CRC begin offset should be within dataset boundaries");
         let to_read = remaining.min(CRC_LEN.into());
         let buf = match &mut self.inner {
             AnyReader::Buffered(r) => {
-                r.seek(io::SeekFrom::Start(crc_abs_begin))?;
+                r.seek(io::SeekFrom::Start(crc_begin.0))?;
                 let mut buf = vec![];
-                r.take(to_read).read_to_end(&mut buf)?;
+                r.take(to_read.0).read_to_end(&mut buf)?;
                 buf
             }
-            AnyReader::Mmap(r) => {
-                let p0 = crc_abs_begin.to_usize();
-                let p1 = crc_abs_begin
-                    .checked_add(to_read)
-                    .expect(
-                        "CRC start + bytes to read should be less than file \
-                         length and should also be a valid u64",
-                    )
-                    .to_usize();
-                r.as_ref()[p0..p1].to_vec()
-            }
+            AnyReader::Mmap(r) => crc_begin
+                .slice_n(to_read, r)
+                .expect(
+                    "CRC start + bytes to read should be less than file \
+                     length and should also be a valid u64",
+                )
+                .to_vec(),
         };
         if buf.len() == usize::from(CRC_LEN) {
             // NOTE the CRC has 8 digits but must parse to a 16-bit number. It
@@ -368,21 +356,20 @@ impl TEXTReader {
         }
     }
 
-    fn compute_crc(&mut self, crc_abs_begin: u64) -> io::Result<u16> {
+    fn compute_crc(&mut self, crc_begin: AbsoluteOffset) -> io::Result<u16> {
         let mut digest = Digest::new(FCS_CRC);
-        let dataset_abs_begin = self.dataset_abs_begin().0;
+        let dataset_abs_begin = self.dataset_abs_begin();
         match &mut self.inner {
             AnyReader::Buffered(r) => {
-                let nbytes = crc_abs_begin
-                    .checked_sub(dataset_abs_begin)
+                let nbytes = crc_begin
+                    .checked_diff(dataset_abs_begin)
                     .expect("CRC begin offset should be after the beginning of the dataset");
-                r.seek(io::SeekFrom::Start(self.state.inner.offsets.begin()))?;
-                io::copy(&mut r.take(nbytes), &mut digest)?;
+                r.seek(io::SeekFrom::Start(dataset_abs_begin.0))?;
+                io::copy(&mut r.take(nbytes.0), &mut digest)?;
             }
             AnyReader::Mmap(r) => {
-                let p0 = dataset_abs_begin.to_usize();
-                let p1 = crc_abs_begin.to_usize();
-                digest.write_all(&r[p0..p1])?;
+                let bytes = dataset_abs_begin.slice_to(crc_begin, r);
+                digest.write_all(bytes)?;
             }
         }
         let crc = u16::try_from(digest.finalize()).expect("CRC should be 16 bit");
@@ -395,7 +382,7 @@ impl TEXTReader {
 }
 
 impl<D> DatasetReader<AnyReader, D> {
-    pub(crate) fn file_len(&self) -> u64 {
+    pub(crate) fn file_len(&self) -> FileNBytes {
         self.inner.file_len()
     }
 }
@@ -470,7 +457,7 @@ impl HasDatasetBegin for DatasetOffset {
 
 impl HasDatasetBegin for DatasetOffsetsFromNextdata {
     fn dataset_begin(&self) -> DatasetOffset {
-        DatasetOffset(self.offsets.begin())
+        self.offsets.begin()
     }
 }
 

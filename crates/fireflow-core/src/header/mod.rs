@@ -38,6 +38,7 @@ use fireflow_types::config::{
 use fireflow_types::keys::raw_std::{RootKey, ToStd as _};
 use fireflow_types::keywords::{Version, VersionFormatError};
 use fireflow_types::num::Usize64Ext as _;
+use fireflow_types::offset::{AbsoluteOffset, AddNBytes as _, NBytes};
 use fireflow_types::textdelim::{DelimCollisionError, HasDelim as _};
 use nonempty::{IntoIteratorExt as _, NEString, NEVec, NonEmptyIterator as _};
 
@@ -171,8 +172,8 @@ impl Header {
         let oconf: &ReadOffsetConfig = conf.as_ref();
         let limit = oconf.overlap_correction_limit;
 
-        let start_pos = reader.dataset_abs_begin().0;
-        let req = io_to_log!(ReqHeader::read(reader, start_pos, conf));
+        let begin = reader.dataset_abs_begin();
+        let req = io_to_log!(ReqHeader::read(reader, begin, conf));
 
         let (text, text_orig) = req.text;
         let (data, data_orig) = req.data;
@@ -186,8 +187,10 @@ impl Header {
             .map_error(IOErrorGroup::Pure)
             .and_then_commutative(|primary| {
                 if let Some(m) = primary.min_coord() {
-                    let other_start_pos = start_pos + u64::from(HEADER_LEN);
-                    OtherOffsets20::read_others(reader, other_start_pos, m, conf)
+                    let other_begin = begin
+                        .checked_add_nbytes(NBytes::from(HEADER_LEN))
+                        .expect("end of HEADER should occur before end of file");
+                    OtherOffsets20::read_others(reader, other_begin, m, conf)
                         .map_ok_value(|others| (primary, others))
                         .map_pure_errors(HeaderError::from)
                 } else {
@@ -227,7 +230,7 @@ struct ReqHeader {
 impl ReqHeader {
     fn read<C>(
         reader: &mut HeaderReader,
-        start_pos: u64,
+        pos: AbsoluteOffset,
         conf: &C,
     ) -> IOGroupResult<Self, HeaderError, ()>
     where
@@ -241,7 +244,7 @@ impl ReqHeader {
         #[allow(clippy::as_conversions, reason = "const not stable yet")]
         let buf = reader
             .inner_mut()
-            .read_exact_checked::<{ HEADER_LEN as usize }>(start_pos)
+            .read_exact_checked::<{ HEADER_LEN as usize }>(pos)
             .map_err(|e| e.fmap_once(|remaining| HeaderNoBytesError(remaining).into()))?;
 
         let vers_res = read_version(&buf).map_err(HeaderError::from);
@@ -414,7 +417,7 @@ pub struct HeaderSpacesFormatError;
 #[error("need {HEADER_LEN} bytes to read HEADER, got {0}")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
-pub struct HeaderNoBytesError(u64);
+pub struct HeaderNoBytesError(NBytes);
 
 /// Error when validating segments in HEADER
 #[derive(From, Display, Debug, Error, PartialEq, Clone)]

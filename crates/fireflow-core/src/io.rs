@@ -27,6 +27,7 @@ use fireflow_types::config::{
 };
 use fireflow_types::keywords::Version;
 use fireflow_types::num::{IntExt as _, NonZeroU64Ext as _, ToUsizeExt as _, Usize64Ext as _};
+use fireflow_types::offset::{AbsoluteOffset, FileNBytes, NBytes, NonZeroNBytes, RelativeOffset};
 use nonempty::NESlice;
 
 use derive_more::AsRef;
@@ -42,7 +43,7 @@ use std::fs::File;
 use std::io::{self, Read as _, Seek, SeekFrom};
 #[cfg(test)]
 use std::io::{Cursor, Write as _};
-use std::num::{NonZeroU64, NonZeroUsize};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -266,19 +267,21 @@ impl AnyReader {
             let ((ret, next_reader), ()) = succ.resolve(|ws| warnings.extend(ws));
             this_reader = next_reader;
             let scanned_dataset_offset = if scan_next_dataset {
-                let abs_pos = ret
-                    .flat_diagnostics
-                    .header_supp
-                    .text_other_max_end_offset(true);
+                let abs_pos = ret.flat_diagnostics.header_supp.text_other_max_end_offset();
                 io_to_log!(this_reader.next_dataset_boundary(abs_pos))
             } else {
                 None
             };
             let hns = &ret.flat_diagnostics.header_supp;
-            let nd = hns.nextdata.map(u64::from);
+            let nd = hns.nextdata.map(u64::from).map(RelativeOffset);
             dataset_offset = scanned_dataset_offset.or_else(|| {
                 let n = nd?;
-                (n > 0).then_some(DatasetOffset(dso.0 + n))
+                // TODO this can probably be cleaned up by returning/computing
+                // in the output struct itself
+                (n.0 > 0).then_some(
+                    dso.checked_add_relative(n)
+                        .expect("$NEXTDATA + dataset offset should be within file length"),
+                )
             });
             if count >= skip.unwrap_or_default() {
                 outputs.push(ret);
@@ -335,16 +338,16 @@ impl AnyReader {
                     .map_error(|e| e.set_group(StdTEXTSummary));
                 let ((ret, next_reader), ()) = split_log!(res).resolve(|ws| warnings.extend(ws));
                 this_reader = next_reader;
-                let abs_pos = ret
-                    .flat_diagnostics
-                    .header_supp
-                    .text_other_max_end_offset(true);
+                let abs_pos = ret.flat_diagnostics.header_supp.text_other_max_end_offset();
                 let scanned_dataset_offset = get_scanned!(this_reader, abs_pos);
                 let hns = ret.flat_diagnostics.header_supp;
-                let nd = hns.nextdata.map(u64::from);
+                let nd = hns.nextdata.map(u64::from).map(RelativeOffset);
                 dataset_offset = scanned_dataset_offset.or_else(|| {
                     let n = nd?;
-                    (n > 0).then_some(DatasetOffset(dso.0 + n))
+                    (n.0 > 0).then_some(
+                        dso.checked_add_relative(n)
+                            .expect("$NEXTDATA + dataset offset should be within file length"),
+                    )
                 });
                 None
             } else {
@@ -357,11 +360,14 @@ impl AnyReader {
                 let abs_pos = std_out
                     .flat_diagnostics
                     .header_supp
-                    .text_other_max_end_offset(true);
+                    .text_other_max_end_offset();
                 let scanned_dataset_offset = get_scanned!(this_reader, abs_pos);
                 dataset_offset = scanned_dataset_offset.or_else(|| {
                     let nd = u64::from(std_out.flat_diagnostics.header_supp.nextdata?);
-                    (nd > 0).then_some(DatasetOffset(dso.0 + nd))
+                    (nd > 0).then_some(
+                        dso.checked_add_relative(RelativeOffset(nd))
+                            .expect("$NEXTDATA + dataset offset should be within file length"),
+                    )
                 });
                 Some((ret, std_out))
             };
@@ -496,10 +502,7 @@ impl AnyReader {
                     .map_pure_errors(E::from)
                     .map_error(|e| e.set_group(g));
                 let ((ret, next_reader), ()) = split_log!(res).resolve(|ws| warnings.extend(ws));
-                let abs_pos = ret
-                    .flat_diagnostics
-                    .header_supp
-                    .text_other_max_end_offset(true);
+                let abs_pos = ret.flat_diagnostics.header_supp.text_other_max_end_offset();
                 this_reader = next_reader;
                 let scanned_dataset_offset = if scan_next_dataset {
                     io_to_log!(this_reader.next_dataset_boundary(abs_pos))
@@ -507,10 +510,13 @@ impl AnyReader {
                     None
                 };
                 let hns = ret.flat_diagnostics.header_supp;
-                let nd = hns.nextdata.map(u64::from);
+                let nd = hns.nextdata.map(u64::from).map(RelativeOffset);
                 dataset_offset = scanned_dataset_offset.or_else(|| {
                     let n = nd?;
-                    (n > 0).then_some(DatasetOffset(dso.0 + n))
+                    (n.0 > 0).then_some(
+                        dso.checked_add_relative(n)
+                            .expect("$NEXTDATA + dataset offset should be within file length"),
+                    )
                 });
                 None
             } else {
@@ -532,10 +538,10 @@ impl AnyReader {
         LogResult::new_ok(outputs).set_commutative_warnings(warnings)
     }
 
-    pub(crate) fn file_len(&self) -> u64 {
+    pub(crate) fn file_len(&self) -> FileNBytes {
         match self {
             Self::Buffered(r) => r.file_len(),
-            Self::Mmap(r) => r.len().to_u64(),
+            Self::Mmap(r) => FileNBytes(r.len().to_u64()),
         }
     }
 
@@ -554,7 +560,11 @@ impl AnyReader {
         }
     }
 
-    pub(crate) fn read_bytes(&mut self, start_pos: u64, nbytes: u64) -> io::Result<Cow<'_, [u8]>> {
+    pub(crate) fn read_bytes(
+        &mut self,
+        start_pos: AbsoluteOffset,
+        nbytes: NBytes,
+    ) -> io::Result<Cow<'_, [u8]>> {
         self.at_range_(
             start_pos,
             nbytes,
@@ -565,11 +575,11 @@ impl AnyReader {
 
     pub(crate) fn read_bytes_checked<'a>(
         &'a mut self,
-        start_pos: u64,
-        nbytes: u64,
-    ) -> IOResult<Cow<'a, [u8]>, u64> {
+        pos: AbsoluteOffset,
+        nbytes: NBytes,
+    ) -> IOResult<Cow<'a, [u8]>, NBytes> {
         self.at_pos_(
-            start_pos,
+            pos,
             |r| {
                 let remaining = r.remaining_bytes();
                 if remaining < nbytes {
@@ -580,14 +590,14 @@ impl AnyReader {
             },
             |r: &'a _, p0| {
                 let p1 = p0
-                    .checked_add(nbytes.to_usize())
+                    .checked_add(nbytes.0.to_usize())
                     .expect("caller must ensure start_pos + nbytes does not overflow u64");
                 let remaining = r
                     .len()
                     .checked_sub(p0)
                     .expect("caller must ensure start_pos is within buffer");
-                if remaining < nbytes.to_usize() {
-                    Err(ImpureError::Pure(remaining.to_u64()))
+                if remaining < nbytes.0.to_usize() {
+                    Err(ImpureError::Pure(NBytes(remaining.to_u64())))
                 } else {
                     Ok(Cow::Borrowed(&r[p0..p1]))
                 }
@@ -597,22 +607,22 @@ impl AnyReader {
 
     pub(crate) fn read_ne_bytes_checked(
         &mut self,
-        start_pos: u64,
-        nbytes: NonZeroU64,
-    ) -> IOResult<Cow<'_, NESlice<u8>>, u64> {
-        self.read_bytes_checked(start_pos, nbytes.get())
+        pos: AbsoluteOffset,
+        nbytes: NonZeroNBytes,
+    ) -> IOResult<Cow<'_, NESlice<u8>>, NBytes> {
+        self.read_bytes_checked(pos, nbytes.to_monoid())
             .map(|ret| NESlice::try_from_cow_slice(ret).unwrap())
     }
 
     pub(crate) fn read_exact_checked<const LEN: usize>(
         &mut self,
-        start_pos: u64,
-    ) -> IOResult<[u8; LEN], u64> {
+        pos: AbsoluteOffset,
+    ) -> IOResult<[u8; LEN], NBytes> {
         self.at_pos_(
-            start_pos,
+            pos,
             |r| {
                 let remaining = r.remaining_bytes();
-                if remaining.to_usize() < LEN {
+                if remaining.0.to_usize() < LEN {
                     Err(ImpureError::Pure(remaining))
                 } else {
                     let mut buf = [0_u8; LEN];
@@ -626,10 +636,10 @@ impl AnyReader {
                     .expect("caller must ensure start_pos + LEN does not exceed u64");
                 let remaining = r
                     .len()
-                    .checked_add(p0)
+                    .checked_sub(p0)
                     .expect("caller must ensure that start_pos is within buffer");
                 if remaining < LEN {
-                    Err(ImpureError::Pure(remaining.to_u64()))
+                    Err(ImpureError::Pure(NBytes(remaining.to_u64())))
                 } else {
                     Ok(r[p0..p1].try_into().unwrap())
                 }
@@ -639,9 +649,9 @@ impl AnyReader {
 
     pub(crate) fn next_dataset_boundary(
         &mut self,
-        start_pos: u64,
+        pos: AbsoluteOffset,
     ) -> io::Result<Option<DatasetOffset>> {
-        self.at_pos_(start_pos, next_dataset_boundary_buffered, |r, p0| {
+        self.at_pos_(pos, next_dataset_boundary_buffered, |r, p0| {
             Ok(next_dataset_boundary_mmap(r, p0))
         })
     }
@@ -690,7 +700,7 @@ impl<R> AnyReader_<R> {
     pub(crate) fn at_pos<'a, T, X, E, Ei, Fb, Fm>(
         &'a mut self,
         inputs: T,
-        start_pos: u64,
+        pos: AbsoluteOffset,
         mut fbuf: Fb,
         mut fmap: Fm,
     ) -> Result<X, E>
@@ -703,11 +713,11 @@ impl<R> AnyReader_<R> {
         self.with(
             inputs,
             |r, inputs_| {
-                r.seek(SeekFrom::Start(start_pos))?;
+                r.seek(SeekFrom::Start(pos.0))?;
                 Ok(fbuf(r, inputs_)?)
             },
             |r, inputs_| {
-                let p0 = start_pos.to_usize();
+                let p0 = pos.0.to_usize();
                 Ok(fmap(r, p0, inputs_)?)
             },
         )
@@ -715,7 +725,7 @@ impl<R> AnyReader_<R> {
 
     pub(crate) fn at_pos_<'a, X, E, Ei, Fb, Fm>(
         &'a mut self,
-        start_pos: u64,
+        pos: AbsoluteOffset,
         mut fbuf: Fb,
         mut fmap: Fm,
     ) -> Result<X, E>
@@ -725,7 +735,7 @@ impl<R> AnyReader_<R> {
         Fm: FnMut(&'a Mmap, usize) -> Result<X, Ei>,
         E: From<Ei> + From<io::Error>,
     {
-        self.at_pos((), start_pos, |r, ()| fbuf(r), |r, p0, ()| fmap(r, p0))
+        self.at_pos((), pos, |r, ()| fbuf(r), |r, p0, ()| fmap(r, p0))
     }
 
     pub(crate) fn at_offsets<'a, T, X, E, Ei, Fb, Fm, S>(
@@ -740,21 +750,19 @@ impl<R> AnyReader_<R> {
         Fb: FnMut(&'a mut BufFileReader_<R>, NonZeroUsize, T) -> Result<X, Ei>,
         Fm: FnMut(&'a [u8], T) -> Result<X, Ei>,
         E: From<Ei> + From<io::Error>,
-        S: IsAbsoluteOffsetPair + IsOffsetPair<NBytes = NonZeroU64>,
+        S: IsAbsoluteOffsetPair + IsOffsetPair<NBytes = NonZeroNBytes>,
     {
         let start_pos = offsets.abs_begin();
         let end_pos = offsets.abs_end();
-        let nbytes = offsets.nbytes().nz_u64_to_nz_usize();
+        let nbytes = offsets.nbytes().0.nz_u64_to_nz_usize();
         self.with(
             inputs,
             |r, inputs_| {
-                r.seek(SeekFrom::Start(start_pos))?;
+                r.seek(SeekFrom::Start(start_pos.0))?;
                 Ok(fbuf(r, nbytes, inputs_)?)
             },
             |r, inputs_| {
-                let p0 = start_pos.to_usize();
-                let p1 = end_pos.to_usize();
-                let bytes = &r[p0..p1];
+                let bytes = start_pos.slice_to(end_pos, r);
                 Ok(fmap(bytes, inputs_)?)
             },
         )
@@ -771,7 +779,7 @@ impl<R> AnyReader_<R> {
         Fb: FnMut(&'a mut BufFileReader_<R>, NonZeroUsize) -> Result<X, Ei>,
         Fm: FnMut(&'a [u8]) -> Result<X, Ei>,
         E: From<Ei> + From<io::Error>,
-        S: IsAbsoluteOffsetPair + IsOffsetPair<NBytes = NonZeroU64>,
+        S: IsAbsoluteOffsetPair + IsOffsetPair<NBytes = NonZeroNBytes>,
     {
         self.at_offsets(
             (),
@@ -784,8 +792,8 @@ impl<R> AnyReader_<R> {
     pub(crate) fn at_range<'a, T, X, E, Ei, Fb, Fm>(
         &'a mut self,
         inputs: T,
-        start_pos: u64,
-        nbytes: u64,
+        pos: AbsoluteOffset,
+        nbytes: NBytes,
         fbuf: Fb,
         mut fmap: Fm,
     ) -> Result<X, E>
@@ -795,9 +803,9 @@ impl<R> AnyReader_<R> {
         Fm: FnMut(&'a [u8], T) -> Result<X, Ei>,
         E: From<Ei> + From<io::Error>,
     {
-        self.at_pos(inputs, start_pos, fbuf, |r, p0, inputs_| {
+        self.at_pos(inputs, pos, fbuf, |r, p0, inputs_| {
             let p1 = p0
-                .checked_add(nbytes.to_usize())
+                .checked_add(nbytes.0.to_usize())
                 .expect("caller must ensure that start_pos + nbytes does not exceed u64");
             fmap(&r[p0..p1], inputs_)
         })
@@ -805,8 +813,8 @@ impl<R> AnyReader_<R> {
 
     pub(crate) fn at_range_<'a, X, E, Ei, Fb, Fm>(
         &'a mut self,
-        start_pos: u64,
-        nbytes: u64,
+        pos: AbsoluteOffset,
+        nbytes: NBytes,
         mut fbuf: Fb,
         mut fmap: Fm,
     ) -> Result<X, E>
@@ -816,7 +824,7 @@ impl<R> AnyReader_<R> {
         Fm: FnMut(&'a [u8]) -> Result<X, Ei>,
         E: From<Ei> + From<io::Error>,
     {
-        self.at_range((), start_pos, nbytes, |r, ()| fbuf(r), |r, ()| fmap(r))
+        self.at_range((), pos, nbytes, |r, ()| fbuf(r), |r, ()| fmap(r))
     }
 }
 
@@ -824,7 +832,7 @@ pub(crate) fn scan_dataset_boundaries_buffered(
     reader: &mut BufFileReader,
 ) -> io::Result<Vec<(Version, DatasetOffset)>> {
     let mut bounds = vec![];
-    next_dataset_boundary_buffered_inner(reader, 0, |v, o, _| {
+    next_dataset_boundary_buffered_inner(reader, AbsoluteOffset(0), |v, o, _| {
         bounds.push((v, o));
     })?;
     Ok(bounds)
@@ -843,7 +851,7 @@ pub(crate) fn next_dataset_boundary_buffered(
 
 fn next_dataset_boundary_buffered_inner<F>(
     reader: &mut BufFileReader,
-    start_pos: u64,
+    pos: AbsoluteOffset,
     mut f: F,
 ) -> io::Result<()>
 where
@@ -856,19 +864,19 @@ where
     // uses a buffered reader. Not clear what method to use. .tuple_windows
     // is probably too slow since it copies each position N-1 times
     let mut buf = vec![];
-    let mut file_offset = start_pos;
+    let mut file_offset = pos;
     let mut done = false;
     reader.take(BUF_SIZE).read_to_end(&mut buf)?;
 
     'outer: while buf.len() >= BOUNDARY_MATCH_SIZE {
         for w in buf[..].array_windows() {
             if let Some(v) = match_bytes_version(w) {
-                f(v, DatasetOffset(file_offset), &mut done);
+                f(v, file_offset, &mut done);
                 if done {
                     break 'outer;
                 }
             }
-            file_offset += 1;
+            file_offset.0.add_asn_yolo(&1);
         }
         let mut tmp = [0_u8; OVERLAP_SIZE];
         tmp.copy_from_slice(&buf[buf.len() - OVERLAP_SIZE..]);
@@ -880,16 +888,18 @@ where
     Ok(())
 }
 
+/// Scan entire file for dataset boundaries (memory mapped).
 pub(crate) fn scan_dataset_boundaries_mmap(reader: &Mmap) -> Vec<(Version, DatasetOffset)> {
     let mut bounds = vec![];
     for (i, w) in reader[..].array_windows().enumerate() {
         if let Some(v) = match_bytes_version(w) {
-            bounds.push((v, DatasetOffset(i.to_u64())));
+            bounds.push((v, AbsoluteOffset(i.to_u64())));
         }
     }
     bounds
 }
 
+/// Given starting position, find position of next FCS dataset (if it exists).
 pub(crate) fn next_dataset_boundary_mmap(
     reader: &Mmap,
     file_offset: usize,
@@ -897,7 +907,7 @@ pub(crate) fn next_dataset_boundary_mmap(
     for (i, w) in reader.as_ref()[file_offset..].array_windows().enumerate() {
         if match_bytes_version(w).is_some() {
             let o = (file_offset + i).to_u64();
-            return Some(DatasetOffset(o));
+            return Some(AbsoluteOffset(o));
         }
     }
     None

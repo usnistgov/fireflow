@@ -1,14 +1,14 @@
 use crate::segment::read::{IsAbsoluteOffsetPair, IsOffsetPair};
 use crate::types::buf_file::read_exact_owned;
-use crate::types::byte_offsets::{ByteOffsetPair, NEByteOffsetPair};
+use crate::types::byte_offsets::{NESegmentOffsetPair, SegmentOffsetPair};
 use crate::types::read_state::DatasetOffset;
 
 use fireflow_types::num::ToUsizeExt as _;
+use fireflow_types::offset::{AbsoluteOffset, NBytes, NonZeroNBytes, RelativeOffset};
 
 use memmap2::Mmap;
 
 use std::io::{self, Read, Seek, SeekFrom};
-use std::num::NonZeroU64;
 
 #[cfg(feature = "serde")]
 use serde::Serialize;
@@ -24,7 +24,7 @@ pub(crate) struct AbsoluteNEOffsetPair {
     ///
     /// Validated to not overflow given the dataset offset in addition to
     /// the checks done for this type.
-    pair: NEByteOffsetPair,
+    pair: NESegmentOffsetPair,
 
     /// The length of the original segment as written in the FCS file.
     ///
@@ -47,7 +47,7 @@ pub(crate) struct AbsoluteNEOffsetPair {
     /// the fact that the user can wholesale modify the offsets to their
     /// choosing (not that they should). This is mentioned here since the
     /// behavior is not necessarily expected and could be confusing.
-    original_length: NonZeroU64,
+    original_length: NonZeroNBytes,
 
     /// The absolute position of the segment in the FCS file.
     ///
@@ -58,48 +58,60 @@ pub(crate) struct AbsoluteNEOffsetPair {
     dataset_offset: DatasetOffset,
 }
 
-pub(crate) enum TruncateNonEmptyResult {
-    Empty(u64),
+/// Result after applying truncation to offset pair.
+///
+/// This is only relevant if a non-zero amount of truncation is required (ie
+/// the methods that return this only accept non-zero).
+pub(crate) enum TruncateResult<T> {
+    /// Result if truncation results in empty offset.
+    ///
+    /// Inner number is the beginning of the offset (now empty).
+    Empty(RelativeOffset),
+    /// Result is truncation results in non-empty offset.
     NonEmpty {
-        offsets: AbsoluteNEOffsetPair,
+        /// The (possibly changed) offsets.
+        offsets: T,
+        /// `true` if truncation was applied.
+        ///
+        ///`false` if truncation limit was exceeded.
         truncated: bool,
     },
 }
 
 impl IsOffsetPair for AbsoluteNEOffsetPair {
-    type NBytes = NonZeroU64;
+    type NBytes = NonZeroNBytes;
 
-    fn as_offset_pair(&self) -> ByteOffsetPair {
+    fn as_offset_pair(&self) -> SegmentOffsetPair {
         self.pair.as_maybe_empty()
     }
 
-    fn nbytes(&self) -> NonZeroU64 {
+    fn nbytes(&self) -> NonZeroNBytes {
         self.pair.nbytes()
     }
 }
 
 impl IsAbsoluteOffsetPair for AbsoluteNEOffsetPair {
-    fn abs_begin(&self) -> u64 {
+    fn abs_begin(&self) -> AbsoluteOffset {
         self.abs_begin_inner()
     }
 
-    fn abs_end(&self) -> u64 {
+    fn abs_end(&self) -> AbsoluteOffset {
         self.abs_end_inner()
     }
 }
 
 impl AbsoluteNEOffsetPair {
-    pub(crate) fn pair(&self) -> &NEByteOffsetPair {
+    pub(crate) fn pair(&self) -> &NESegmentOffsetPair {
         &self.pair
     }
 
     pub(crate) fn try_new(
-        begin: u64,
-        nbytes: NonZeroU64,
+        begin: RelativeOffset,
+        nbytes: NonZeroNBytes,
         dataset_offset: DatasetOffset,
     ) -> Option<Self> {
-        let pair = NEByteOffsetPair::try_new(begin, nbytes)?;
-        let _ = dataset_offset.0.checked_add(pair.end())?;
+        let pair = NESegmentOffsetPair::try_new(begin, nbytes)?;
+        let _ = dataset_offset.checked_add_relative(pair.end())?;
         let new = Self {
             pair,
             original_length: nbytes,
@@ -109,23 +121,23 @@ impl AbsoluteNEOffsetPair {
     }
 
     #[cfg(test)]
-    pub(crate) fn new_dummy(len: u64) -> Option<Self> {
-        NonZeroU64::new(len).map(|nbytes| Self {
-            pair: NEByteOffsetPair::new_dummy(nbytes),
+    pub(crate) fn new_dummy(len: NBytes) -> Option<Self> {
+        len.to_semigroup().map(|nbytes| Self {
+            pair: NESegmentOffsetPair::new_dummy(nbytes),
             original_length: nbytes,
-            dataset_offset: DatasetOffset(0),
+            dataset_offset: AbsoluteOffset(0),
         })
     }
 
     /// Return the number of bytes in this segment
-    fn nbytes(&self) -> NonZeroU64 {
+    fn nbytes(&self) -> NonZeroNBytes {
         self.pair.nbytes()
     }
 
     /// Return length by which the segment was already truncated.
-    pub(crate) fn truncated_len(&self) -> u64 {
-        let o = self.original_length.get();
-        let l = self.pair.nbytes().get();
+    pub(crate) fn truncated_len(&self) -> NBytes {
+        let o = self.original_length.to_monoid();
+        let l = self.pair.nbytes().to_monoid();
         o.checked_sub(l)
             .unwrap_or_else(|| panic!("original length ({o}) should be >= length ({l})"))
     }
@@ -135,12 +147,12 @@ impl AbsoluteNEOffsetPair {
     where
         R: Read + Seek,
     {
-        reader.seek(SeekFrom::Start(self.abs_begin_inner()))?;
+        reader.seek(SeekFrom::Start(self.abs_begin_inner().0))?;
         // This will emit an IO error if the segment runs off the end of the
         // file. IO errors are not exactly pretty for the user, so this should
         // be checked elsewhere to give the user a more instructive message
         // about which segment failed, file length, etc.
-        read_exact_owned(reader, self.nbytes().get())
+        read_exact_owned(reader, self.nbytes().to_monoid())
     }
 
     /// Read bytes within this segment using mmap
@@ -150,53 +162,51 @@ impl AbsoluteNEOffsetPair {
         // If the segment boundaries are outside the length of a valid memory
         // map then this is a code bug since we didn't truncate/validate the
         // offsets properly.
-        let absolute_begin = self.abs_begin_inner().to_usize();
-        let absolute_end = self.abs_end_inner().to_usize();
+        let absolute_begin = self.abs_begin_inner().0.to_usize();
+        let absolute_end = self.abs_end_inner().0.to_usize();
         &mmap[absolute_begin..absolute_end]
     }
 
     /// Subtract n bytes off the end of this offset pair.
     ///
     /// Will ensure that the truncated length won't be more than `limit`.
-    pub(crate) fn truncate(mut self, n: NonZeroU64, limit: u64) -> TruncateNonEmptyResult {
+    pub(crate) fn truncate(mut self, n: NonZeroNBytes, limit: NBytes) -> TruncateResult<Self> {
         let total_target_truncation_len = n.checked_add(self.truncated_len()).expect(
             "previously truncated length plus new truncated length \
              should not exceed total length of file",
         );
         let to_truncate = total_target_truncation_len.min(self.pair.nbytes());
-        if to_truncate.get() <= limit
+        if to_truncate.to_monoid() <= limit
             && let Ok(pair_res) = self.pair().truncate(n)
         {
             if let Some(ne_pair) = pair_res {
                 self.pair = ne_pair;
-                TruncateNonEmptyResult::NonEmpty {
+                TruncateResult::NonEmpty {
                     offsets: self,
                     truncated: true,
                 }
             } else {
-                TruncateNonEmptyResult::Empty(self.begin())
+                TruncateResult::Empty(self.begin())
             }
         } else {
             // Amount to truncate is larger than offset pair length or exceeds
             // allowed limit, return unchanged
-            TruncateNonEmptyResult::NonEmpty {
+            TruncateResult::NonEmpty {
                 offsets: self,
                 truncated: false,
             }
         }
     }
 
-    pub(crate) fn abs_begin_inner(&self) -> u64 {
-        self.pair
-            .begin()
-            .checked_add(self.dataset_offset.0)
+    pub(crate) fn abs_begin_inner(&self) -> AbsoluteOffset {
+        self.dataset_offset
+            .checked_add_relative(self.pair.begin())
             .expect("absolute begin is validated to fit in u64")
     }
 
-    pub(crate) fn abs_end_inner(&self) -> u64 {
-        self.pair
-            .end()
-            .checked_add(self.dataset_offset.0)
+    pub(crate) fn abs_end_inner(&self) -> AbsoluteOffset {
+        self.dataset_offset
+            .checked_add_relative(self.pair.end())
             .expect("absolute end is validated to fit in u64")
     }
 }

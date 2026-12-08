@@ -1,3 +1,5 @@
+use super::primary::{InPrimaryHeaderError, PrimaryHeaderOffsets};
+
 use crate::core::{DatasetOffsets, OthersReader, TEXTOffsetsOrigin};
 use crate::logging::{DeferredErrors, ErrorGroup, ErrorsResult, LogResult};
 use crate::macros::def_summary;
@@ -11,11 +13,12 @@ use crate::segment::read::{
     SuppToHeaderOffsetsOverlap, SupplementalTextOffsets, TEXTOffsets, TextOffsetsName,
     TextToHeaderOffsetsOverlap,
 };
-use crate::types::byte_offsets::ByteOffsetPair;
+use crate::types::byte_offsets::SegmentOffsetPair;
 use crate::types::read_state::{DatasetOffset, HeaderReader, TEXTReader};
 
 use fireflow_types::config::{OverlapCorrectionLimit, ReadOffsetConfig};
 use fireflow_types::num::Usize64Ext as _;
+use fireflow_types::offset::{AbsoluteOffset, FileNBytes, NBytes, NonZeroNBytes, RelativeOffset};
 use fireflow_types::other_width::OtherWidth;
 use fireflow_types::segment::{
     AnalysisSegmentId, DataSegmentId, OffsetsFromHeader, OtherSegmentId, PrimaryTextSegmentId,
@@ -29,12 +32,9 @@ use itertools::Itertools as _;
 use thiserror::Error;
 
 use std::iter;
-use std::num::NonZeroU64;
 
 #[cfg(feature = "serde")]
 use serde::Serialize;
-
-use super::primary::{InPrimaryHeaderError, PrimaryHeaderOffsets};
 
 #[cfg(feature = "python")]
 use {
@@ -136,7 +136,7 @@ impl FinalHeaderOffsets {
             .map_errors(NewFinalHeaderOffsetsError::from)
             .and_then_nowarn_commutative(|primary| {
                 // set limit to zero so that any overlap causes an error
-                Self::try_new_with_limit(primary, os, 0.into())
+                Self::try_new_with_limit(primary, os, OverlapCorrectionLimit::default())
                     .map_errors(NewFinalHeaderOffsetsError::from)
             })
             .group()
@@ -218,8 +218,8 @@ impl FinalHeaderOffsets {
     }
 
     /// Return number of bytes required to encode HEADER (including OTHER)
-    pub(crate) fn nbytes(&self) -> u64 {
-        u64::from(HEADER_LEN)
+    pub(crate) fn nbytes(&self) -> NBytes {
+        NBytes::from(HEADER_LEN)
             .checked_add(self.other_offset_nbytes())
             .expect(
                 "this will never exceed u64::MAX since the total header length \
@@ -240,13 +240,14 @@ impl FinalHeaderOffsets {
         &mut self,
         reader: &HeaderReader,
         conf: &ReadOffsetConfig,
-    ) -> Result<u64, PrimaryTEXTOverflowError> {
-        let local_file_len = reader.local_file_len();
-        let limit = conf.dataset_overflow_limit;
+    ) -> Result<NBytes, PrimaryTEXTOverflowError> {
+        let dataset_nbytes = reader.dataset_len();
+        let dataset_end = RelativeOffset(dataset_nbytes.0);
+        let limit = conf.dataset_overflow_limit.0;
         if let Some(ne) = self.text.as_nonempty_mut() {
-            if let Some(res) = ne.tail_overlap_offset_and_truncate(local_file_len, limit.0, ()) {
+            if let Some(res) = ne.tail_overlap_offset_and_truncate(dataset_end, limit, ()) {
                 if res.truncated {
-                    Ok(res.overflow.get())
+                    Ok(res.overflow.to_monoid())
                 } else {
                     let e = PrimaryTEXTOverflowError::new(
                         res.offsets.pair,
@@ -257,10 +258,10 @@ impl FinalHeaderOffsets {
                     Err(e)
                 }
             } else {
-                Ok(0)
+                Ok(NBytes(0))
             }
         } else {
-            Ok(0)
+            Ok(NBytes(0))
         }
     }
 
@@ -275,11 +276,12 @@ impl FinalHeaderOffsets {
     ) -> ErrorsResult<Vec<HeaderOffsetsOverflow>, (), DatasetOverflowError<HeaderOffsetsName>> {
         let bounds = reader.dataset_offsets();
         let dataset_nbytes = bounds.offsets.nbytes();
+        let dataset_end = RelativeOffset(dataset_nbytes.0);
         let limit = conf.dataset_overflow_limit;
         let mut overlaps = vec![];
         let mut errors = vec![];
         for ne in self.as_mut_nonempty_offsets_no_text() {
-            if let Some(res) = ne.tail_overlap_offset_and_truncate(dataset_nbytes, limit.0) {
+            if let Some(res) = ne.tail_overlap_offset_and_truncate(dataset_end, limit.0) {
                 let o = OffsetsOverflow::new(
                     res.offsets,
                     res.overflow,
@@ -465,7 +467,7 @@ impl FinalHeaderOffsets {
     {
         let q = s.as_nonempty()?;
         let full_header_len = self.nbytes();
-        (q.begin() < full_header_len)
+        (q.begin().0 < full_header_len.0)
             .then_some(InHeaderError::new(full_header_len, q.as_named(args)))
     }
 
@@ -541,23 +543,24 @@ impl FinalHeaderOffsets {
         LogResult::new_from_err_iter(errors, fixed, ())
     }
 
-    fn other_offset_nbytes(&self) -> u64 {
-        self.other.as_ref().map_or(0, |(os, width)| {
+    fn other_offset_nbytes(&self) -> NBytes {
+        self.other.as_ref().map_or_default(|(os, width)| {
             let n = os.len().get().to_u64();
-            u64::from(u8::from(*width))
+            let bs = u64::from(u8::from(*width))
                 .checked_mul(n)
                 .and_then(|x| x.checked_mul(2))
                 .expect(
                     "this will never exceed u64::MAX since it should reflect \
                      what is written in the file which is indexed by a u64",
-                )
+                );
+            NBytes(bs)
         })
     }
 
     /// Return the maximum absolute offset given primary TEXT or OTHER offsets.
     ///
     /// Will panic if primary TEXT is non-empty.
-    pub(crate) fn ptext_other_max_end_offset(&self, abs: bool) -> u64 {
+    pub(crate) fn ptext_other_max_end_offset(&self) -> AbsoluteOffset {
         // Don't include ANALYSIS or DATA here because this will be called in
         // order to find the CRC, in which case we need to take the TEXT
         // versions of these offsets into account which may/may not be
@@ -566,14 +569,14 @@ impl FinalHeaderOffsets {
             .text
             .as_nonempty()
             .expect("TEXT should not be empty")
-            .abs_or_rel_end(abs);
+            .abs_end();
         let other_max = self
             .other
             .as_ref()
             .into_iter()
             .flat_map(|(o, _)| o.iter())
             .filter_map(|o| o.offsets.as_nonempty())
-            .map(|o| o.abs_or_rel_end(abs))
+            .map(|o| o.abs_end())
             .max();
         other_max.map_or(text_end, |o| o.max(text_end))
     }
@@ -592,9 +595,9 @@ enum AnyHeaderOffsetsMut<'a> {
 }
 
 impl IsOffsetPair for AnyHeaderOffsetsMut<'_> {
-    type NBytes = NonZeroU64;
+    type NBytes = NonZeroNBytes;
 
-    fn as_offset_pair(&self) -> ByteOffsetPair {
+    fn as_offset_pair(&self) -> SegmentOffsetPair {
         match self {
             Self::Text(s) => s.as_offset_pair(),
             Self::Data(s) => s.as_offset_pair(),
@@ -603,7 +606,7 @@ impl IsOffsetPair for AnyHeaderOffsetsMut<'_> {
         }
     }
 
-    fn nbytes(&self) -> NonZeroU64 {
+    fn nbytes(&self) -> Self::NBytes {
         match self {
             Self::Text(s) => s.nbytes(),
             Self::Data(s) => s.nbytes(),
@@ -625,7 +628,7 @@ impl HasOneName<HeaderOffsetsName> for AnyHeaderOffsetsMut<'_> {
 }
 
 impl AnyHeaderOffsetsMut<'_> {
-    fn exceeds_limit(&self, offset: u64, limit: u64) -> Option<NonZeroU64> {
+    fn exceeds_limit(&self, offset: RelativeOffset, limit: NBytes) -> Option<NonZeroNBytes> {
         match self {
             Self::Text(s) => s.exceeds_limit(offset, limit),
             Self::Data(s) => s.exceeds_limit(offset, limit),
@@ -637,7 +640,7 @@ impl AnyHeaderOffsetsMut<'_> {
     fn tail_overlap_pair_and_truncate<P, N>(
         self,
         other: &P,
-        limit: u64,
+        limit: NBytes,
     ) -> Option<OverlapResult<HeaderOffsetsName, N>>
     where
         P: IsOffsetPair + HasOneName<N>,
@@ -652,8 +655,8 @@ impl AnyHeaderOffsetsMut<'_> {
 
     fn tail_overlap_offset_and_truncate(
         self,
-        other: u64,
-        limit: u64,
+        other: RelativeOffset,
+        limit: NBytes,
     ) -> Option<OverflowResult<HeaderOffsetsName>> {
         match self {
             Self::Text(s) => s.tail_overlap_offset_and_truncate(other, limit, ()),
@@ -680,10 +683,10 @@ impl AnyHeaderOffsetsMut<'_> {
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 pub struct PrimaryTEXTOverflowError {
-    pair: ByteOffsetPair,
+    pair: SegmentOffsetPair,
     dataset_offset: DatasetOffset,
-    file_len: u64,
-    overflow: NonZeroU64,
+    file_len: FileNBytes,
+    overflow: NonZeroNBytes,
 }
 
 /// Error when validating offsets in HEADER

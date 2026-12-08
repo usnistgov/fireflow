@@ -1,4 +1,5 @@
 use fireflow_types::num::{IntExt as _, ToUsizeExt as _, Usize64Ext as _};
+use fireflow_types::offset::{AbsoluteOffset, FileNBytes, NBytes};
 
 use std::fs::File;
 #[cfg(test)]
@@ -25,7 +26,7 @@ pub struct BufFileReader_<R> {
     /// If another process changes the file length, this program has no control
     /// over it but will throw an error for cases where the real length is
     /// shorter than expected (ie not enough bytes).
-    file_len: u64,
+    file_len: FileNBytes,
     /// The current position of the cursor in the file.
     ///
     /// Used for relative seeking which can avoid syscall overhead. This is
@@ -33,7 +34,7 @@ pub struct BufFileReader_<R> {
     /// buffer.
     ///
     /// This can never be equal to or greater than [`Self::file_len`].
-    pos: u64,
+    pos: AbsoluteOffset,
 }
 
 impl<R: Read> Read for BufFileReader_<R> {
@@ -68,11 +69,11 @@ impl<R: Seek> Seek for BufFileReader_<R> {
     fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
         let err = io::Error::from(io::ErrorKind::InvalidInput);
         let new_pos = match pos {
-            SeekFrom::Current(p) => self.pos.checked_add_signed(p).ok_or(err)?,
-            SeekFrom::End(p) => self.file_len.checked_add_signed(p).ok_or(err)?,
+            SeekFrom::Current(p) => self.pos.0.checked_add_signed(p).ok_or(err)?,
+            SeekFrom::End(p) => self.file_len.0.checked_add_signed(p).ok_or(err)?,
             SeekFrom::Start(p) => p,
         };
-        self.seek_to(new_pos)?;
+        self.seek_to(new_pos.into())?;
         Ok(new_pos)
     }
 }
@@ -82,31 +83,31 @@ impl BufFileReader {
         let file = File::options().read(true).open(p)?;
         let m = file.metadata()?;
         Ok(Self {
-            file_len: m.len(),
+            file_len: FileNBytes(m.len()),
             reader: BufReader::new(file),
-            pos: 0,
+            pos: AbsoluteOffset::default(),
         })
     }
 
-    pub(crate) fn file_len(&self) -> u64 {
+    pub(crate) fn file_len(&self) -> FileNBytes {
         self.file_len
     }
 
-    pub(crate) fn pos(&self) -> u64 {
+    pub(crate) fn pos(&self) -> AbsoluteOffset {
         self.pos
     }
 
-    pub(crate) fn remaining_bytes(&self) -> u64 {
+    pub(crate) fn remaining_bytes(&self) -> NBytes {
         self.file_len
-            .checked_sub(self.pos)
+            .checked_bytes_from(self.pos)
             .expect("position is always less than file length")
     }
 
-    pub(crate) fn read_exact_owned(&mut self, n: u64) -> io::Result<Vec<u8>> {
+    pub(crate) fn read_exact_owned(&mut self, n: NBytes) -> io::Result<Vec<u8>> {
         read_exact_owned(self, n)
     }
 
-    pub(crate) fn read_to_end_checked(&mut self, n: u64, buf: &mut Vec<u8>) -> io::Result<()> {
+    pub(crate) fn read_to_end_checked(&mut self, n: NBytes, buf: &mut Vec<u8>) -> io::Result<()> {
         read_to_end_checked(self, n, buf)
     }
 }
@@ -115,20 +116,20 @@ impl BufFileReader {
 impl<'a> BufFileReader_<Cursor<&'a [u8]>> {
     pub(crate) fn open_bytes(bs: &'a [u8]) -> Self {
         Self {
-            file_len: bs.len().to_u64(),
+            file_len: FileNBytes(bs.len().to_u64()),
             reader: BufReader::new(Cursor::new(bs)),
-            pos: 0,
+            pos: AbsoluteOffset(0),
         }
     }
 }
 
 impl<R> BufFileReader_<R> {
-    pub(crate) fn seek_to(&mut self, new_pos: u64) -> io::Result<()>
+    pub(crate) fn seek_to(&mut self, new_pos: AbsoluteOffset) -> io::Result<()>
     where
         R: Seek,
     {
-        if let Some(delta) = new_pos.checked_signed_diff(self.pos)
-            && new_pos <= self.file_len
+        if let Some(delta) = new_pos.0.checked_signed_diff(self.pos.0)
+            && self.file_len.contains(&new_pos)
         {
             self.reader.seek_relative(delta)?;
             self.pos = new_pos;
@@ -140,27 +141,31 @@ impl<R> BufFileReader_<R> {
     }
 
     fn advance_pos(&mut self, n: usize) -> io::Result<usize> {
-        self.pos.add_asn_yolo(&n.to_u64());
-        if self.pos > self.file_len {
+        self.pos.0.add_asn_yolo(&n.to_u64());
+        if self.file_len.contains(&self.pos) {
+            Ok(n)
+        } else {
             let msg = "file was changed on disk and is now longer than when initially read";
             Err(io::Error::other(msg))
-        } else {
-            Ok(n)
         }
     }
 }
 
 /// Like [`Read::read_exact`] but returns an owned vector.
-pub(crate) fn read_exact_owned<R: Read>(h: &mut R, n: u64) -> io::Result<Vec<u8>> {
-    let mut buf = Vec::with_capacity(n.to_usize());
+pub(crate) fn read_exact_owned<R: Read>(h: &mut R, n: NBytes) -> io::Result<Vec<u8>> {
+    let mut buf = Vec::with_capacity(n.0.to_usize());
     read_to_end_checked(h, n, &mut buf)?;
     Ok(buf)
 }
 
 /// Like [`Read::read_to_end`] but checks that we actually read the full amount.
-pub(crate) fn read_to_end_checked<R: Read>(h: &mut R, n: u64, buf: &mut Vec<u8>) -> io::Result<()> {
-    h.take(n).read_to_end(buf)?;
-    if buf.len() == n.to_usize() {
+pub(crate) fn read_to_end_checked<R: Read>(
+    h: &mut R,
+    n: NBytes,
+    buf: &mut Vec<u8>,
+) -> io::Result<()> {
+    h.take(n.0).read_to_end(buf)?;
+    if buf.len() == n.0.to_usize() {
         Ok(())
     } else {
         Err(io::ErrorKind::UnexpectedEof.into())

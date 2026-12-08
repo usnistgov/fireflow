@@ -1862,7 +1862,7 @@ pub fn impl_py_read_dataset_diagnostics(input: TokenStream) -> TokenStream {
 
     let dataset_len = DocArg::new_ivar_ro(
         "dataset_len",
-        RsInt::U64,
+        PyInt::new_nbytes(),
         "The length of the entire dataset in bytes.",
         |_, _| quote!(self.0.dataset_len),
     );
@@ -2021,16 +2021,16 @@ pub fn impl_py_intra_segment_dark_bytes(input: TokenStream) -> TokenStream {
         |_, _| quote!(self.0.next),
     );
 
-    let start = DocArgROIvar::new_ivar_ro(
-        "start",
-        RsInt::U64,
+    let begin = DocArgROIvar::new_ivar_ro(
+        "begin",
+        PyInt::new_abs_offset(),
         "The starting offset of this region.",
-        |_, _| quote!(self.0.start),
+        |_, _| quote!(self.0.begin),
     );
 
     let end = DocArgROIvar::new_ivar_ro(
         "end",
-        RsInt::U64,
+        PyInt::new_abs_offset(),
         "The final offset of this region (one greater than offset of the last byte).",
         |_, _| quote!(self.0.end),
     );
@@ -2042,7 +2042,7 @@ pub fn impl_py_intra_segment_dark_bytes(input: TokenStream) -> TokenStream {
         |_, _| quote!(self.0.bytes.clone()),
     );
 
-    let args = [prev, next, start, end, bytes];
+    let args = [prev, next, begin, end, bytes];
     let doc = DocString::new_class("Unparsed bytes which are between two segments in an FCS file.")
         .args(args);
     let inner_args = doc.idents();
@@ -2173,14 +2173,14 @@ pub fn impl_py_offsets_overflow(input: TokenStream) -> TokenStream {
 
     let overflow = DocArg::new_param(
         "overflow",
-        RsInt::NonZeroU64,
+        PyInt::new_nonzero_nbytes(),
         "The size of the overflow in bytes",
     )
     .into_ro(|_, _| quote!(self.0.overflow));
 
     let dataset_len = DocArg::new_param(
         "dataset_len",
-        RsInt::U64,
+        PyInt::new_nbytes(),
         "The length of the dataset that was exceeded.",
     )
     .into_ro(|_, _| quote!(self.0.dataset_len));
@@ -2278,7 +2278,7 @@ pub fn impl_py_offsets_overlap(input: TokenStream) -> TokenStream {
 
     let overlap = DocArg::new_param(
         "overlap",
-        RsInt::NonZeroU64,
+        PyInt::new_nonzero_nbytes(),
         "The size of the overlap in bytes",
     )
     .into_ro(|_, _| quote!(self.0.overlap));
@@ -2652,7 +2652,7 @@ pub fn impl_py_dataset_offsets(input: TokenStream) -> TokenStream {
 
     let overlap = DocArg::new_param(
         "data_analysis_overlap",
-        PyOpt::new1(RsInt::NonZeroU64),
+        PyOpt::new1(PyInt::new_nonzero_nbytes()),
         format!("The overlap between {DATA} and {ANALYSIS} if applicable."),
     )
     .into_ro(|_, _| quote!(self.0.data_analysis_overlap));
@@ -2951,7 +2951,7 @@ pub fn impl_py_flat_text_diagnostics(input: TokenStream) -> TokenStream {
 
     let primary_text_overflow = DocArg::new_param(
         "primary_text_overflow",
-        RsInt::U64,
+        PyInt::new_nbytes(),
         format!("The amount by which primary {TEXT} exceeds end of file."),
     )
     .into_ro(|_, _| quote!(self.0.primary_text_overflow));
@@ -3262,7 +3262,7 @@ pub fn impl_py_dataset_summary(input: TokenStream) -> TokenStream {
     let seg_len = |argname, which| {
         DocArgROIvar::new_ivar_ro(
             argname,
-            RsInt::U64,
+            PyInt::new_nbytes(),
             format!("Length of {which} (in bytes)"),
             |n, _| quote!(self.0.#n),
         )
@@ -3299,7 +3299,7 @@ pub fn impl_py_dataset_summary(input: TokenStream) -> TokenStream {
 
     let others_len = DocArgROIvar::new_ivar_ro(
         "others_len",
-        RsInt::Usize,
+        PyInt::new_nbytes(),
         format!("Total length of {OTHER} segments (in bytes)"),
         |_, _| quote!(self.0.others_len),
     );
@@ -8564,13 +8564,23 @@ impl<E: From<PyException>> PyInt<E> {
         Self::new_int(RsInt::U64).rstype(p)
     }
 
-    fn new_dataset_offset() -> Self {
-        let p = parse_quote!(fireflow_core::types::read_state::DatasetOffset);
-        Self::new_int(RsInt::U64).rstype(p).no_exc()
+    fn new_abs_offset() -> Self {
+        let p = parse_quote!(fireflow_types::offset::AbsoluteOffset);
+        Self::new_int(RsInt::U64).rstype(p)
     }
 
-    fn new_dataset_len() -> Self {
-        let p = parse_quote!(fireflow_core::types::read_state::DatasetLen);
+    fn new_nbytes() -> Self {
+        let p = parse_quote!(fireflow_types::offset::NBytes);
+        Self::new_int(RsInt::U64).rstype(p)
+    }
+
+    fn new_nonzero_nbytes() -> Self {
+        let p = parse_quote!(fireflow_types::offset::NonZeroNBytes);
+        Self::new_int(RsInt::NonZeroU64).rstype(p)
+    }
+
+    fn new_dataset_offset() -> Self {
+        let p = parse_quote!(fireflow_core::types::read_state::DatasetOffset);
         Self::new_int(RsInt::U64).rstype(p).no_exc()
     }
 
@@ -10608,7 +10618,7 @@ impl DocArgParam {
              {NEXTDATA} or end of file (whichever is lesser) minus the starting \
              offset of the dataset."
         );
-        Self::new_param("dataset_len", PyOpt::new1(PyInt::new_dataset_len()), desc).def_auto()
+        Self::new_param("dataset_len", PyOpt::new1(PyInt::new_nbytes()), desc).def_auto()
     }
 
     fn new_skip_param(desc: impl fmt::Display) -> Self {
@@ -11554,13 +11564,13 @@ impl DocArgParam {
         let d = format!(
             "Limit by which offsets can be truncated if they exceed end of file or {NEXTDATA}."
         );
-        Self::new_param(ta::DATASET_OVERFLOW_LIMIT, RsInt::U64, d).def_auto()
+        Self::new_param(ta::DATASET_OVERFLOW_LIMIT, PyInt::new_nbytes(), d).def_auto()
     }
 
     fn new_overlap_correction_limit_param() -> Self {
         let d = "Limit by which ending segment offset can be truncated if \
                  they overlap another offset.";
-        Self::new_param(ta::OVERLAP_CORRECTION_LIMIT, RsInt::U64, d).def_auto()
+        Self::new_param(ta::OVERLAP_CORRECTION_LIMIT, PyInt::new_nbytes(), d).def_auto()
     }
 
     fn new_data_remainder_limit_param() -> Self {
@@ -11568,7 +11578,7 @@ impl DocArgParam {
             "Limit by which ending {DATA} offset can be truncated if \
              its length modulo event width produces a remainder."
         );
-        Self::new_param(ta::DATA_REMAINDER_LIMIT, RsInt::U64, d).def_auto()
+        Self::new_param(ta::DATA_REMAINDER_LIMIT, PyInt::new_nbytes(), d).def_auto()
     }
 
     fn new_version_override() -> Self {

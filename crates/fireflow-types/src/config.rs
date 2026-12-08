@@ -2,6 +2,7 @@ use crate::byteord::ConfigByteOrd;
 use crate::index::MeasIndex;
 use crate::keywords::Version;
 use crate::macros::{impl_config_flag, impl_str_enum};
+use crate::offset::NBytes;
 use crate::other_width::OtherWidth;
 use crate::ranged_float::PositiveFloat;
 use crate::row_buffer_size::RowBufferSize;
@@ -1461,19 +1462,19 @@ pub struct TemporalHasOpticalKeyError {
 #[derive(Default, Clone, Copy, From, Into, FromStr)]
 #[cfg_attr(feature = "python", derive(IntoPyObject))]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-pub struct DatasetOverflowLimit(pub u64);
+pub struct DatasetOverflowLimit(pub NBytes);
 
 /// The maximum number of bytes an ending offset may be decreased to avoid overlap.
 #[derive(Default, Clone, Copy, From, Into, FromStr)]
 #[cfg_attr(feature = "python", derive(IntoPyObject))]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-pub struct OverlapCorrectionLimit(pub u64);
+pub struct OverlapCorrectionLimit(pub NBytes);
 
 /// The max length the DATA end offset may be decreased based on event width.
 #[derive(Default, Clone, Copy, From, Into, FromStr)]
 #[cfg_attr(feature = "python", derive(IntoPyObject))]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-pub struct DataRemainderLimit(pub u64);
+pub struct DataRemainderLimit(pub NBytes);
 
 /// Set of temporal optical keys.
 #[derive(Clone, Default, From, Into, new)]
@@ -2343,8 +2344,8 @@ impl HasStrategy for ReadOffsetConfig {
         self.allow_pseudoempty = true.into();
         // Allow automatic correction of off-by-one offset errors. This won't
         // always work but will likely take care of 80% of cases.
-        self.dataset_overflow_limit = 1.into();
-        self.overlap_correction_limit = 1.into();
+        self.dataset_overflow_limit = NBytes(1).into();
+        self.overlap_correction_limit = NBytes(1).into();
     }
 }
 
@@ -2440,7 +2441,7 @@ impl<ISK, RSK, PTS, DFS, RSKV, ASK, SSKV> HasStrategy
 
 impl HasStrategy for ReadDatasetConfig {
     fn with_scalpel(&mut self) {
-        self.data_remainder_limit = 1.into();
+        self.data_remainder_limit = NBytes(1).into();
         self.allow_uneven_event_width = TriFlag::True.into();
         self.allow_tot_mismatch = TriFlag::True.into();
         self.allow_missing_crc = TriFlag::True.into();

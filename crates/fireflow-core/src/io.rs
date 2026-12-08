@@ -27,7 +27,7 @@ use fireflow_types::config::{
 };
 use fireflow_types::keywords::Version;
 use fireflow_types::num::{IntExt as _, NonZeroU64Ext as _, ToUsizeExt as _, Usize64Ext as _};
-use fireflow_types::offset::{AbsoluteOffset, FileNBytes, NBytes, NonZeroNBytes, RelativeOffset};
+use fireflow_types::offset::{AbsoluteOffset, FileNBytes, NBytes, NonZeroNBytes};
 use nonempty::NESlice;
 
 use derive_more::AsRef;
@@ -272,17 +272,8 @@ impl AnyReader {
             } else {
                 None
             };
-            let hns = &ret.flat_diagnostics.header_supp;
-            let nd = hns.nextdata.map(u64::from).map(RelativeOffset);
-            dataset_offset = scanned_dataset_offset.or_else(|| {
-                let n = nd?;
-                // TODO this can probably be cleaned up by returning/computing
-                // in the output struct itself
-                (n.0 > 0).then_some(
-                    dso.checked_add_relative(n)
-                        .expect("$NEXTDATA + dataset offset should be within file length"),
-                )
-            });
+            dataset_offset = scanned_dataset_offset
+                .or_else(|| ret.flat_diagnostics.header_supp.next_dataset_abs_offset());
             if count >= skip.unwrap_or_default() {
                 outputs.push(ret);
             }
@@ -340,15 +331,8 @@ impl AnyReader {
                 this_reader = next_reader;
                 let abs_pos = ret.flat_diagnostics.header_supp.text_other_max_end_offset();
                 let scanned_dataset_offset = get_scanned!(this_reader, abs_pos);
-                let hns = ret.flat_diagnostics.header_supp;
-                let nd = hns.nextdata.map(u64::from).map(RelativeOffset);
-                dataset_offset = scanned_dataset_offset.or_else(|| {
-                    let n = nd?;
-                    (n.0 > 0).then_some(
-                        dso.checked_add_relative(n)
-                            .expect("$NEXTDATA + dataset offset should be within file length"),
-                    )
-                });
+                dataset_offset = scanned_dataset_offset
+                    .or_else(|| ret.flat_diagnostics.header_supp.next_dataset_abs_offset());
                 None
             } else {
                 let res = Self::read_std_text(this_reader, dso, start_time, conf)
@@ -363,11 +347,10 @@ impl AnyReader {
                     .text_other_max_end_offset();
                 let scanned_dataset_offset = get_scanned!(this_reader, abs_pos);
                 dataset_offset = scanned_dataset_offset.or_else(|| {
-                    let nd = u64::from(std_out.flat_diagnostics.header_supp.nextdata?);
-                    (nd > 0).then_some(
-                        dso.checked_add_relative(RelativeOffset(nd))
-                            .expect("$NEXTDATA + dataset offset should be within file length"),
-                    )
+                    std_out
+                        .flat_diagnostics
+                        .header_supp
+                        .next_dataset_abs_offset()
                 });
                 Some((ret, std_out))
             };
@@ -509,15 +492,8 @@ impl AnyReader {
                 } else {
                     None
                 };
-                let hns = ret.flat_diagnostics.header_supp;
-                let nd = hns.nextdata.map(u64::from).map(RelativeOffset);
-                dataset_offset = scanned_dataset_offset.or_else(|| {
-                    let n = nd?;
-                    (n.0 > 0).then_some(
-                        dso.checked_add_relative(n)
-                            .expect("$NEXTDATA + dataset offset should be within file length"),
-                    )
-                });
+                dataset_offset = scanned_dataset_offset
+                    .or_else(|| ret.flat_diagnostics.header_supp.next_dataset_abs_offset());
                 None
             } else {
                 let res = f0(this_reader, dso, scan_next_dataset, start_time, conf)

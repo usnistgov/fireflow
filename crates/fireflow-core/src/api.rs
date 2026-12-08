@@ -64,7 +64,7 @@ use fireflow_types::keys::raw_std::{RootKey, ToStd as _};
 use fireflow_types::keys::{AnyKey, PseudoNonStdKey, PseudoStdKey, StdKey};
 use fireflow_types::keywords::{Version, Version2_0, Version3_0, Version3_1, Version3_2};
 use fireflow_types::num::{IntExt as _, Usize64Ext as _};
-use fireflow_types::offset::{AbsoluteOffset, NBytes};
+use fireflow_types::offset::{AbsoluteOffset, NBytes, RelativeOffset};
 use fireflow_types::segment::{OffsetsFromTEXT, SupplementalTextSegmentId};
 use nonempty::{HasNELen as _, NESlice, NEStr, NEString, NEVec};
 
@@ -1489,6 +1489,16 @@ impl HeaderAndSuppOffsets {
             .final_offsets()
             .and_then(|o| o.as_nonempty())
             .map_or(hdr_max, |o| o.abs_end().max(hdr_max))
+    }
+
+    pub(crate) fn next_dataset_abs_offset(&self) -> Option<AbsoluteOffset> {
+        let n = u64::from(self.nextdata?);
+        (n > 0).then_some(
+            self.header
+                .dataset_offset
+                .checked_add_relative(RelativeOffset(n))
+                .expect("$NEXTDATA + dataset offset should be within file length"),
+        )
     }
 }
 

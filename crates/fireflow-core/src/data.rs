@@ -187,7 +187,7 @@ use thiserror::Error;
 
 use std::convert::Infallible;
 use std::fmt;
-use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufWriter, Read, Seek, Write};
 use std::iter;
 use std::marker::PhantomData;
 use std::mem;
@@ -3547,12 +3547,12 @@ pub(crate) fn read_delim_with_rows<R: Read + Seek>(
     ReadDelimWithRowsAsciiError,
     (),
 > {
-    let start_pos = offsets.abs_begin().0;
-    let end_pos = offsets.abs_end().0;
+    let start_pos = offsets.abs_begin();
+    let end_pos = offsets.abs_end();
     let nbytes = offsets.nbytes().0.nz_u64_to_nz_usize();
     match reader {
         AnyReader_::Buffered(r) => {
-            io_to_log!(r.seek(SeekFrom::Start(start_pos)));
+            io_to_log!(start_pos.seek_from(r));
             #[allow(
                 clippy::unbuffered_bytes,
                 reason = "rare use case, efficiency not a concern"
@@ -3560,9 +3560,7 @@ pub(crate) fn read_delim_with_rows<R: Read + Seek>(
             read_delim_with_rows_from_iter(ranges, r.bytes().take(nbytes.get()), nbytes, tot, flag)
         }
         AnyReader_::Mmap(r) => {
-            let p0 = start_pos.to_usize();
-            let p1 = end_pos.to_usize();
-            let bytes = r[p0..p1].iter().copied().map(Ok);
+            let bytes = start_pos.slice_to(end_pos, r).iter().copied().map(Ok);
             read_delim_with_rows_from_iter(ranges, bytes, nbytes, tot, flag)
         }
     }
@@ -4351,7 +4349,6 @@ pub(crate) fn read_mixed_df<R: Read + Seek>(
     let get_width = |r: &MixedRange| match r {
         MixedRange::Ascii(x) => NonZeroUsize::from(NonZeroU8::from(x.chars())),
         MixedRange::Uint(x) => NonZeroUsize::from(NonZeroU8::from(x.bytes())),
-        // TODO use constant for these
         MixedRange::F32(_) => NonZeroUsize::new(4).unwrap(),
         MixedRange::F64(_) => NonZeroUsize::new(8).unwrap(),
     };
@@ -4631,7 +4628,6 @@ pub(crate) fn write_mixed_df<W: Write>(
     endian: Endian,
     buffer_nbytes: RowBufferSize,
 ) -> io::Result<()> {
-    // TODO not DRY
     let get_width = |c: &MixedSeries| match c {
         AnyDatatype::Ascii(x) => NonZeroUsize::from(NonZeroU8::from(x.column_schema().chars())),
         AnyDatatype::Uint(x) => NonZeroUsize::from(NonZeroU8::from(x.bytes())),

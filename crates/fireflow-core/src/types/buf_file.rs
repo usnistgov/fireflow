@@ -106,10 +106,6 @@ impl BufFileReader {
     pub(crate) fn read_exact_owned(&mut self, n: NBytes) -> io::Result<Vec<u8>> {
         read_exact_owned(self, n)
     }
-
-    pub(crate) fn read_to_end_checked(&mut self, n: NBytes, buf: &mut Vec<u8>) -> io::Result<()> {
-        read_to_end_checked(self, n, buf)
-    }
 }
 
 #[cfg(test)]

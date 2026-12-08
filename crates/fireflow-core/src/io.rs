@@ -40,7 +40,7 @@ use memmap2::MmapMut;
 
 use std::borrow::Cow;
 use std::fs::File;
-use std::io::{self, Read as _, Seek, SeekFrom};
+use std::io::{self, Read as _, Seek};
 #[cfg(test)]
 use std::io::{Cursor, Write as _};
 use std::num::NonZeroUsize;
@@ -562,15 +562,24 @@ impl AnyReader {
 
     pub(crate) fn read_bytes(
         &mut self,
-        start_pos: AbsoluteOffset,
+        pos: AbsoluteOffset,
         nbytes: NBytes,
     ) -> io::Result<Cow<'_, [u8]>> {
         self.at_range_(
-            start_pos,
+            pos,
             nbytes,
             |r| r.read_exact_owned(nbytes).map(Cow::Owned),
             |bytes| Ok(Cow::Borrowed(bytes)),
         )
+    }
+
+    pub(crate) fn read_ne_bytes(
+        &mut self,
+        pos: AbsoluteOffset,
+        nbytes: NonZeroNBytes,
+    ) -> io::Result<Cow<'_, NESlice<u8>>> {
+        self.read_bytes(pos, nbytes.to_monoid())
+            .map(|ret| NESlice::try_from_cow_slice(ret).unwrap())
     }
 
     pub(crate) fn read_bytes_checked<'a>(
@@ -713,7 +722,7 @@ impl<R> AnyReader_<R> {
         self.with(
             inputs,
             |r, inputs_| {
-                r.seek(SeekFrom::Start(pos.0))?;
+                pos.seek_from(r)?;
                 Ok(fbuf(r, inputs_)?)
             },
             |r, inputs_| {
@@ -758,7 +767,7 @@ impl<R> AnyReader_<R> {
         self.with(
             inputs,
             |r, inputs_| {
-                r.seek(SeekFrom::Start(start_pos.0))?;
+                start_pos.seek_from(r)?;
                 Ok(fbuf(r, nbytes, inputs_)?)
             },
             |r, inputs_| {

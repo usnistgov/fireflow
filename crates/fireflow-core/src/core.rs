@@ -133,7 +133,7 @@ use fireflow_types::keys::{PseudoStdKey, StdKey};
 use fireflow_types::keywords::{
     HasVersion, OpticalFeature, Version, Version2_0, Version3_0, Version3_1, Version3_2,
 };
-use fireflow_types::num::{ToUsizeExt as _, Usize64Ext as _};
+use fireflow_types::num::Usize64Ext as _;
 use fireflow_types::offset::{
     AbsoluteOffset, AddNBytes as _, NBytes, NonZeroNBytes, SubNBytes as _,
 };
@@ -155,7 +155,7 @@ use thiserror::Error;
 use std::borrow::Cow;
 use std::convert::{AsRef, Infallible};
 use std::fmt;
-use std::io::{self, BufWriter, Seek as _, Write};
+use std::io::{self, BufWriter, Write};
 use std::iter::{empty, once};
 use std::mem;
 use std::num::NonZeroUsize;
@@ -7597,7 +7597,6 @@ impl IntraSegmentDarkBytes {
             };
         }
         let mut ret = vec![];
-        let mut buf = vec![];
         let pairs = [
             go!(ptext, FlankingSegmentName::PrimaryText),
             go!(data, FlankingSegmentName::Data),
@@ -7614,35 +7613,22 @@ impl IntraSegmentDarkBytes {
         .sorted_by_key(|(b, _, _)| *b)
         .tuple_windows();
         for ((_, end0, n0), (start1, _, n1)) in pairs {
-            // TODO could use NonZeroNBytes here to clean this up
-            let nbytes = start1
+            if let Some(nbytes) = start1
                 .checked_diff(end0)
-                .expect("offsets should not overlap");
-            if nbytes.is_empty() {
-                continue;
+                .expect("offsets should not overlap")
+                .to_semigroup()
+            {
+                let bytes = reader.inner_mut().read_ne_bytes(end0, nbytes)?;
+                let dark_bytes = DarkBytes::from_ne_bytes(bytes);
+                let dark = Self {
+                    prev: n0,
+                    next: n1,
+                    begin: end0,
+                    end: start1,
+                    bytes: dark_bytes,
+                };
+                ret.push(dark);
             }
-            let bytes = match reader.inner_mut() {
-                AnyReader::Buffered(r) => {
-                    r.seek(io::SeekFrom::Start(end0.0))?;
-                    r.read_to_end_checked(nbytes, &mut buf)?;
-                    &buf[..]
-                }
-                AnyReader::Mmap(r) => {
-                    let p0 = end0.0.to_usize();
-                    let p1 = p0 + nbytes.0.to_usize();
-                    &r[p0..p1]
-                }
-            };
-            let dark_bytes = DarkBytes::try_from_bytes(Cow::Borrowed(bytes)).unwrap();
-            let dark = Self {
-                prev: n0,
-                next: n1,
-                begin: end0,
-                end: start1,
-                bytes: dark_bytes,
-            };
-            ret.push(dark);
-            buf.clear();
         }
         Ok(ret)
     }

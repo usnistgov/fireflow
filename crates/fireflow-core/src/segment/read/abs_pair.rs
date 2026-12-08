@@ -3,12 +3,11 @@ use crate::types::buf_file::read_exact_owned;
 use crate::types::byte_offsets::{NESegmentOffsetPair, SegmentOffsetPair};
 use crate::types::read_state::DatasetOffset;
 
-use fireflow_types::num::ToUsizeExt as _;
 use fireflow_types::offset::{AbsoluteOffset, NBytes, NonZeroNBytes, RelativeOffset};
 
 use memmap2::Mmap;
 
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek};
 
 #[cfg(feature = "serde")]
 use serde::Serialize;
@@ -147,7 +146,7 @@ impl AbsoluteNEOffsetPair {
     where
         R: Read + Seek,
     {
-        reader.seek(SeekFrom::Start(self.abs_begin_inner().0))?;
+        self.abs_begin_inner().seek_from(reader)?;
         // This will emit an IO error if the segment runs off the end of the
         // file. IO errors are not exactly pretty for the user, so this should
         // be checked elsewhere to give the user a more instructive message
@@ -162,9 +161,7 @@ impl AbsoluteNEOffsetPair {
         // If the segment boundaries are outside the length of a valid memory
         // map then this is a code bug since we didn't truncate/validate the
         // offsets properly.
-        let absolute_begin = self.abs_begin_inner().0.to_usize();
-        let absolute_end = self.abs_end_inner().0.to_usize();
-        &mmap[absolute_begin..absolute_end]
+        self.abs_begin_inner().slice_to(self.abs_end_inner(), mmap)
     }
 
     /// Subtract n bytes off the end of this offset pair.

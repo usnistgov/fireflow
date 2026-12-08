@@ -1,8 +1,10 @@
 use crate::num::ToUsizeExt as _;
 
 use derive_more::{Add, Display, From, FromStr, Into, Sub, Sum};
+use nonempty::NESlice;
 use num_derive::Zero;
 
+use std::io;
 use std::num::NonZeroU64;
 
 #[cfg(feature = "serde")]
@@ -200,10 +202,18 @@ impl AbsoluteOffset {
         Some(&xs[p0..p1])
     }
 
+    pub fn slice_nz_n<'a, T>(&self, nbytes: NonZeroNBytes, xs: &'a [T]) -> Option<&'a NESlice<T>> {
+        Some(NESlice::try_from_slice(self.slice_n(nbytes.to_monoid(), xs)?).unwrap())
+    }
+
     pub fn slice_to<'a, T>(&self, end: Self, xs: &'a [T]) -> &'a [T] {
         let p0 = self.0.to_usize();
         let p1 = end.0.to_usize();
         &xs[p0..p1]
+    }
+
+    pub fn seek_from<R: io::Seek>(&self, r: &mut R) -> io::Result<u64> {
+        r.seek(io::SeekFrom::Start(self.0))
     }
 
     #[must_use]

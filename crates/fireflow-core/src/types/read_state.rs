@@ -18,7 +18,7 @@ use derive_more::{Display, From};
 use derive_new::new;
 use thiserror::Error;
 
-use std::io::{self, Read as _, Seek as _, Write as _};
+use std::io::{self, Read as _, Write as _};
 use std::time::{Duration, Instant};
 
 use super::byte_offsets::DatasetOffsetPair;
@@ -325,34 +325,21 @@ impl TEXTReader {
             .checked_diff(crc_begin)
             .expect("CRC begin offset should be within dataset boundaries");
         let to_read = remaining.min(CRC_LEN.into());
-        let buf = match &mut self.inner {
-            AnyReader::Buffered(r) => {
-                r.seek(io::SeekFrom::Start(crc_begin.0))?;
-                let mut buf = vec![];
-                r.take(to_read.0).read_to_end(&mut buf)?;
-                buf
-            }
-            AnyReader::Mmap(r) => crc_begin
-                .slice_n(to_read, r)
-                .expect(
-                    "CRC start + bytes to read should be less than file \
-                     length and should also be a valid u64",
-                )
-                .to_vec(),
-        };
-        if buf.len() == usize::from(CRC_LEN) {
+        let bytes = self.inner.read_bytes(crc_begin, to_read)?;
+        if bytes.len() == usize::from(CRC_LEN) {
             // NOTE the CRC has 8 digits but must parse to a 16-bit number. It
             // isn't clear why the CRC isn't just 5 bytes, since the max u16 is
             // ~64k.
-            let ret = str::from_utf8(&buf)
+            let ret = str::from_utf8(&bytes)
                 .ok()
                 .and_then(|s| s.parse::<u16>().ok())
-                .map_or(CRCOutput::Invalid(StringOrBytes::from(buf)), |crc| {
-                    CRCOutput::Valid(crc)
-                });
+                .map_or_else(
+                    || CRCOutput::Invalid(StringOrBytes::from(bytes.into_owned())),
+                    CRCOutput::Valid,
+                );
             Ok(ret)
         } else {
-            Ok(CRCOutput::Invalid(StringOrBytes::from(buf)))
+            Ok(CRCOutput::Invalid(StringOrBytes::from(bytes.into_owned())))
         }
     }
 
@@ -364,7 +351,7 @@ impl TEXTReader {
                 let nbytes = crc_begin
                     .checked_diff(dataset_abs_begin)
                     .expect("CRC begin offset should be after the beginning of the dataset");
-                r.seek(io::SeekFrom::Start(dataset_abs_begin.0))?;
+                dataset_abs_begin.seek_from(r)?;
                 io::copy(&mut r.take(nbytes.0), &mut digest)?;
             }
             AnyReader::Mmap(r) => {

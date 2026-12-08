@@ -4,6 +4,7 @@ use super::KeyedOffsets;
 use crate::text::keyword_enum::{Keyword0FromValue as _, OffsetKeyword, SplitKeyword};
 use crate::types::ascii_uint::{UintSpacePad8, UintZeroPad20};
 
+use fireflow_types::offset::NBytes;
 use fireflow_types::segment::{
     AnalysisSegmentId, DataSegmentId, OffsetsFromHeader, OffsetsFromTEXT, OtherSegmentId,
     PrimaryTextSegmentId, SupplementalTextSegmentId,
@@ -69,30 +70,30 @@ impl<I, S, T> OffsetsToWrite<I, S, T> {
         (!self.is_empty()).then(|| self.end.into() + 1)
     }
 
-    pub fn try_new_with_len(begin: u64, length: u64) -> Result<Self, <u64 as TryInto<T>>::Error>
+    pub fn try_new_with_len(begin: u64, length: NBytes) -> Result<Self, <u64 as TryInto<T>>::Error>
     where
         u64: TryInto<T>,
         T: Zero,
     {
-        if length == 0 {
+        if length.is_empty() {
             Ok(Self::default())
         } else {
             Ok(Self::new(
                 begin.try_into()?,
-                (begin + length - 1).try_into()?,
+                (begin + length.0 - 1).try_into()?,
             ))
         }
     }
 
-    pub fn new_with_len(begin: u64, length: u64) -> Self
+    pub fn new_with_len(begin: u64, length: NBytes) -> Self
     where
         u64: Into<T>,
         T: Zero,
     {
-        if length == 0 {
+        if length.is_empty() {
             Self::default()
         } else {
-            Self::new(begin.into(), (begin + length - 1).into())
+            Self::new(begin.into(), (begin + length.0 - 1).into())
         }
     }
 }

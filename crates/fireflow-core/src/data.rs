@@ -2687,22 +2687,22 @@ impl<C, I, L, M, const ORD: bool> LayoutHeight
 /// A layout which has a size in bytes.
 #[delegatable_trait]
 pub trait LayoutSize: Sized {
-    fn nbytes(&self) -> u64;
+    fn nbytes(&self) -> NBytes;
 }
 
 impl<C, I, L, M, const ORD: bool> LayoutSize for Layout<DataFrame<C>, DataFrameFamily, I, L, M, ORD>
 where
     C: ColumnIsFixed,
 {
-    fn nbytes(&self) -> u64 {
-        self.event_width().to_u64().mul_yolo(&self.nrows().to_u64())
+    fn nbytes(&self) -> NBytes {
+        NBytes(self.event_width().to_u64().mul_yolo(&self.nrows().to_u64()))
     }
 }
 
 impl<I, L, M, const ORD: bool> LayoutSize
     for Layout<DataFrame<NativeSeries<DelimAsciiRange>>, DataFrameFamily, I, L, M, ORD>
 {
-    fn nbytes(&self) -> u64 {
+    fn nbytes(&self) -> NBytes {
         let n = self.nrows().to_u64().mul_yolo(&self.width().to_u64());
         if let Some(ndelim) = n.checked_sub(1) {
             let go = |col: &NativeSeries<DelimAsciiRange>| -> u64 {
@@ -2712,9 +2712,9 @@ impl<I, L, M, const ORD: bool> LayoutSize
                     .sum()
             };
             let ndigits: u64 = self.container.as_ref().iter().map(go).sum();
-            ndigits.add_yolo(&ndelim)
+            NBytes(ndigits.add_yolo(&ndelim))
         } else {
-            0
+            NBytes(0)
         }
     }
 }

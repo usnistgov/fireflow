@@ -548,7 +548,7 @@ impl<T> HeaderKeywordsToWrite<T> {
             Escaped::new(delim, &y).write_str(&mut text);
         }
 
-        let text_len: u64 = text.len().get().to_u64() + NEXTDATA_LEN;
+        let text_len = NBytes(text.len().get().to_u64() + NEXTDATA_LEN);
         let text_seg = PrimaryTextOffsetsToWrite::try_new_with_len(text_begin, text_len)?;
 
         let other_begin = text_seg.try_next_byte().map_or(text_begin, u64::from);
@@ -627,11 +627,11 @@ impl<T> HeaderKeywordsToWrite<T> {
         // Primary TEXT with optional and required keywords is the sum of both
         // these buffers MINUS ONE because the optional keyword buffer includes
         // an initial delimiter.
-        let req_text_len = req_text.len().get().to_u64() + OFFSETS_LEN_3_0;
-        let supp_text_len = opt_text.len().get().to_u64();
-        let all_text_len = req_text_len + supp_text_len - 1;
+        let req_text_len = NBytes(req_text.len().get().to_u64() + OFFSETS_LEN_3_0);
+        let supp_text_len = NBytes(opt_text.len().get().to_u64());
+        let all_text_len = NBytes(req_text_len.0 + supp_text_len.0 - 1);
 
-        let make_text_seg = |len| -> Result<_, WriteTEXTHeaderError> {
+        let make_text_seg = |len: NBytes| -> Result<_, WriteTEXTHeaderError> {
             let seg = PrimaryTextOffsetsToWrite::try_new_with_len(prim_text_begin, len)?;
             let other_begin = seg.try_next_byte().map_or(prim_text_begin, u64::from);
             Ok((seg, other_begin))
@@ -652,7 +652,7 @@ impl<T> HeaderKeywordsToWrite<T> {
                 // req + opt is too big, and req is small enough, which means
                 // opt must have something in it
                 assert!(
-                    supp_text_len > 1,
+                    supp_text_len.0 > 1,
                     "supp TEXT should have at least one key/val pair"
                 );
                 let supp_text_seg =
@@ -739,7 +739,7 @@ impl<T> HeaderKeywordsToWrite<T> {
     #[allow(clippy::type_complexity)]
     fn other_segments(
         begin: u64,
-        other_lens: &[u64],
+        other_lens: &[NBytes],
     ) -> Result<(Vec<OtherOffsetsToWrite<T>>, u64), <u64 as TryInto<T>>::Error>
     where
         u64: TryInto<T>,
@@ -747,9 +747,9 @@ impl<T> HeaderKeywordsToWrite<T> {
     {
         let ret = other_lens
             .iter()
-            .scan(begin, |b, &length| {
-                let s = OtherOffsetsToWrite::try_new_with_len(*b, length);
-                *b += length;
+            .scan(begin, |b: &mut u64, length: &NBytes| {
+                let s = OtherOffsetsToWrite::try_new_with_len(*b, *length);
+                *b += length.0;
                 Some(s)
             })
             .collect::<Result<Vec<_>, _>>()?;

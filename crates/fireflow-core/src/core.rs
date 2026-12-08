@@ -1057,8 +1057,8 @@ pub struct ParseTableDelimError;
 pub(crate) struct WriteHeaderAndTextConfig<'a> {
     pub(crate) delim: TEXTDelim,
     pub(crate) tot: Tot,
-    pub(crate) data_len: u64,
-    pub(crate) analysis_len: u64,
+    pub(crate) data_len: NBytes,
+    pub(crate) analysis_len: NBytes,
     pub(crate) other_segs: &'a [Other],
     pub(crate) has_nextdata: AppendableFlag,
     pub(crate) fil: Option<NEString>,
@@ -1069,16 +1069,19 @@ impl WriteHeaderAndTextConfig<'_> {
         Self {
             delim,
             tot: Tot(0),
-            data_len: 0,
-            analysis_len: 0,
+            data_len: NBytes(0),
+            analysis_len: NBytes(0),
             other_segs: &[],
             has_nextdata,
             fil,
         }
     }
 
-    pub(crate) fn other_lens(&self) -> Vec<u64> {
-        self.other_segs.iter().map(|s| s.0.len().to_u64()).collect()
+    pub(crate) fn other_lens(&self) -> Vec<NBytes> {
+        self.other_segs
+            .iter()
+            .map(|s| NBytes(s.0.len().to_u64()))
+            .collect()
     }
 }
 
@@ -6551,7 +6554,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         let df = self.meas.data();
         let delim = conf.text.delim;
         let tot = Tot(df.nrows());
-        let analysis_len = self.analysis.0.len().to_u64();
+        let analysis_len = NBytes(self.analysis.0.len().to_u64());
         let other_segs = &self.others.0[..];
         let mut digest = WriteFCSDigest::new(conf.text.compute_crc, V::as_version());
 

@@ -236,6 +236,11 @@ impl NBytes {
 
 impl NonZeroNBytes {
     #[must_use]
+    pub fn new(x: u64) -> Option<Self> {
+        Some(Self(NonZeroU64::new(x)?))
+    }
+
+    #[must_use]
     pub fn to_monoid(self) -> NBytes {
         NBytes(self.0.get())
     }

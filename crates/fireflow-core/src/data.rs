@@ -167,7 +167,7 @@ use fireflow_types::config::{
 use fireflow_types::index::MeasIndex;
 use fireflow_types::keys::raw_std::{MeasKeyId, ToStd as _};
 use fireflow_types::num::{IntExt as _, NonZeroU64Ext as _, ToUsizeExt as _, Usize64Ext as _};
-use fireflow_types::offset::NonZeroNBytes;
+use fireflow_types::offset::{NBytes, NonZeroNBytes};
 use fireflow_types::row_buffer_size::RowBufferSize;
 use fireflow_types::segment::DataSegmentId;
 use nonempty::{DisplayableNE as _, IntoIteratorExt as _, NESlice, NEVec, NonEmptyIterator as _};
@@ -191,7 +191,7 @@ use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::iter;
 use std::marker::PhantomData;
 use std::mem;
-use std::num::{NonZeroU8, NonZeroU64, NonZeroUsize};
+use std::num::{NonZeroU8, NonZeroUsize};
 use std::ops::{BitAndAssign, Shr};
 use std::time::{Duration, Instant};
 
@@ -810,8 +810,8 @@ pub struct DataSchemaDiagnostics {
 /// Diagnostic output from reading DATA segment
 #[derive(new, Default, Debug)]
 pub(crate) struct PreEventsDiagnostics {
-    pub(crate) event_width: Option<NonZeroU64>,
-    pub(crate) event_data_remainder: Option<u64>,
+    pub(crate) event_width: Option<NonZeroNBytes>,
+    pub(crate) event_data_remainder: Option<NBytes>,
     pub(crate) tot_event_mismatch: Option<bool>,
 }
 
@@ -1172,9 +1172,9 @@ pub enum EventWidthError {
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 pub struct UnevenEventWidthError {
-    event_width: NonZeroU64,
+    event_width: NonZeroNBytes,
     nbytes: NonZeroNBytes,
-    remainder: u64,
+    remainder: NBytes,
 }
 
 /// Error when fixed layout is empty which precludes computing event number.
@@ -1853,8 +1853,8 @@ pub struct ScaleColumnDatatypeMismatchError {
 #[derive(new)]
 struct ComputedRowsResult {
     total_events: u64,
-    event_width: NonZeroU64,
-    remainder: u64,
+    event_width: NonZeroNBytes,
+    remainder: NBytes,
     new_offsets: Option<NonEmptyOffsets<DataSegmentId, OffsetsFromAnywhere>>,
 }
 
@@ -9387,16 +9387,16 @@ impl<C, F, I, L, M, const ORD: bool> Layout<C, F, I, L, M, ORD> {
         L: Clone,
     {
         let n = offsets.nbytes();
-        if let Some(nzw) = NonZeroU64::new(self.event_width().to_u64()) {
+        if let Some(nzw) = NonZeroNBytes::new(self.event_width().to_u64()) {
             let limit = conf.data_remainder_limit;
-            let total_events = n.0.get() / nzw;
-            let remainder = n.0.get() % nzw;
+            let total_events = n.0.get() / nzw.0;
+            let remainder = NBytes(n.0.get() % nzw.0);
             let make_out =
                 |new_offsets| ComputedRowsResult::new(total_events, nzw, remainder, new_offsets);
             // If within remainder limit, truncate offset and return without
             // error
-            if let Some(nzr) = NonZeroU64::new(remainder) {
-                match offsets.truncate(NonZeroNBytes(nzr), limit.0) {
+            if let Some(nzr) = remainder.to_semigroup() {
+                match offsets.truncate(nzr, limit.0) {
                     // TODO what to do with this?
                     TruncateResult::Empty(_) => LogResult::new_ok(make_out(None)),
                     TruncateResult::NonEmpty {

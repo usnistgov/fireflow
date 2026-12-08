@@ -158,7 +158,7 @@ use std::fmt;
 use std::io::{self, BufWriter, Seek as _, Write};
 use std::iter::{empty, once};
 use std::mem;
-use std::num::{NonZeroU64, NonZeroUsize};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -850,14 +850,14 @@ pub struct StdDatasetFromKwsOutput {
 #[allow(clippy::too_many_arguments)]
 pub struct DatasetDiagnostics {
     /// The width of one event in bytes (if not ASCII delimited and non-zero).
-    pub event_width: Option<NonZeroU64>,
+    pub event_width: Option<NonZeroNBytes>,
 
     /// The remainder after dividing length of DATA by event width.
     ///
     /// For well-formed files, this should be zero.
     ///
     /// Will be [`Option::None`] for delimited ASCII layouts.
-    pub event_data_remainder: Option<u64>,
+    pub event_data_remainder: Option<NBytes>,
 
     /// `true` if $TOT does not match the number of events computed via event width.
     ///

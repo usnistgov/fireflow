@@ -92,6 +92,14 @@ pub trait FCSRepr {
         usize::from(u8::from(Self::FILE_BYTES))
     }
 
+    // CONVENTION: Use wrapping add here instead of checked add for speed. In
+    // reality, these should never wrap unless we hit 4GiB (32-bit, currently
+    // forbidden) or 16EiB (64-bit, good luck). Even if this wraps, it will
+    // trigger a panic since the range will flip. This only matters for
+    // mixed-width data schema since everything else uses the much faster matrix
+    // loops. The non-matrix loops are inherently slower since they have
+    // branching.
+
     #[must_use]
     fn from_be_slice(src: &[u8], index: usize) -> Self
     where
@@ -100,7 +108,7 @@ pub trait FCSRepr {
     {
         let n = Self::file_len();
         let mut buf = Self::FileBuf::default();
-        let tmp = &src[index..index + n];
+        let tmp = &src[index..index.wrapping_add(n)];
         buf.as_mut().copy_from_slice(tmp);
         Self::from_be_bytes(&buf)
     }
@@ -113,7 +121,7 @@ pub trait FCSRepr {
     {
         let n = Self::file_len();
         let mut buf = Self::FileBuf::default();
-        let tmp = &src[index..index + n];
+        let tmp = &src[index..index.wrapping_add(n)];
         buf.as_mut().copy_from_slice(tmp);
         Self::from_le_bytes(&buf)
     }
@@ -125,7 +133,7 @@ pub trait FCSRepr {
     {
         let tmp = self.to_be_bytes();
         let n = Self::file_len();
-        dst[index..index + n].copy_from_slice(tmp.as_ref());
+        dst[index..index.wrapping_add(n)].copy_from_slice(tmp.as_ref());
     }
 
     fn to_le_slice(&self, dst: &mut [u8], index: usize)
@@ -135,7 +143,7 @@ pub trait FCSRepr {
     {
         let tmp = self.to_le_bytes();
         let n = Self::file_len();
-        dst[index..index + n].copy_from_slice(tmp.as_ref());
+        dst[index..index.wrapping_add(n)].copy_from_slice(tmp.as_ref());
     }
 
     /// Flip bytes from wonky file order to little-endian

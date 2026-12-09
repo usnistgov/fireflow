@@ -7867,11 +7867,11 @@ where
         for i in indices {
             let mut new = key.increment(n);
             while counts.contains_key(&new) {
-                n += 1;
+                n = n.checked_add(1).expect("this is bounded by number of keys");
                 new = key.increment(n);
             }
             replacements.push((*i, new));
-            n += 1;
+            n = n.checked_add(1).expect("this is bounded by number of keys");
         }
     }
 
@@ -8060,7 +8060,9 @@ mod serialize {
                         };
                         w.write_all(&bytes[start..end])?;
                         w.write_all(&[b'\\', delim])?;
-                        start = end + 1;
+                        start = end
+                            .checked_add(1)
+                            .expect("this will never exceed input length");
                     }
 
                     w.write_all(&bytes[start..])?;
@@ -8082,7 +8084,9 @@ mod serialize {
                         } else {
                             w.write_all(b"\\n")?;
                         }
-                        start = end + 1;
+                        start = end
+                            .checked_add(1)
+                            .expect("this will never exceed input length");
                     }
 
                     #[cfg(not(windows))]
@@ -8093,7 +8097,9 @@ mod serialize {
                         } else {
                             w.write_all(b"\\n")?;
                         }
-                        start = end + 1;
+                        start = end
+                            .checked_add(1)
+                            .expect("this will never exceed input length");
                     }
 
                     w.write_all(&bytes[start..])?;
@@ -8119,7 +8125,9 @@ mod serialize {
                         for end in memchr_iter(b'"', bytes) {
                             w.write_all(&bytes[start..end])?;
                             w.write_all(b"\"\"")?;
-                            start = end + 1;
+                            start = end
+                                .checked_add(1)
+                                .expect("this will never exceed input length");
                         }
                         w.write_all(&bytes[start..])?;
                         w.write_all(b"\"")?;

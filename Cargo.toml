@@ -171,11 +171,13 @@ string_lit_as_bytes = "warn"
 string_slice = "warn"
 tests_outside_test_module = "warn"
 undocumented_unsafe_blocks = "warn"
+unnecessary_rest_pattern = "warn"
 unused_result_ok = "warn"
 
 # TODO these should probably be fixed and may indicate unhandled errors
 # let_underscore_must_use = "warn"
 # let_underscore_untyped = "warn"
+# rest_pattern_accessible_field = "warn"
 
 # TODO make public API more explicit which will justify these
 # exhaustive_enums = "warn"
@@ -184,6 +186,9 @@ unused_result_ok = "warn"
 
 # TODO this should be restricted but currently gives a FP for ambassador
 # pub_use = "warn"
+
+# TODO maybe check this, modules are used throughout to enforce type validation
+# inline_modules = "warn"
 
 # Potential mistakes which make be correct but may impact performance
 collection_is_never_read = "warn" # find potentially unused data
@@ -254,6 +259,7 @@ renamed_function_params = "warn"
 
 # Enforce arbitrary style choices
 decimal_literal_representation = "warn" # use hex for large binary numbers
+pointer_format = "warn"                 # disallow pointer address printing
 pub_without_shorthand = "warn"          # be consistent with "pub(crate)"
 semicolon_inside_block = "warn"         # be consistent with semicolons
 shadow_reuse = "warn"                   # shadowing is icky and confusing

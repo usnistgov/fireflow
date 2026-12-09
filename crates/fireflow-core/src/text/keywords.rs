@@ -2576,6 +2576,10 @@ impl TextRange {
             reason = "false positive, BigDecimal overflow limit \
                       is not fixed and only limited by memory"
         )]
+        // TODO fix pathological case where input is something like 1e100000000
+        // which is actually a small number internally because it stores a 1 and
+        // a 100000000 to encode the decimal shift. However, subtracting 1 will
+        // produce a 9999....(very big) which will crash.
         let (x, y) = (self - Self::from(1_u8)).into_uint_inner();
         (BitmaskValue(x), y)
     }

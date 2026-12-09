@@ -525,7 +525,8 @@ impl FinalHeaderOffsets {
         let mut fixed = vec![];
         let plen = pairs.len().saturating_sub(1);
         for (i, p) in pairs.into_iter().enumerate().take(plen) {
-            let mut ts = tmp[i + 1..].iter().copied().peekable();
+            let tail = tmp[i..].split_first().map(|x| x.1);
+            let mut ts = tail.iter().copied().flatten().peekable();
             let exceeded = peekable_map_while(ts.by_ref(), |(begin, named)| {
                 let n = p.exceeds_limit(*begin, limit.0)?;
                 let overlap = OffsetsOverlap::new(p.as_named1(), *named, n);
@@ -534,7 +535,7 @@ impl FinalHeaderOffsets {
             errors.extend(exceeded);
             if let Some(res) = ts
                 .next()
-                .and_then(|(_, named)| p.tail_overlap_pair_and_truncate(&named, limit.0))
+                .and_then(|(_, named)| p.tail_overlap_pair_and_truncate(named, limit.0))
             {
                 assert!(res.truncated, "final offset should be truncatable");
                 fixed.push(res.overlap);

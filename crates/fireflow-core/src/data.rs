@@ -10640,7 +10640,7 @@ mod tests {
                 allow_tot_mismatch : allow_tot_mismatch.into(),
                 ..Default::default()
             };
-            let tot = Identity(Tot(data.len() + 1));
+            let tot = Identity(Tot(data.len().checked_add(1).unwrap()));
             let res = read_df_bytes(&schema, data, tot, mmap, &conf);
             assert!(res.as_ref().is_none());
         }

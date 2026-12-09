@@ -2423,7 +2423,7 @@ mod test {
         fn n_center_and_noncenter(len: usize)
             (include_center in any::<bool>()) -> (usize, usize) {
             if include_center && len > 0 {
-                (1, len - 1)
+                (1, len.checked_sub(1).unwrap())
             } else {
                 (0, len)
             }

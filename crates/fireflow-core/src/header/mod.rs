@@ -825,7 +825,7 @@ const OFFSETS_LEN_3_0: u64 = DATA_LEN + ANALYSIS_LEN + STEXT_LEN + NEXTDATA_LEN;
 /// Assume key does not have '$' on the front, so add 1.
 #[allow(clippy::as_conversions)]
 const fn std_key_len(s: RootKey) -> u64 {
-    (s.as_ne_str().len().get() + 1) as u64
+    s.as_ne_str().len().get().checked_add(1).unwrap() as u64
 }
 
 fn fil_to_kw(f: &NEString) -> OptKeyword<'_> {

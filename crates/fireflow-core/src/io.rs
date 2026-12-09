@@ -864,10 +864,16 @@ where
             file_offset.0.add_asn_yolo(&1);
         }
         let mut tmp = [0_u8; OVERLAP_SIZE];
-        tmp.copy_from_slice(&buf[buf.len() - OVERLAP_SIZE..]);
+        let end = buf
+            .len()
+            .checked_sub(OVERLAP_SIZE)
+            .expect("BOUNDARY_MATCH_SIZE > OVERLAP_SIZE");
+        tmp.copy_from_slice(&buf[end..]);
         buf.clear();
         buf.extend(tmp);
-        let overlap_nbytes = BUF_SIZE - OVERLAP_SIZE.to_u64();
+        let overlap_nbytes = BUF_SIZE
+            .checked_sub(OVERLAP_SIZE.to_u64())
+            .expect("BUF_SIZE > OVERLAP_SIZE");
         reader.take(overlap_nbytes).read_to_end(&mut buf)?;
     }
     Ok(())
@@ -885,13 +891,13 @@ pub(crate) fn scan_dataset_boundaries_mmap(reader: &Mmap) -> Vec<(Version, Datas
 }
 
 /// Given starting position, find position of next FCS dataset (if it exists).
-pub(crate) fn next_dataset_boundary_mmap(
-    reader: &Mmap,
-    file_offset: usize,
-) -> Option<DatasetOffset> {
-    for (i, w) in reader.as_ref()[file_offset..].array_windows().enumerate() {
+pub(crate) fn next_dataset_boundary_mmap(reader: &Mmap, pos: usize) -> Option<DatasetOffset> {
+    for (i, w) in reader.as_ref()[pos..].array_windows().enumerate() {
         if match_bytes_version(w).is_some() {
-            let o = (file_offset + i).to_u64();
+            let o = pos
+                .checked_add(i)
+                .expect("position + index is bounded by input slice")
+                .to_u64();
             return Some(AbsoluteOffset(o));
         }
     }

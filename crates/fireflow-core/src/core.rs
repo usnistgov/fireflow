@@ -4115,12 +4115,10 @@ where
     ) -> Result<Nextdata, ImpureError<WriteTEXTHeaderError>>
     where
         L: LayoutKeywords + LayoutOptMeasKeywords,
-        T: TryFrom<u64, Error = Uint8DigitOverflowError>
-            + Copy
-            + Zero
-            + fmt::Display
-            + HeaderString
-            + Into<u64>,
+        T: Copy + Zero + fmt::Display + HeaderString + Into<u64>,
+        u64: TryInto<T>,
+        <u64 as TryInto<T>>::Error: Default,
+        WriteTEXTHeaderError: From<<u64 as TryInto<T>>::Error>,
     {
         let conf = WriteHeaderAndTextConfig::new_nodata(delim, has_nextdata, fil);
         let mut digest = WriteFCSDigest::new(compute_crc, V::as_version());
@@ -4137,12 +4135,10 @@ where
     ) -> Result<Nextdata, ImpureError<WriteTEXTHeaderError>>
     where
         L: LayoutKeywords + LayoutOptMeasKeywords,
-        T: TryFrom<u64, Error = Uint8DigitOverflowError>
-            + Copy
-            + Zero
-            + fmt::Display
-            + HeaderString
-            + Into<u64>,
+        T: Copy + Zero + fmt::Display + HeaderString + Into<u64>,
+        u64: TryInto<T>,
+        <u64 as TryInto<T>>::Error: Default,
+        WriteTEXTHeaderError: From<<u64 as TryInto<T>>::Error>,
     {
         let hdr_kws: HeaderKeywordsToWrite<T> = self
             .header_and_flat_keywords(conf)
@@ -5393,7 +5389,10 @@ where
     ) -> Result<HeaderKeywordsToWrite<T>, WriteTEXTHeaderError>
     where
         L: LayoutKeywords + LayoutOptMeasKeywords,
-        T: TryFrom<u64, Error = Uint8DigitOverflowError> + Copy + Zero + HeaderString + Into<u64>,
+        T: Copy + Zero + HeaderString + Into<u64>,
+        u64: TryInto<T>,
+        <u64 as TryInto<T>>::Error: Default,
+        WriteTEXTHeaderError: From<<u64 as TryInto<T>>::Error>,
     {
         let req = self
             .req_root_keywords()

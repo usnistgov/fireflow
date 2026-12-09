@@ -38,7 +38,7 @@ use fireflow_types::config::{
 use fireflow_types::keys::raw_std::{RootKey, ToStd as _};
 use fireflow_types::keywords::{Version, VersionFormatError};
 use fireflow_types::num::Usize64Ext as _;
-use fireflow_types::offset::{AbsoluteOffset, AddNBytes as _, NBytes};
+use fireflow_types::offset::{AbsoluteOffset, AddNBytes as _, NBytes, RelativeOffset};
 use fireflow_types::textdelim::{DelimCollisionError, HasDelim as _};
 use nonempty::{IntoIteratorExt as _, NEString, NEVec, NonEmptyIterator as _};
 
@@ -520,13 +520,16 @@ impl<T> HeaderKeywordsToWrite<T> {
         conf: &WriteHeaderAndTextConfig<'_>,
     ) -> Result<Self, WriteTEXTHeaderError>
     where
-        T: TryFrom<u64, Error = Uint8DigitOverflowError> + Copy + HeaderString + Into<u64> + Zero,
+        T: Copy + HeaderString + Into<u64> + Zero,
+        u64: TryInto<T>,
+        <u64 as TryInto<T>>::Error: Default,
+        WriteTEXTHeaderError: From<<u64 as TryInto<T>>::Error>,
     {
         let delim = conf.delim;
         let data_len = conf.data_len;
         let anal_len = conf.analysis_len;
         let other_lens = &conf.other_lens()[..];
-        let text_begin = Self::header_len(other_lens.len(), T::WIDTH);
+        let text_begin = Self::primary_text_begin(other_lens.len(), T::WIDTH);
 
         // Make new buffer for TEXT with first delimiter
         let mut text = NEString::from(char::from(delim));
@@ -551,12 +554,12 @@ impl<T> HeaderKeywordsToWrite<T> {
         let text_len = NBytes(text.len().get().to_u64() + NEXTDATA_LEN);
         let text_seg = PrimaryTextOffsetsToWrite::try_new_with_len(text_begin, text_len)?;
 
-        let other_begin = text_seg.try_next_byte().map_or(text_begin, u64::from);
+        let other_begin = text_seg.try_next_byte().unwrap_or(text_begin);
         let (other_segs, data_begin) = Self::other_segments(other_begin, other_lens)?;
 
         let data_seg = HeaderDataOffsetsToWrite::try_new_with_len(data_begin, data_len)?;
 
-        let anal_begin = data_seg.try_next_byte().map_or(data_begin, u64::from);
+        let anal_begin = data_seg.try_next_byte().unwrap_or(data_begin);
         let anal_seg = HeaderAnalysisOffsetsToWrite::try_new_with_len(anal_begin, anal_len)?;
 
         let nextdata = Self::get_nextdata(anal_begin, &anal_seg, conf.has_nextdata, true);
@@ -579,13 +582,16 @@ impl<T> HeaderKeywordsToWrite<T> {
         conf: &WriteHeaderAndTextConfig<'_>,
     ) -> Result<Self, WriteTEXTHeaderError>
     where
-        T: TryFrom<u64, Error = Uint8DigitOverflowError> + Copy + HeaderString + Into<u64> + Zero,
+        T: Copy + HeaderString + Into<u64> + Zero,
+        u64: TryInto<T>,
+        <u64 as TryInto<T>>::Error: Default,
+        WriteTEXTHeaderError: From<<u64 as TryInto<T>>::Error>,
     {
         let delim = conf.delim;
         let data_len = conf.data_len;
         let anal_len = conf.analysis_len;
         let other_lens = &conf.other_lens()[..];
-        let prim_text_begin = Self::header_len(other_lens.len(), T::WIDTH);
+        let prim_text_begin = Self::primary_text_begin(other_lens.len(), T::WIDTH);
 
         // TODO this might be optimized by pre-allocating (which would require
         // estimating the size of TEXT a priori) or by dumping characters into a
@@ -633,7 +639,7 @@ impl<T> HeaderKeywordsToWrite<T> {
 
         let make_text_seg = |len: NBytes| -> Result<_, WriteTEXTHeaderError> {
             let seg = PrimaryTextOffsetsToWrite::try_new_with_len(prim_text_begin, len)?;
-            let other_begin = seg.try_next_byte().map_or(prim_text_begin, u64::from);
+            let other_begin = seg.try_next_byte().unwrap_or(prim_text_begin);
             Ok((seg, other_begin))
         };
 
@@ -657,15 +663,13 @@ impl<T> HeaderKeywordsToWrite<T> {
                 );
                 let supp_text_seg =
                     SupplementalTextOffsetsToWrite::new_with_len(supp_text_begin, supp_text_len);
-                let data_begin = supp_text_seg
-                    .try_next_byte()
-                    .map_or(supp_text_begin, u64::from);
+                let data_begin = supp_text_seg.try_next_byte().unwrap_or(supp_text_begin);
                 (prim_text_seg, other_segs, supp_text_seg, data_begin)
             };
 
         let data_seg = TEXTDataOffsetsToWrite::new_with_len(data_begin, data_len);
 
-        let anal_begin = data_seg.try_next_byte().map_or(data_begin, u64::from);
+        let anal_begin = data_seg.try_next_byte().unwrap_or(data_begin);
         let anal_seg = TEXTAnalysisOffsetsToWrite::new_with_len(anal_begin, anal_len);
 
         let h_anal_seg = anal_seg.as_header();
@@ -727,29 +731,30 @@ impl<T> HeaderKeywordsToWrite<T> {
         Ok(())
     }
 
-    fn header_len(other_n: usize, w: u8) -> u64
+    fn primary_text_begin(other_n: usize, w: u8) -> RelativeOffset
     where
         T: HeaderString,
     {
         let n = u64::try_from(other_n).unwrap();
         let o = n * u64::from(w) * 2;
-        u64::from(HEADER_LEN) + o
+        RelativeOffset(u64::from(HEADER_LEN) + o)
     }
 
     #[allow(clippy::type_complexity)]
     fn other_segments(
-        begin: u64,
+        begin: RelativeOffset,
         other_lens: &[NBytes],
-    ) -> Result<(Vec<OtherOffsetsToWrite<T>>, u64), <u64 as TryInto<T>>::Error>
+    ) -> Result<(Vec<OtherOffsetsToWrite<T>>, RelativeOffset), <u64 as TryInto<T>>::Error>
     where
         u64: TryInto<T>,
         T: Copy + Into<u64> + Zero,
+        <u64 as TryInto<T>>::Error: Default,
     {
         let ret = other_lens
             .iter()
-            .scan(begin, |b: &mut u64, length: &NBytes| {
+            .scan(begin, |b: &mut RelativeOffset, length: &NBytes| {
                 let s = OtherOffsetsToWrite::try_new_with_len(*b, *length);
-                *b += length.0;
+                b.0 += length.0;
                 Some(s)
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -763,7 +768,7 @@ impl<T> HeaderKeywordsToWrite<T> {
 
     // TODO by begin needed here?
     fn get_nextdata<I, S, T0>(
-        offset_begin: u64,
+        offset_begin: RelativeOffset,
         offsets: &OffsetsToWrite<I, S, T0>,
         flag: AppendableFlag,
         is_2_0: bool,
@@ -773,9 +778,9 @@ impl<T> HeaderKeywordsToWrite<T> {
     {
         const CRC_WORD_WIDTH: u64 = 8;
         let ret = if flag.is_set() {
-            let n = offsets.try_next_byte().map_or(offset_begin, u64::from);
+            let n = offsets.try_next_byte().unwrap_or(offset_begin);
             let c = if is_2_0 { 0 } else { CRC_WORD_WIDTH };
-            UintZeroPad20(n + c)
+            UintZeroPad20(n.0 + c)
         } else {
             UintZeroPad20(0)
         };

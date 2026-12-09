@@ -130,6 +130,7 @@ impl UintSpacePad20 {
 
 // for symmetry with UintSpacePad8
 impl TryFrom<u64> for UintSpacePad20 {
+    // TODO make this infallible (rustc 1.100.x)
     type Error = Uint8DigitOverflowError;
     fn try_from(value: u64) -> Result<Self, Self::Error> {
         Ok(Self(value))
@@ -221,6 +222,13 @@ pub(crate) enum ParseFixedUintError {
 #[error("must be {max} or less, got {0}", max = MAX_HEADER_OFFSET)]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr), pyerr(PyOverflowError))]
 pub struct Uint8DigitOverflowError(u64);
+
+// Used for pairs whose ending offset exceeds u64
+impl Default for Uint8DigitOverflowError {
+    fn default() -> Self {
+        Self(u64::MAX)
+    }
+}
 
 /// Error when parsing integer from ASCII with invalid ASCII characters
 #[derive(Debug, Error, PartialEq, Clone)]

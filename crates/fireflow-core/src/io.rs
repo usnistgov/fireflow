@@ -258,7 +258,7 @@ impl AnyReader {
         let mut outputs = vec![];
         let mut warnings = vec![];
         let mut this_reader = self;
-        let abs_limit = limit.map(|x| skip.unwrap_or_default() + x);
+        let abs_limit = limit.map(|x| skip.unwrap_or_default().saturating_add(x));
         while let Some(dso) = dataset_offset
             && abs_limit.is_none_or(|x| count < x)
         {
@@ -303,7 +303,7 @@ impl AnyReader {
         let mut outputs = vec![];
         let mut warnings = vec![];
         let mut this_reader = self;
-        let abs_limit = limit.map(|x| skip.unwrap_or_default() + x);
+        let abs_limit = limit.map(|x| skip.unwrap_or_default().saturating_add(x));
         let rconf = ReadFlatTEXTConfig {
             header: AsRef::<ReadHeaderInnerConfig>::as_ref(conf).clone(),
             flat: AsRef::<ReadFlatTEXTInnerConfig>::as_ref(conf).clone(),
@@ -468,7 +468,7 @@ impl AnyReader {
         let mut outputs = vec![];
         let mut warnings = vec![];
         let mut this_reader = self;
-        let abs_limit = limit.map(|x| skip.unwrap_or_default() + x);
+        let abs_limit = limit.map(|x| skip.unwrap_or_default().saturating_add(x));
         let rconf = ReadFlatTEXTConfig {
             header: AsRef::<ReadHeaderInnerConfig>::as_ref(conf).clone(),
             flat: AsRef::<ReadFlatTEXTInnerConfig>::as_ref(conf).clone(),

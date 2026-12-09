@@ -52,9 +52,9 @@ use {
 pub struct UintZeroPad20(pub u64);
 
 impl ToDisplayNE<'_> for UintZeroPad20 {
-    type NE = PaddedU64;
+    type NE = PaddedU64<20, '0'>;
     fn to_ne(&'_ self) -> Self::NE {
-        PaddedU64::new(20, '0', self.0)
+        PaddedU64::new(self.0)
     }
 }
 

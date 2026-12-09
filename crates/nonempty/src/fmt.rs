@@ -98,9 +98,7 @@ pub type NEConcat5<A, B, C, D, E> = NEConcat<NEConcat4<A, B, C, D>, E>;
 /// This only works for [`u64`] (for now) because there is no generic trait
 /// for log10.
 #[derive(Clone, Copy, new)]
-pub struct PaddedU64 {
-    pub pad: u32,
-    pub pad_char: char,
+pub struct PaddedU64<const PAD: u32, const CHAR: char> {
     pub value: u64,
 }
 
@@ -237,7 +235,6 @@ impl_to_display_ne_copy!(NonZeroU8);
 impl_to_display_ne_copy!(NonZeroU32);
 impl_to_display_ne_copy!(f32);
 impl_to_display_ne_copy!(f64);
-impl_to_display_ne_copy!(PaddedU64);
 
 macro_rules! impl_to_display_ne_ref {
     ($t:ident) => {
@@ -252,6 +249,13 @@ macro_rules! impl_to_display_ne_ref {
 
 impl_to_display_ne_ref!(NEStr);
 impl_to_display_ne_ref!(BigDecimal);
+
+impl<const PAD: u32, const CHAR: char> ToDisplayNE<'_> for PaddedU64<PAD, CHAR> {
+    type NE = Self;
+    fn to_ne(&self) -> Self {
+        *self
+    }
+}
 
 impl<'a, T: ToDisplayNE<'a> + ?Sized> ToDisplayNE<'a> for &T {
     type NE = T::NE;
@@ -496,7 +500,7 @@ impl<T: DisplayNE> DisplayNEInner for NEDelim<NEVec<T>> {
     }
 }
 
-impl DisplayNEInner for PaddedU64 {
+impl<const PAD: u32, const CHAR: char> DisplayNEInner for PaddedU64<PAD, CHAR> {
     fn fmt_ne_inner(&self, f: &mut impl fmt::Write) -> fmt::Result {
         let n_digits = self
             .value
@@ -504,9 +508,9 @@ impl DisplayNEInner for PaddedU64 {
             .unwrap_or_default()
             .checked_add(1)
             .expect("log10(u64::MAX) is 19");
-        let n_pad = self.pad.saturating_sub(n_digits);
+        let n_pad = PAD.saturating_sub(n_digits);
         for _ in 0..n_pad {
-            f.write_char('0')?;
+            f.write_char(CHAR)?;
         }
         write!(f, "{}", self.value)
     }

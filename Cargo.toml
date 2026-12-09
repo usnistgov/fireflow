@@ -84,17 +84,67 @@ doc_markdown = "allow"
 missing_panics_doc = "allow"
 missing_errors_doc = "allow"
 
-# Try to prevent "x as y" as much as possible. This library is not doing much
-# math so it can get away with this, however it is quite annoying. In general,
-# it seems to benefits of avoiding silent logic errors with a bit of extra
-# syntax is justified. Also, there are a few cases where the "as" syntax does
-# exactly the right thing, so these are allowed explicitly in the code.
+# Prevent "x as y" as much as possible. This library is not doing much math so
+# it can get away with this, however it is quite annoying. In general, it seems
+# to benefits of avoiding silent logic errors with a bit of extra syntax is
+# justified. Also, there are a few cases where the "as" syntax does exactly the
+# right thing, so these are allowed explicitly in the code.
 as_conversions = "warn"
 
-# TODO for similar reasons as above, this might be good to enable. However, it
-# is much more annoying and the extra syntax might not be worth catching the
-# (probably unlikely) logic errors due to wrapping/truncation.
-# arithmetic_side_effects = "warn"
+# Prevent "x + y" et al as much as possible since this could overflow (add/mul),
+# underflow (sub), or lead to divide by zero (div/rem).
+#
+# This is super annoying, but it is good to enable since these operations very
+# commonly cause bugs.
+#
+# One can put these "math operations" in the following categories, which also
+# imply how to deal with them:
+#
+# 1. Able to be rewritten without math.
+# 2. Impossible to fail.
+#    1. Not performance critical.
+#    2. Performance critical.
+#       1. Compiler can verify impossibility.
+#       2. Compiler cannot verify impossibility.
+# 3. Possible to fail:
+#    1. Bounded by hardware limitations (memory, disk, etc).
+#       1. Not performance critical.
+#       2. Performance critical.
+#    2. Bounded by input.
+#
+# Ideally, everything is in (1) but this is often impossible and/or too verbose.
+#
+# For 2.1, solve by using "checked_*.expect". This type of math is "impossible"
+# because of some assumptions, and if these change/are wrong, we get an instant
+# error telling us to fix it. Often, this is heavily DRYed using reusable
+# methods and sealed types which are internally restricted so they never produce
+# math errors.
+#
+# For 2.2.1, do the same as 2.1 since the compiler will erase the assertion
+# which only leave the static message as documentation while reading.
+#
+# For 2.2.2, use "unchecked_*" which is unsafe. This is rare, but there are few
+# places where it matters.
+#
+# For 3.1.1, this is analogous to 2.1 except we use special "yolo" methods to
+# indicate that these technically could fail but probably won't because these
+# often require huge memory allocations (often indexing or counting
+# slices/vectors). In theory, 32-bit could lower this limit to ~4GiB, but we
+# forbid 32-bit for this reason (and others).
+# 
+# For 3.1.2, we use "unchecked_*" (rare) or "saturated/wrapping_*" methods (more
+# common). The latter is especially used when the final number is only used as
+# an optimization hint.
+#
+# Lastly, 3.2 is the only case where unchecked math could cause bugs assuming
+# the code is free from logical errors. These are cases where the user could
+# theoretically provide a gigantic value that is later used in a math operation
+# (example, trying to access a dataset at offset 2^64-1). These need to be
+# caught and handled as user-facing errors.
+#
+# PS: This is why dependent types are important. If rust had this, all of (2)
+# would effectively disappear ;)
+arithmetic_side_effects = "warn"
 
 # This is not a deamon so there should be no infinite loops
 infinite_loop = "warn"

@@ -1376,7 +1376,10 @@ impl fmt::Write for EscapedFormatter<'_, '_> {
                 self.inner.write_str(sub)?;
                 self.inner.write_char(char::from(d))?;
                 self.inner.write_char(char::from(d))?;
-                start = end + 1;
+                // SAFETY: this will never overflow since 'end' will always be
+                // less than or equal to one less than the total length of the
+                // slice which is bounded by usize::MAX.
+                start = unsafe { end.unchecked_add(1) };
             }
             // SAFETY: delim is ASCII so splitting won't break UTF8
             let subf = unsafe { str::from_utf8_unchecked(&bs[start..]) };

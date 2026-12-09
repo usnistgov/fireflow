@@ -7565,7 +7565,6 @@ class TestReadWrite:
                 (Decimal(4.0), Decimal(5.0)),
             ],
         )
-        gm2 = deepcopy(blank_gated_meas)
         blank_gated_meas.longname = "marty"
         blank_gated_meas.filter = "kiko"
         blank_gated_meas.shortname = "chris"
@@ -7574,6 +7573,7 @@ class TestReadWrite:
         blank_gated_meas.percent_emitted = 101.0
         blank_gated_meas.range = 420
         blank_gated_meas.detector_voltage = 9.75
+        gm2 = deepcopy(blank_gated_meas)
         test: pt.AppliedGates2_0 = (
             [blank_gated_meas, gm2],
             {0: ur, 1: br},

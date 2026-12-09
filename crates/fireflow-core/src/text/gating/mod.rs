@@ -895,9 +895,16 @@ impl GatedMeasurements {
     {
         let rconf: &ReadDataKeywordsConfig = conf.as_ref();
         let flag = rconf.process_optional_failure;
+        // $GATE has the same problem as $PAR where a large value triggers a
+        // giant allocation which could create a black hole out of RAM
+        // (expensive these days). Avoid this by getting the minimum index
+        // required to actually look up $Gn* keywords. If $GATE is too big, this
+        // will clamp its value to the maximum index (n) in $Gn* keywords + 1.
+        // If $GATE is smaller than this number, use $GATE (and the unparsed
+        // keywords will be flagged later as "hyper gate").
+        let max_gate = kws.max_gate();
         let (maybe_gate, ge) = Gate::remove_or_drop_root_opt(kws, conf.as_ref());
-        if let Some(n) = maybe_gate {
-            // TODO large $GATE could crash process
+        if let Some(n) = maybe_gate.map(|n| n.min(Gate(max_gate))) {
             (0..n.0)
                 .map(|i| {
                     GatedMeasurement::lookup(kws, i.into(), conf)

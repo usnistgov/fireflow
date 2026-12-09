@@ -7,14 +7,13 @@ use crate::text::lookup::{OptKeyError, OptValue as _};
 use fireflow_types::config::ReadDataKeywordsConfig;
 
 use derive_more::{Display, From};
-use itertools::Itertools as _;
 use thiserror::Error;
 
 #[cfg(feature = "serde")]
 use serde::Serialize;
 
 #[cfg(feature = "python")]
-use fireflow_core_proc::AllIntoPyErr;
+use {fireflow_core_proc::AllIntoPyErr, itertools::Itertools as _};
 
 /// Values of $CSVnFLAG and $CSMODE.
 #[derive(Clone, PartialEq, Default, Debug)]

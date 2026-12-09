@@ -176,7 +176,7 @@ pub fn derive_from_inner(input: TokenStream) -> TokenStream {
             }
         })
         .collect();
-    quote!(#(#ret),*).into()
+    quote!(#(#ret)*).into()
 }
 
 #[proc_macro_derive(AllIntoPyErr, attributes(bound))]

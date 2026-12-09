@@ -224,39 +224,77 @@ impl AbsoluteOffset {
 
 impl NBytes {
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.0 == 0
     }
 
     #[must_use]
-    pub fn to_semigroup(self) -> Option<NonZeroNBytes> {
-        Some(NonZeroNBytes(NonZeroU64::new(self.0)?))
+    pub const fn to_semigroup(self) -> Option<NonZeroNBytes> {
+        match NonZeroU64::new(self.0) {
+            Some(x) => Some(NonZeroNBytes(x)),
+            None => None,
+        }
     }
 
     #[must_use]
-    pub fn checked_add(&self, rhs: Self) -> Option<Self> {
-        Some(Self(self.0.checked_add(rhs.0)?))
+    pub const fn checked_add(&self, rhs: Self) -> Option<Self> {
+        match self.0.checked_add(rhs.0) {
+            Some(x) => Some(Self(x)),
+            None => None,
+        }
     }
 
     #[must_use]
-    pub fn checked_sub(self, rhs: Self) -> Option<Self> {
-        Some(Self(self.0.checked_sub(rhs.0)?))
+    pub const fn checked_mul(&self, rhs: u64) -> Option<Self> {
+        match self.0.checked_mul(rhs) {
+            Some(x) => Some(Self(x)),
+            None => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn checked_sub(self, rhs: Self) -> Option<Self> {
+        match self.0.checked_sub(rhs.0) {
+            Some(x) => Some(Self(x)),
+            None => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn add_yolo(self, rhs: Self) -> Self {
+        self.checked_add(rhs).unwrap()
+    }
+
+    #[must_use]
+    pub const fn sub_yolo(self, rhs: Self) -> Self {
+        self.checked_sub(rhs).unwrap()
+    }
+
+    #[must_use]
+    pub const fn mul_yolo(self, rhs: u64) -> Self {
+        self.checked_mul(rhs).unwrap()
     }
 }
 
 impl NonZeroNBytes {
     #[must_use]
-    pub fn new(x: u64) -> Option<Self> {
-        Some(Self(NonZeroU64::new(x)?))
+    pub const fn new(x: u64) -> Option<Self> {
+        match NonZeroU64::new(x) {
+            Some(y) => Some(Self(y)),
+            None => None,
+        }
     }
 
     #[must_use]
-    pub fn to_monoid(self) -> NBytes {
+    pub const fn to_monoid(self) -> NBytes {
         NBytes(self.0.get())
     }
 
     #[must_use]
-    pub fn checked_add(self, rhs: NBytes) -> Option<Self> {
-        Some(Self(self.0.checked_add(rhs.0)?))
+    pub const fn checked_add(self, rhs: NBytes) -> Option<Self> {
+        match self.0.checked_add(rhs.0) {
+            Some(x) => Some(Self(x)),
+            None => None,
+        }
     }
 }

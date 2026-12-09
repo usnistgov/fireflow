@@ -29,7 +29,7 @@ use crate::text::keywords::{
     KeywordVersionScore, Nextdata, Par, ValueToStdKey as _,
 };
 use crate::types::ascii_uint::{HeaderString, Uint8DigitOverflowError, UintZeroPad20};
-use crate::types::read_state::{DatasetOffset, HeaderReader, WriteFCSDigest};
+use crate::types::read_state::{CRC_LEN, DatasetOffset, HeaderReader, WriteFCSDigest};
 
 use fireflow_types::config::{
     AppendableFlag, ConfigFlag as _, EnumStrIter as _, ReadHeaderInnerConfig, ReadOffsetConfig,
@@ -37,7 +37,7 @@ use fireflow_types::config::{
 };
 use fireflow_types::keys::raw_std::{RootKey, ToStd as _};
 use fireflow_types::keywords::{Version, VersionFormatError};
-use fireflow_types::num::Usize64Ext as _;
+use fireflow_types::num::{IntExt as _, Usize64Ext as _};
 use fireflow_types::offset::{AbsoluteOffset, AddNBytes as _, NBytes, RelativeOffset};
 use fireflow_types::textdelim::{DelimCollisionError, HasDelim as _};
 use nonempty::{IntoIteratorExt as _, NEString, NEVec, NonEmptyIterator as _};
@@ -551,7 +551,7 @@ impl<T> HeaderKeywordsToWrite<T> {
             Escaped::new(delim, &y).write_str(&mut text);
         }
 
-        let text_len = NBytes(text.len().get().to_u64() + NEXTDATA_LEN);
+        let text_len = NBytes(text.len().get().to_u64()).add_yolo(NEXTDATA_LEN);
         let text_seg = PrimaryTextOffsetsToWrite::try_new_with_len(text_begin, text_len)?;
 
         let other_begin = text_seg.try_next_byte().unwrap_or(text_begin);
@@ -632,9 +632,9 @@ impl<T> HeaderKeywordsToWrite<T> {
         // Primary TEXT with optional and required keywords is the sum of both
         // these buffers MINUS ONE because the optional keyword buffer includes
         // an initial delimiter.
-        let req_text_len = NBytes(req_text.len().get().to_u64() + OFFSETS_LEN_3_0);
+        let req_text_len = NBytes(req_text.len().get().to_u64()).add_yolo(OFFSETS_LEN_3_0);
         let supp_text_len = NBytes(opt_text.len().get().to_u64());
-        let all_text_len = NBytes(req_text_len.0 + supp_text_len.0 - 1);
+        let all_text_len = req_text_len.add_yolo(supp_text_len).sub_yolo(NBytes(1));
 
         let make_text_seg = |len: NBytes| -> Result<_, WriteTEXTHeaderError> {
             let seg = PrimaryTextOffsetsToWrite::try_new_with_len(prim_text_begin, len)?;
@@ -735,8 +735,8 @@ impl<T> HeaderKeywordsToWrite<T> {
         T: HeaderString,
     {
         let n = u64::try_from(other_n).unwrap();
-        let o = n * u64::from(w) * 2;
-        RelativeOffset(u64::from(HEADER_LEN) + o)
+        let o = n.mul_yolo(&u64::from(w)).mul_yolo(&2);
+        RelativeOffset(u64::from(HEADER_LEN).add_yolo(&o))
     }
 
     #[allow(clippy::type_complexity)]
@@ -752,7 +752,7 @@ impl<T> HeaderKeywordsToWrite<T> {
             .iter()
             .scan(begin, |b: &mut RelativeOffset, length: &NBytes| {
                 let s = OtherOffsetsToWrite::try_new_with_len(*b, *length);
-                b.0 += length.0;
+                b.0.add_asn_yolo(&length.0);
                 Some(s)
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -764,7 +764,6 @@ impl<T> HeaderKeywordsToWrite<T> {
         Ok((ret, next))
     }
 
-    // TODO by begin needed here?
     fn get_nextdata<I, S, T0>(
         offset_begin: RelativeOffset,
         offsets: &OffsetsToWrite<I, S, T0>,
@@ -774,15 +773,14 @@ impl<T> HeaderKeywordsToWrite<T> {
     where
         T0: Copy + Into<u64> + Zero,
     {
-        const CRC_WORD_WIDTH: u64 = 8;
         let ret = if flag.is_set() {
             let n = offsets.try_next_byte().unwrap_or(offset_begin);
-            let c = if is_2_0 { 0 } else { CRC_WORD_WIDTH };
-            UintZeroPad20(n.0 + c)
+            let crc_len = if is_2_0 { 0 } else { u64::from(CRC_LEN) };
+            n.0.add_yolo(&crc_len)
         } else {
-            UintZeroPad20(0)
+            0
         };
-        Nextdata(ret)
+        Nextdata(UintZeroPad20(ret))
     }
 }
 
@@ -795,44 +793,56 @@ type HeaderBuf = [u8; HEADER_LEN as usize];
 /// the maximum offset is the number of digits in 2^64, which is 20. This will
 /// "waste" very little space in TEXT and will make computing the TEXT width
 /// much easier.
-pub(crate) const OFFSET_VAL_LEN: u64 = 20;
+pub(crate) const OFFSET_VAL_LEN: NBytes = NBytes(20);
 
 /// The maximum value that may be stored in a HEADER offset.
 pub(crate) const MAX_HEADER_OFFSET: u32 = 99_999_999;
 
 /// Number of bytes consumed by $NEXTDATA keyword + value + delimiters
-const NEXTDATA_LEN: u64 = std_key_len(Nextdata::STD) + OFFSET_VAL_LEN + 2;
+const NEXTDATA_LEN: NBytes = std_key_len(Nextdata::STD)
+    .add_yolo(OFFSET_VAL_LEN)
+    .add_yolo(NBytes(2));
 
-/// The number of bytes each offset is expected to take.
-///
-/// These are the length of each keyword + 2 since there should be two
-/// delimiters counting toward its byte real estate.
-const DATA_LEN: u64 =
-    std_key_len(Begindata::STD) + std_key_len(Enddata::STD) + OFFSET_VAL_LEN * 2 + 4;
+/// The number of bytes BEGIN/ENDDATA keywords/values/delims should consume.
+const DATA_LEN: NBytes = offset_keywords_len(Begindata::STD, Enddata::STD);
 
-const ANALYSIS_LEN: u64 =
-    std_key_len(Beginanalysis::STD) + std_key_len(Endanalysis::STD) + OFFSET_VAL_LEN * 2 + 4;
+/// The number of bytes BEGIN/ENDANALYSIS keywords/values/delims should consume.
+const ANALYSIS_LEN: NBytes = offset_keywords_len(Beginanalysis::STD, Endanalysis::STD);
 
-const STEXT_LEN: u64 =
-    std_key_len(Beginstext::STD) + std_key_len(Endstext::STD) + OFFSET_VAL_LEN * 2 + 4;
+/// The number of bytes BEGIN/ENDSTEXT keywords/values/delims should consume.
+const STEXT_LEN: NBytes = offset_keywords_len(Beginstext::STD, Endstext::STD);
 
 /// The total number of bytes offset keywords are expected to take.
 ///
 /// This only applies to 3.0+ since 2.0 only has NEXTDATA.
 // NOTE we cheat a bit and include supp text here, even though it is optional in
 // 3.2. It probably will never make a difference.
-const OFFSETS_LEN_3_0: u64 = DATA_LEN + ANALYSIS_LEN + STEXT_LEN + NEXTDATA_LEN;
-
-/// Compute the length of a standard key.
-///
-/// Assume key does not have '$' on the front, so add 1.
-#[allow(clippy::as_conversions)]
-const fn std_key_len(s: RootKey) -> u64 {
-    s.as_ne_str().len().get().checked_add(1).unwrap() as u64
-}
+const OFFSETS_LEN_3_0: NBytes = DATA_LEN
+    .add_yolo(ANALYSIS_LEN)
+    .add_yolo(STEXT_LEN)
+    .add_yolo(NEXTDATA_LEN);
 
 fn fil_to_kw(f: &NEString) -> OptKeyword<'_> {
     let a = NEStringKeyword::new(DollarKey::default(), f.as_ne_str());
     let b = StdOrNonStdOptRootKeyword::Std(OptRootKeyword::Fil(a));
     OptKeyword::Root(b)
+}
+
+/// Return byte length for encoding offset keywords.
+///
+/// Math: begin_text_bytes + end_text_bytes + 4 (4 delimiters) + i
+///       offset_value_length * 2 (two offset values for each keyword)
+const fn offset_keywords_len(k0: RootKey, k1: RootKey) -> NBytes {
+    std_key_len(k0)
+        .add_yolo(std_key_len(k1))
+        .add_yolo(OFFSET_VAL_LEN.mul_yolo(2))
+        .add_yolo(NBytes(4))
+}
+
+/// Compute the length of a standard key in bytes.
+///
+/// Assume key does not have '$' on the front, so add 1 to its text length.
+#[allow(clippy::as_conversions)]
+const fn std_key_len(s: RootKey) -> NBytes {
+    NBytes(s.as_ne_str().len().get().checked_add(1).unwrap() as u64)
 }

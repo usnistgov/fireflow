@@ -88,7 +88,7 @@ impl<I, S, T> OffsetsToWrite<I, S, T> {
     {
         if let Some(nz) = length.to_semigroup() {
             let fake_length = nz.0.get() - 1;
-            let end = begin.0 + fake_length;
+            let end = begin.0.try_add(&fake_length).unwrap();
             Self::new(begin.0.into(), end.into())
         } else {
             Self::default()

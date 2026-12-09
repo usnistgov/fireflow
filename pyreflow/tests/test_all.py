@@ -7355,7 +7355,7 @@ class TestReadWrite:
     @pytest.mark.parametrize("mmap", [False, True])
     @parameterize_versions("core", ["3_0", "3_1"], ["text"])
     def test_rw_csvflag(self, tmp_path: Path, mmap: bool, core: AnyCoreTEXT) -> None:
-        test = [1, 1, 2, 3, 5, 8]
+        test = (10, [(0, 1), (1, 1), (4, 2), (5, 3), (7, 5), (9, 8)])
         self._test_attr_roundtrip(tmp_path, mmap, core, "csvflags", test)
 
     @pytest.mark.parametrize("mmap", [False, True])

@@ -3454,6 +3454,16 @@ pub type LookupDfcError = ParseKeyError<ParseFloatError, Dfc>;
 // 3.0/3.1 subsets
 kw_opt_root_int!(CSMode, usize, Csmode);
 
+#[allow(
+    clippy::derivable_impls,
+    reason = "The above macro is used on types that don't all have a Default inner type"
+)]
+impl Default for CSMode {
+    fn default() -> Self {
+        Self(0)
+    }
+}
+
 kw_opt_meta_opt_u32!(CSTot, Cstot);
 kw_opt_meta_opt_u32!(CSVBits, Csvbits);
 

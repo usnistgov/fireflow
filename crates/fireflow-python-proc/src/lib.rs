@@ -10240,7 +10240,7 @@ impl DocArgRWIvar {
     }
 
     fn new_csvflags_ivar() -> Self {
-        let path: Path = parse_quote!(fireflow_core::core::CSVFlags);
+        let path: Path = parse_quote!(fireflow_core::types::csvflags::CSVFlags);
         let pt = PyAlias::new_py(["typing"], "CsvFlags")
             .rstype(path.clone())
             .set_default(PyList::new_dummy());

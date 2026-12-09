@@ -77,12 +77,12 @@ use crate::text::keyword_enum::{
     AnyKeyword, AnyMetarootKeyLossError, AnyTemporalToOpticalKeyLossError, AsKeywordPair as _,
     DollarKey, Keyword0FromValue as _, Keyword1FromValue as _, NonStdKeyword, OptKeyword,
     OptMeasKeyword, OptRootKeyword, PseudoNonStdKeyword, ReqKeyword, ReqMeasKeyword,
-    ReqRootKeyword, SplitKeyword, SplitKeyword_, StdOrNonStdOptRootKeyword,
+    ReqRootKeyword, SplitKeyword_, StdOrNonStdOptRootKeyword,
 };
 use crate::text::keywords::{
-    Abrt, AlphaNumType, AnyMeasScaleFix, CSMode, CSTot, CSVBits, CSVFlag, Carrierid, Carriertype,
-    Cells, Com, Compensation2_0, Compensation3_0, Cyt, Cyt3_2, Cytsn, Exp, Feature, Fil, Flowrate,
-    Gate, Inst, LastModified, LastModifier, Locationid, LookupComp2_0Error, LookupParError,
+    Abrt, AlphaNumType, AnyMeasScaleFix, CSTot, CSVBits, Carrierid, Carriertype, Cells, Com,
+    Compensation2_0, Compensation3_0, Cyt, Cyt3_2, Cytsn, Exp, Feature, Fil, Flowrate, Gate, Inst,
+    LastModified, LastModifier, Locationid, LookupComp2_0Error, LookupParError,
     LookupTemporalGainError, Lost, Mode, Mode3_2, ModeUpgradeError, Nextdata, NoCytError, NumType,
     Op, Originality, Par, Plateid, Platename, Proj, ScaleFix, Smno, Src, Sys, Timestep,
     TimestepAdded, Tot, Trigger, Unicode, UnstainedCenters, UnstainedInfo, ValueToStdKey as _, Vol,
@@ -111,6 +111,7 @@ use crate::text::timestamps::{
 };
 use crate::types::ascii_uint::{HeaderString, UintSpacePad8, UintSpacePad20};
 use crate::types::compensation::Compensation;
+use crate::types::csvflags::{CSVFlags, LookupCSVFlagsError};
 use crate::types::dataframe::{AnyPrimitiveSeries, PrimitiveDataFrame};
 use crate::types::read_state::{
     CRC_LEN, CRCError, DatasetLen, DatasetOffset, NewTEXTReaderError, TEXTReader, WriteFCSDigest,
@@ -164,7 +165,7 @@ use std::time::{Duration, Instant};
 use {
     crate::text::keyword_enum::{
         AsHeader as _, OptMeasTemporalKeyword, OptScaledOpticalKeyword, OptTemporalKeyword,
-        RefKeyword,
+        RefKeyword, SplitKeyword,
     },
     crate::text::keywords as kws,
     fireflow_types::keys::raw_std::{BlankKeyword as _, MeasKeyId},
@@ -683,12 +684,6 @@ pub struct SubsetData {
     #[new(into)]
     pub flags: CSVFlags,
 }
-
-/// Values of $CSVnFLAG if given, with length equal to $CSMODE
-#[derive(Clone, PartialEq, From, Default, Debug)]
-#[cfg_attr(feature = "serde", derive(Serialize))]
-#[cfg_attr(feature = "python", derive(IntoPyObject, FromInnerPyObject))]
-pub struct CSVFlags(pub Vec<Option<CSVFlag>>);
 
 /// A bundle for $ORIGINALITY, $LAST_MODIFIER, and $LAST_MODIFIED (3.1+)
 #[derive(Clone, Default, AsRef, AsMut, PartialEq, new)]
@@ -1712,14 +1707,6 @@ pub enum LookupSubsetError {
     Flags(LookupCSVFlagsError),
     Bits(OptKeyError<CSVBits>),
     Tot(OptKeyError<CSTot>),
-}
-
-/// Error when parsing $CSMODE or $CSVnFlag
-#[derive(From, Display, Debug, Error, PartialEq, Clone)]
-#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
-pub enum LookupCSVFlagsError {
-    Mode(OptKeyError<CSMode>),
-    Flag(OptKeyError<CSVFlag>),
 }
 
 /// Error when parsing keywords for $LAST_MODIFIED or $ORIGINALITY
@@ -7333,44 +7320,6 @@ impl SubsetData {
             .into_iter()
             .flatten()
             .chain(self.flags.opt_keywords())
-    }
-}
-
-impl CSVFlags {
-    fn lookup(
-        kws: &mut StdLookupTx,
-        conf: &ReadDataKeywordsConfig,
-    ) -> DeferredWarningsAndErrors<Self, LookupCSVFlagsError, LookupCSVFlagsError> {
-        let mut es = vec![];
-        let flag = conf.process_optional_failure;
-        let (csmode, ce) = CSMode::remove_or_drop_root_opt(kws, conf);
-        es.extend(ce.map(LookupCSVFlagsError::from));
-        // NOTE the standard seems to say that these flags are only required if
-        // the user wishes to encode a subset value using 0 as the identifier.
-        // This is in contrast to the paper it references (Redelman and Coder
-        // 1994) which seems to say they are required. Either way, I'm still not
-        // sure how these were ever supposed to be used. Good luck ;)
-        let n = csmode.map_or_default(|x| x.0);
-        // TODO large $CSMODE could crash the process since it drives the
-        // allocation.
-        let flags = (0..n)
-            .map(|i| {
-                let (f, fe) = CSVFlag::remove_or_drop_meas_opt(kws, i.into(), conf);
-                es.extend(fe.map(LookupCSVFlagsError::from));
-                f
-            })
-            .collect();
-        LogResult::new_ok(Self(flags)).extend_warnings_or_errors3(es, |v| v, |w| w, |e| e, flag)
-    }
-
-    fn opt_keywords(&self) -> impl Iterator<Item = OptRootKeyword<'_>> {
-        let xs = &self.0;
-        let mode = (!xs.is_empty()).then_some(OptRootKeyword::from_value(CSMode(xs.len())));
-        xs.iter()
-            .enumerate()
-            .filter_map(|(i, x)| x.map(|k| SplitKeyword::from_value1(k, i.into())))
-            .map(OptRootKeyword::from)
-            .chain(mode)
     }
 }
 

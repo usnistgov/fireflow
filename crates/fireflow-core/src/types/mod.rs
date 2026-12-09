@@ -6,6 +6,7 @@ pub mod bitmask;
 pub mod buf_file;
 pub mod byte_offsets;
 pub mod compensation;
+pub mod csvflags;
 pub mod dataframe;
 pub mod finite_float;
 pub mod read_state;

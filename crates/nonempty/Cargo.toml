@@ -2,6 +2,7 @@
 name = "nonempty"
 version = { workspace = true }
 edition = { workspace = true }
+rust-version = { workspace = true }
 description = """
 Collections which are guaranteed to be non-empty.
 """

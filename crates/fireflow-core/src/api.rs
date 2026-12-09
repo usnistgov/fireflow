@@ -2334,8 +2334,7 @@ impl SplitTEXTDiagnostics {
         let last_odd_token = even_tokens
             .extra_token
             .as_ref()
-            .map(|s| s.as_ref().to_vec().into())
-            .unwrap_or_default();
+            .map_or_default(|s| s.as_ref().to_vec().into());
 
         let parsed: Vec<_> = even_tokens
             .pairs
@@ -2435,8 +2434,7 @@ impl SplitTEXTDiagnostics {
         let last_odd_token = even_tokens
             .extra_token
             .as_ref()
-            .map(|s| s.as_ref().to_vec().into())
-            .unwrap_or_default();
+            .map_or_default(|s| s.as_ref().to_vec().into());
 
         let parsed: Vec<_> = even_tokens
             .pairs

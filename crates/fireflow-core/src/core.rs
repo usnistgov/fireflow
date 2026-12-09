@@ -109,9 +109,7 @@ use crate::text::timestamps::{
     Btim, Etim, FCSDate, FCSTime, FCSTime60, FCSTime60Error, FCSTime100, FCSTime100Error,
     FCSTimeError, LookupTimestampsError, Timestamps, TimestampsDiagnostics, Xtim,
 };
-use crate::types::ascii_uint::{
-    HeaderString, Uint8DigitOverflowError, UintSpacePad8, UintSpacePad20,
-};
+use crate::types::ascii_uint::{HeaderString, UintSpacePad8, UintSpacePad20};
 use crate::types::compensation::Compensation;
 use crate::types::dataframe::{AnyPrimitiveSeries, PrimitiveDataFrame};
 use crate::types::read_state::{
@@ -7355,7 +7353,7 @@ impl CSVFlags {
         // This is in contrast to the paper it references (Redelman and Coder
         // 1994) which seems to say they are required. Either way, I'm still not
         // sure how these were ever supposed to be used. Good luck ;)
-        let n = csmode.map(|x| x.0).unwrap_or_default();
+        let n = csmode.map_or_default(|x| x.0);
         // TODO large $CSMODE could crash the process since it drives the
         // allocation.
         let flags = (0..n)

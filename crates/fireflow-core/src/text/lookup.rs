@@ -381,7 +381,7 @@ pub(crate) trait OptValue: Sized + ValueToStdKey {
                     .map_err(|e| ParseKeyError::new1(e, k, v.to_owned()))
             })
             .transpose()
-            .map(|x| x.map(Self::Outer::from).unwrap_or_default())
+            .map(|x| x.map_or_default(Self::Outer::from))
     }
 
     fn get_or_ignore_opt(
@@ -576,7 +576,6 @@ pub(crate) trait OptValue: Sized + ValueToStdKey {
             let Ok(x) = v.parse();
             (None, x)
         })
-        .map(Self::Outer::from)
-        .unwrap_or_default()
+        .map_or_default(Self::Outer::from)
     }
 }

@@ -2,6 +2,7 @@
 name = "fireflow-stubgen"
 version = { workspace = true }
 edition = { workspace = true }
+rust-version = { workspace = true }
 description = """
 Stub generation tool for pyreflow
 """

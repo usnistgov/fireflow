@@ -1,7 +1,8 @@
 [package]
 name = "fireflow-core-proc"
-version.workspace = true
-edition.workspace = true
+version = { workspace = true }
+edition = { workspace = true }
+rust-version = { workspace = true }
 
 [dependencies]
 syn = { workspace = true, features = ["derive", "parsing"] }

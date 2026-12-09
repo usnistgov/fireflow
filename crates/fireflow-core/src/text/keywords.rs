@@ -330,10 +330,7 @@ impl Scale {
         conf: &EvaledReadStdKeywordsConfig,
     ) -> Result<Diagnosed<Self, ScaleFix>, ScaleError> {
         let (res, trimmed) = Self::from_str_delim(s, conf.trim_intra_value_whitespace);
-        let go = |x, t: Trimmed| {
-            let d = t.map(ScaleFix::Trimmed).unwrap_or_default();
-            Diagnosed::new(x, d)
-        };
+        let go = |x, t: Trimmed| Diagnosed::new(x, t.map_or_default(ScaleFix::Trimmed));
         if conf.fix_log_scale_offsets.is_set() {
             match res {
                 Ok(x) => Ok(go(x, trimmed)),
@@ -1032,7 +1029,7 @@ impl FromStrWith for TemporalScale3_0 {
         let (res, trimmed) = TemporalScaleInner::from_str_delim(s, flag);
         match res {
             Ok(x) => {
-                let d = trimmed.map(TemporalScaleFix::Trimmed).unwrap_or_default();
+                let d = trimmed.map_or_default(TemporalScaleFix::Trimmed);
                 Ok(Diagnosed::new(Self(x), d))
             }
             Err(e) => {
@@ -3395,7 +3392,7 @@ impl FromStrWith for TemporalScale2_0 {
         let (res, trimmed) = TemporalScaleInner::from_str_delim(s, flag);
         match res {
             Ok(x) => {
-                let d = trimmed.map(TemporalScaleFix::Trimmed).unwrap_or_default();
+                let d = trimmed.map_or_default(TemporalScaleFix::Trimmed);
                 Ok(Diagnosed::new(go(x), d))
             }
             Err(e) => {

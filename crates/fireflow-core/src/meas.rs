@@ -2260,7 +2260,7 @@ impl ConvertFromOptical<InnerOptical2_0> for InnerOptical3_1 {
         _: MeasIndex,
         _: AllowLoss,
     ) -> OpticalConvertResult<Self> {
-        let wave = value.wavelength.map(Wavelengths::from).unwrap_or_default();
+        let wave = value.wavelength.map_or_default(Wavelengths::from);
         LogResult::new_ok(Self::new(wave, None, None, value.peak))
     }
 }
@@ -2271,7 +2271,7 @@ impl ConvertFromOptical<InnerOptical3_0> for InnerOptical3_1 {
         _: MeasIndex,
         _: AllowLoss,
     ) -> OpticalConvertResult<Self> {
-        let wave = value.wavelength.map(Wavelengths::from).unwrap_or_default();
+        let wave = value.wavelength.map_or_default(Wavelengths::from);
         LogResult::new_ok(Self::new(wave, None, None, value.peak))
     }
 }
@@ -2308,7 +2308,7 @@ impl ConvertFromOptical<InnerOptical2_0> for InnerOptical3_2 {
         _: MeasIndex,
         _: AllowLoss,
     ) -> OpticalConvertResult<Self> {
-        let wave = value.wavelength.map(Wavelengths::from).unwrap_or_default();
+        let wave = value.wavelength.map_or_default(Wavelengths::from);
         LogResult::new_ok(Self::new(
             wave,
             None,
@@ -2328,7 +2328,7 @@ impl ConvertFromOptical<InnerOptical3_0> for InnerOptical3_2 {
         _: MeasIndex,
         _: AllowLoss,
     ) -> OpticalConvertResult<Self> {
-        let wave = value.wavelength.map(Wavelengths::from).unwrap_or_default();
+        let wave = value.wavelength.map_or_default(Wavelengths::from);
         LogResult::new_ok(Self::new(
             wave,
             None,

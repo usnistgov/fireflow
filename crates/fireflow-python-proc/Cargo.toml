@@ -1,7 +1,8 @@
 [package]
 name = "fireflow-python-proc"
-version.workspace = true
-edition.workspace = true
+version = { workspace = true }
+edition = { workspace = true }
+rust-version = { workspace = true }
 
 [dependencies]
 derive-new = { workspace = true }

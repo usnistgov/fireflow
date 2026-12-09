@@ -2,6 +2,7 @@
 name = "fireflow-types"
 version = { workspace = true }
 edition = { workspace = true }
+rust-version = { workspace = true }
 description = """
 Simple types and constants used throughout other fireflow crates.
 """

@@ -3,8 +3,8 @@ use fireflow_python as ff;
 
 use pyo3::prelude::*;
 
-#[pymodule]
-fn _pyreflow(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
+#[pymodule(name = "_pyreflow")]
+fn pyreflow(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", fc::api::build_info().version)?;
 
     macro_rules! exc {
@@ -27,6 +27,11 @@ fn _pyreflow(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     exc!("WriteFCSError", WriteFCSError);
     exc!("PyreflowWarning", PyreflowWarning);
 
+    add_classes(m)?;
+    add_functions(m)
+}
+
+fn add_classes(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ff::PyCoreTEXT2_0>()?;
     m.add_class::<ff::PyCoreTEXT3_0>()?;
     m.add_class::<ff::PyCoreTEXT3_1>()?;
@@ -117,6 +122,10 @@ fn _pyreflow(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     m.add_class::<ff::PyBuildInfo>()?;
 
+    Ok(())
+}
+
+fn add_functions(m: &Bound<'_, PyModule>) -> PyResult<()> {
     macro_rules! fun {
         ($t:ident) => {
             m.add_function(wrap_pyfunction!(ff::$t, m)?)?;

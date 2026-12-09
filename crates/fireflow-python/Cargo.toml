@@ -2,6 +2,7 @@
 name = "fireflow-python"
 version = { workspace = true }
 edition = { workspace = true }
+rust-version = { workspace = true }
 description = """
 Python-specific code for fireflow.
 """

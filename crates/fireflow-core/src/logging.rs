@@ -522,7 +522,7 @@ impl<E0, E1> Error2<E0, E1> {
 impl<E0, E1, E2> Error3<E0, E1, E2> {
     pub(crate) fn flatten3(self) -> (Option<E0>, Option<E1>, Option<E2>) {
         let (e01, e2) = self.flatten();
-        let (e0, e1) = e01.map(Error2::flatten).unwrap_or_default();
+        let (e0, e1) = e01.map_or_default(Error2::flatten);
         (e0, e1, e2)
     }
 

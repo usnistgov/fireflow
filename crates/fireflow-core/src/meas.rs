@@ -70,7 +70,6 @@ use regex::Regex;
 use thiserror::Error;
 
 use std::borrow::Cow;
-use std::convert::Infallible;
 use std::fmt;
 use std::iter::{empty, once, repeat};
 use std::marker::PhantomData;
@@ -1421,7 +1420,7 @@ pub trait TemporalMaybeToOptical: Sized + Versioned {
 
 impl TemporalMaybeToOptical for InnerTemporal2_0 {
     type Warning = Nothing<()>;
-    type Error = Infallible;
+    type Error = !;
 
     fn can_convert_to_optical(&self, _: MeasIndex) -> Result<(), Self::Error> {
         Ok(())
@@ -1430,7 +1429,7 @@ impl TemporalMaybeToOptical for InnerTemporal2_0 {
 
 impl TemporalMaybeToOptical for InnerTemporal3_0 {
     type Warning = Nothing<()>;
-    type Error = Infallible;
+    type Error = !;
 
     fn can_convert_to_optical(&self, _: MeasIndex) -> Result<(), Self::Error> {
         Ok(())
@@ -1439,7 +1438,7 @@ impl TemporalMaybeToOptical for InnerTemporal3_0 {
 
 impl TemporalMaybeToOptical for InnerTemporal3_1 {
     type Warning = Nothing<()>;
-    type Error = Infallible;
+    type Error = !;
 
     fn can_convert_to_optical(&self, _: MeasIndex) -> Result<(), Self::Error> {
         Ok(())
@@ -1676,7 +1675,7 @@ impl OpticalFromTemporal<InnerTemporal2_0> for InnerOptical2_0 {
         tmp: Temporal<InnerTemporal2_0>,
         i: MeasIndex,
         (): Self::LossFlag,
-    ) -> ErrorResult<(Optical<Self>, Self::TData), Temporal<InnerTemporal2_0>, Infallible> {
+    ) -> ErrorResult<(Optical<Self>, Self::TData), Temporal<InnerTemporal2_0>, !> {
         let () = tmp.specific.can_convert_to_optical(i).unwrap_infallible();
         LogResult::new_ok(Self::from_temporal_unchecked(tmp))
     }
@@ -1696,7 +1695,7 @@ impl OpticalFromTemporal<InnerTemporal3_0> for InnerOptical3_0 {
         tmp: Temporal<InnerTemporal3_0>,
         i: MeasIndex,
         (): Self::LossFlag,
-    ) -> ErrorResult<(Optical<Self>, Self::TData), Temporal<InnerTemporal3_0>, Infallible> {
+    ) -> ErrorResult<(Optical<Self>, Self::TData), Temporal<InnerTemporal3_0>, !> {
         let () = tmp.specific.can_convert_to_optical(i).unwrap_infallible();
         LogResult::new_ok(Self::from_temporal_unchecked(tmp))
     }
@@ -1716,7 +1715,7 @@ impl OpticalFromTemporal<InnerTemporal3_1> for InnerOptical3_1 {
         tmp: Temporal<InnerTemporal3_1>,
         i: MeasIndex,
         (): Self::LossFlag,
-    ) -> ErrorResult<(Optical<Self>, Self::TData), Temporal<InnerTemporal3_1>, Infallible> {
+    ) -> ErrorResult<(Optical<Self>, Self::TData), Temporal<InnerTemporal3_1>, !> {
         let () = tmp.specific.can_convert_to_optical(i).unwrap_infallible();
         LogResult::new_ok(Self::from_temporal_unchecked(tmp))
     }

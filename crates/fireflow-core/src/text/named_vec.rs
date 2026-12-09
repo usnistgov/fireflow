@@ -27,7 +27,6 @@ use thiserror::Error;
 
 use std::borrow::Cow;
 use std::collections::HashSet;
-use std::convert::Infallible;
 use std::fmt;
 use std::hash::Hash;
 use std::iter;
@@ -1341,7 +1340,7 @@ impl<K, U, V> NamedVec<K, U, V> {
         F: FnOnce(MeasIndex, U) -> V,
         K: MightHave<Shortname>,
     {
-        let go = |j, u| ErrorResult::<_, _, Infallible>::new_ok(to_v(j, u));
+        let go = |j, u| ErrorResult::<_, _, !>::new_ok(to_v(j, u));
 
         self.check_index_is_named(index).map(|()| {
             let res = self.replace_center_at_inner(index, value, go);

@@ -5116,7 +5116,6 @@ mod python {
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
     use pyo3::types::{PyString, PyTuple};
-    use std::convert::Infallible;
     use std::num::NonZeroU8;
 
     // $BYTEORD is a list of integers
@@ -5366,7 +5365,7 @@ mod python {
     impl<'py, I> IntoPyObject<'py> for Gating<I> {
         type Target = PyString;
         type Output = Bound<'py, Self::Target>;
-        type Error = Infallible;
+        type Error = !;
 
         fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
             self.as_ne_string().into_pyobject(py)

@@ -185,7 +185,6 @@ use itertools::Itertools as _;
 use num_traits::{Bounded, FromBytes, ToBytes, ToPrimitive as _};
 use thiserror::Error;
 
-use std::convert::Infallible;
 use std::fmt;
 use std::io::{self, BufWriter, Read, Seek, Write};
 use std::iter;
@@ -4331,7 +4330,7 @@ pub(crate) fn read_any_uint_df<R: Read + Seek>(
             buffer_nbytes,
         ),
     };
-    res.map_err(|e: ImpureError<Infallible>| {
+    res.map_err(|e: ImpureError<!>| {
         let ImpureError::IO(i) = e;
         i
     })
@@ -5184,7 +5183,7 @@ impl<D> LayoutInsert<FullRange> for AnyBigLittleUintDataSchema<D> {
 // Insert specific bitmask into potentially variable int layout. If
 // single-width, convert to multi before inserting.
 impl<D> LayoutInsert<VariableBitmask> for AnyBigLittleUintDataSchema<D> {
-    type Error = Infallible;
+    type Error = !;
 
     fn insert_or_push(
         &mut self,

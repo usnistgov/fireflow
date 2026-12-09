@@ -148,7 +148,6 @@ mod python {
     use super::IndexFromOne;
     use pyo3::prelude::*;
     use pyo3::types::PyInt;
-    use std::convert::Infallible;
 
     impl<'py> FromPyObject<'_, 'py> for IndexFromOne {
         type Error = PyErr;
@@ -161,7 +160,7 @@ mod python {
     impl<'py> IntoPyObject<'py> for IndexFromOne {
         type Target = PyInt;
         type Output = Bound<'py, PyInt>;
-        type Error = Infallible;
+        type Error = !;
 
         fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
             usize::from(self).into_pyobject(py)

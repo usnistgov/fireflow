@@ -101,7 +101,7 @@ impl CheckedSub for UintZeroPad20 {
 #[cfg_attr(feature = "python", derive(FromInnerPyObject))]
 #[into(u64, i128)]
 #[mul(forward)]
-#[from(NonZeroU64, UintSpacePad8)]
+#[from(NonZeroU64, UintSpacePad8, u64)]
 #[display("{_0:>20}")]
 pub struct UintSpacePad20(pub u64);
 
@@ -125,15 +125,6 @@ impl UintSpacePad20 {
     pub(crate) fn from_bytes(bs: &[u8]) -> Result<i128, ParseFixedUintError> {
         assert!(bs.len() <= 20, "cannot parse more than 20 bytes");
         Ok(ascii_str_from_bytes(bs)?.trim_start().parse::<i128>()?)
-    }
-}
-
-// for symmetry with UintSpacePad8
-impl TryFrom<u64> for UintSpacePad20 {
-    // TODO make this infallible (rustc 1.100.x)
-    type Error = Uint8DigitOverflowError;
-    fn try_from(value: u64) -> Result<Self, Self::Error> {
-        Ok(Self(value))
     }
 }
 
@@ -222,13 +213,6 @@ pub(crate) enum ParseFixedUintError {
 #[error("must be {max} or less, got {0}", max = MAX_HEADER_OFFSET)]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr), pyerr(PyOverflowError))]
 pub struct Uint8DigitOverflowError(u64);
-
-// Used for pairs whose ending offset exceeds u64
-impl Default for Uint8DigitOverflowError {
-    fn default() -> Self {
-        Self(u64::MAX)
-    }
-}
 
 /// Error when parsing integer from ASCII with invalid ASCII characters
 #[derive(Debug, Error, PartialEq, Clone)]

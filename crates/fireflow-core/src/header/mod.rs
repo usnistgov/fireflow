@@ -452,6 +452,7 @@ pub enum GuessVersionError {
 pub enum WriteTEXTHeaderError {
     Overflow(Uint8DigitOverflowError),
     DelimError(DelimCollisionError),
+    Never(!),
 }
 
 #[derive(new)]
@@ -522,7 +523,6 @@ impl<T> HeaderKeywordsToWrite<T> {
     where
         T: Copy + HeaderString + Into<u64> + Zero,
         u64: TryInto<T>,
-        <u64 as TryInto<T>>::Error: Default,
         WriteTEXTHeaderError: From<<u64 as TryInto<T>>::Error>,
     {
         let delim = conf.delim;
@@ -584,7 +584,6 @@ impl<T> HeaderKeywordsToWrite<T> {
     where
         T: Copy + HeaderString + Into<u64> + Zero,
         u64: TryInto<T>,
-        <u64 as TryInto<T>>::Error: Default,
         WriteTEXTHeaderError: From<<u64 as TryInto<T>>::Error>,
     {
         let delim = conf.delim;
@@ -748,7 +747,6 @@ impl<T> HeaderKeywordsToWrite<T> {
     where
         u64: TryInto<T>,
         T: Copy + Into<u64> + Zero,
-        <u64 as TryInto<T>>::Error: Default,
     {
         let ret = other_lens
             .iter()

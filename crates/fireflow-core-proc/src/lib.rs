@@ -196,8 +196,10 @@ pub fn derive_into_pyerr(input: TokenStream) -> TokenStream {
             if let Fields::Unnamed(fs) = &v.fields
                 && fs.unnamed.len() == 1
             {
-                let c = quote!(#name::#i(x) => x.into());
-                into_clauses.push(c);
+                if !matches!(fs.unnamed.first().unwrap().ty, Type::Never(_)) {
+                    let c = quote!(#name::#i(x) => x.into());
+                    into_clauses.push(c);
+                }
             } else {
                 panic!("only variants with one unnamed field are allowed")
             }
@@ -319,7 +321,7 @@ fn into_str_pyobject(name: &Ident, to_string: &Path) -> TokenStream {
         impl<'py> pyo3::conversion::IntoPyObject<'py> for #name {
             type Target = pyo3::types::PyString;
             type Output = pyo3::Bound<'py, Self::Target>;
-            type Error = std::convert::Infallible;
+            type Error = !;
 
             fn into_pyobject(
                 self,

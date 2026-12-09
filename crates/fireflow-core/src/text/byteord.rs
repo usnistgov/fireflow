@@ -664,8 +664,6 @@ mod python {
     use pyo3::types::PyInt;
     use pyo3::{prelude::*, types::PyString};
 
-    use std::convert::Infallible;
-
     // This is just a python integer 1-8. Thus far this is only used when
     // making data layouts.
     impl<'py> FromPyObject<'_, 'py> for ArgBytes {
@@ -679,7 +677,7 @@ mod python {
     impl<'py> IntoPyObject<'py> for ArgBytes {
         type Target = PyInt;
         type Output = Bound<'py, Self::Target>;
-        type Error = Infallible;
+        type Error = !;
 
         fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
             u8::from(self.0).into_pyobject(py)
@@ -707,7 +705,7 @@ mod python {
     impl<'py> IntoPyObject<'py> for Endian {
         type Target = PyString;
         type Output = Bound<'py, PyString>;
-        type Error = Infallible;
+        type Error = !;
 
         fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
             match self {

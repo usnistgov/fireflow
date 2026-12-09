@@ -4,6 +4,7 @@ use super::KeyedOffsets;
 use crate::text::keyword_enum::{Keyword0FromValue as _, OffsetKeyword, SplitKeyword};
 use crate::types::ascii_uint::{UintSpacePad8, UintZeroPad20};
 
+use fireflow_types::num::IntExt as _;
 use fireflow_types::offset::{NBytes, RelativeOffset};
 use fireflow_types::segment::{
     AnalysisSegmentId, DataSegmentId, OffsetsFromHeader, OffsetsFromTEXT, OtherSegmentId,
@@ -68,15 +69,11 @@ impl<I, S, T> OffsetsToWrite<I, S, T> {
     ) -> Result<Self, <u64 as TryInto<T>>::Error>
     where
         u64: TryInto<T>,
-        <u64 as TryInto<T>>::Error: Default,
         Self: Default,
     {
         let ret = if let Some(nz) = length.to_semigroup() {
             let fake_length = nz.0.get() - 1;
-            let end = begin
-                .0
-                .checked_add(fake_length)
-                .ok_or(<u64 as TryInto<T>>::Error::default())?;
+            let end = begin.0.try_add(&fake_length).unwrap();
             Self::new(begin.0.try_into()?, end.try_into()?)
         } else {
             Self::default()

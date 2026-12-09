@@ -179,7 +179,6 @@ mod python {
 
     use pyo3::prelude::*;
     use pyo3::types::PyBool;
-    use std::convert::Infallible;
 
     impl<'a, 'py, T> FromPyObject<'a, 'py> for Identity<T>
     where
@@ -202,7 +201,7 @@ mod python {
     impl<'py, T> IntoPyObject<'py> for OptionalZST<T> {
         type Target = PyBool;
         type Output = Bound<'py, Self::Target>;
-        type Error = Infallible;
+        type Error = !;
 
         fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
             Ok(PyBool::new(py, self.0.is_some()).to_owned())

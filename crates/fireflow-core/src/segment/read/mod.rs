@@ -2380,8 +2380,6 @@ mod python {
     use pyo3::types::{PyString, PyTuple};
     use pyo3::{IntoPyObjectExt as _, prelude::*};
 
-    use std::convert::Infallible;
-
     // TODO this won't allow anyone to access datasets after the first using
     // anything that requires an offset.
 
@@ -2570,7 +2568,7 @@ mod python {
     impl<'py> IntoPyObject<'py> for TextOffsetsName {
         type Target = PyString;
         type Output = Bound<'py, Self::Target>;
-        type Error = Infallible;
+        type Error = !;
 
         fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
             match self {
@@ -2599,7 +2597,7 @@ mod python {
     impl<'py> IntoPyObject<'py> for SuppTextOffsetsName {
         type Target = PyString;
         type Output = Bound<'py, Self::Target>;
-        type Error = Infallible;
+        type Error = !;
 
         fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
             py::SEGMENT_NAME_STEXT.as_str().into_pyobject(py)

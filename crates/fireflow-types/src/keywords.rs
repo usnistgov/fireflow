@@ -224,7 +224,6 @@ mod python {
 
     use pyo3::prelude::*;
     use pyo3::types::PyString;
-    use std::convert::Infallible;
 
     // can't use derive for this since the derive macro points to this crate and
     // isn't smart enough to use $crate instead of the full path (without lots of
@@ -232,7 +231,7 @@ mod python {
     impl<'py> IntoPyObject<'py> for OpticalFeature {
         type Target = PyString;
         type Output = Bound<'py, Self::Target>;
-        type Error = Infallible;
+        type Error = !;
 
         fn into_pyobject(
             self,

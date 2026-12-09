@@ -44,7 +44,6 @@ use derive_new::new;
 use itertools::Itertools as _;
 use thiserror::Error;
 
-use std::convert::Infallible;
 use std::fmt;
 use std::io;
 use std::iter;
@@ -780,14 +779,14 @@ pub(crate) trait ResultExt: Sized {
 
     // fn infallible_err_into<E>(self) -> Option<E>
     // where
-    //     Self: ResultExt<Ok = (), Error = Infallible>,
+    //     Self: ResultExt<Ok = (), Error = !>,
     // {
     //     None
     // }
 
     fn unwrap_infallible(self) -> Self::Ok
     where
-        Self: ResultExt<Error = Infallible>,
+        Self: ResultExt<Error = !>,
     {
         let Ok(x) = self.into_result();
         x
@@ -2628,7 +2627,7 @@ impl<V, E, EC> NowarnResult<V, V, E, EC> {
 //
 // Nowarn/Deferred/Infallible LogResult
 //
-impl<V, P, EC> NowarnResult<V, P, Infallible, EC> {
+impl<V, P, EC> NowarnResult<V, P, !, EC> {
     pub(crate) fn infallible_nowarn_into(self) -> V {
         let Succ(ret) = self;
         ret.value

@@ -16,7 +16,6 @@ use derive_new::new;
 use derive_where::derive_where;
 use thiserror::Error;
 
-use std::convert::Infallible;
 use std::str::FromStr;
 
 #[cfg(feature = "python")]
@@ -440,7 +439,7 @@ pub(crate) trait OptValue: Sized + ValueToStdKey {
 
     fn remove_root_opt_nofail(kws: &mut StdLookupTx) -> Self::Outer
     where
-        Self: ValueToStdKey<Index = ()> + FromStr<Err = Infallible>,
+        Self: ValueToStdKey<Index = ()> + FromStr<Err = !>,
     {
         Self::remove_opt_nofail(kws, ())
     }
@@ -484,7 +483,7 @@ pub(crate) trait OptValue: Sized + ValueToStdKey {
 
     fn remove_meas_opt_nofail(kws: &mut StdLookupTx, i: Self::Index) -> Self::Outer
     where
-        Self: FromStr<Err = Infallible>,
+        Self: FromStr<Err = !>,
     {
         Self::remove_opt_nofail(kws, i)
     }
@@ -570,7 +569,7 @@ pub(crate) trait OptValue: Sized + ValueToStdKey {
 
     fn remove_opt_nofail(kws: &mut StdLookupTx, i: Self::Index) -> Self::Outer
     where
-        Self: FromStr<Err = Infallible>,
+        Self: FromStr<Err = !>,
     {
         kws.remove_and_parse::<_, _, Self>(&i, |v| {
             let Ok(x) = v.parse();

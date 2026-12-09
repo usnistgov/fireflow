@@ -998,8 +998,6 @@ mod python {
         types::{PyDict, PyString},
     };
 
-    use std::convert::Infallible;
-
     impl<'py, const HAS_PRE: bool> FromPyObject<'_, 'py> for RawStdKeyIndex<HAS_PRE>
     where
         for<'a> DollarStdKey<HAS_PRE>: FromPyObject<'a, 'py, Error = PyErr>,
@@ -1026,7 +1024,7 @@ mod python {
     impl<'py, const HAS_PRE: bool> IntoPyObject<'py> for RawStdKeyIndex<HAS_PRE>
     where
         DollarStdKey<HAS_PRE>:
-            IntoPyObject<'py, Error = Infallible, Target = PyString, Output = Bound<'py, PyString>>,
+            IntoPyObject<'py, Error = !, Target = PyString, Output = Bound<'py, PyString>>,
     {
         type Target = PyDict;
         type Output = Bound<'py, Self::Target>;

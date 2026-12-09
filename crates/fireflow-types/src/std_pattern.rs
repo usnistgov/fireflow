@@ -875,7 +875,6 @@ mod python {
     use pyo3::prelude::*;
     use pyo3::types::{PyDict, PyString};
 
-    use std::convert::Infallible;
     use std::str::FromStr;
 
     impl<'py, const HAS_PRE: bool> FromPyObject<'_, 'py> for StdKeyOrPattern<HAS_PRE>
@@ -892,7 +891,7 @@ mod python {
     impl<'py, const HAS_PRE: bool> IntoPyObject<'py> for StdKeyOrPattern<HAS_PRE> {
         type Target = PyString;
         type Output = Bound<'py, Self::Target>;
-        type Error = Infallible;
+        type Error = !;
 
         fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
             self.to_string().into_pyobject(py)

@@ -151,7 +151,7 @@ use num_traits::identities::Zero;
 use thiserror::Error;
 
 use std::borrow::Cow;
-use std::convert::{AsRef, Infallible};
+use std::convert::AsRef;
 use std::fmt;
 use std::io::{self, BufWriter, Write};
 use std::iter::{empty, once};
@@ -4115,7 +4115,6 @@ where
         L: LayoutKeywords + LayoutOptMeasKeywords,
         T: Copy + Zero + fmt::Display + HeaderString + Into<u64>,
         u64: TryInto<T>,
-        <u64 as TryInto<T>>::Error: Default,
         WriteTEXTHeaderError: From<<u64 as TryInto<T>>::Error>,
     {
         let conf = WriteHeaderAndTextConfig::new_nodata(delim, has_nextdata, fil);
@@ -4135,7 +4134,6 @@ where
         L: LayoutKeywords + LayoutOptMeasKeywords,
         T: Copy + Zero + fmt::Display + HeaderString + Into<u64>,
         u64: TryInto<T>,
-        <u64 as TryInto<T>>::Error: Default,
         WriteTEXTHeaderError: From<<u64 as TryInto<T>>::Error>,
     {
         let hdr_kws: HeaderKeywordsToWrite<T> = self
@@ -4318,7 +4316,7 @@ where
     ) -> Option<<V::Optical as OpticalFromTemporal<V::Temporal>>::TData>
     where
         V::Optical: OpticalFromTemporal<V::Temporal, LossFlag = ()>,
-        V::Temporal: TemporalMaybeToOptical<Warning = Nothing<()>, Error = Infallible>,
+        V::Temporal: TemporalMaybeToOptical<Warning = Nothing<()>, Error = !>,
     {
         self.meas
             .unset_temporal(|i, old_t| V::Optical::from_temporal(old_t, i, ()))
@@ -4461,7 +4459,7 @@ where
     ) -> Result<VTemporalOrOpticalWithScale<V>, ReplaceTemporalByIndexNoLossError>
     where
         V::Optical: OpticalFromTemporal<V::Temporal, LossFlag = ()>,
-        V::Temporal: TemporalMaybeToOptical<Warning = Nothing<()>, Error = Infallible>,
+        V::Temporal: TemporalMaybeToOptical<Warning = Nothing<()>, Error = !>,
     {
         self.index_has_existing_links(index)?;
         let ret = self.meas.replace_temporal_at_nofail(index, m, |i, old_t| {
@@ -4515,7 +4513,7 @@ where
     ) -> Result<VTemporalOrOpticalWithScale<V>, ReplaceTemporalByNameNoLossError>
     where
         V::Optical: OpticalFromTemporal<V::Temporal, LossFlag = ()>,
-        V::Temporal: TemporalMaybeToOptical<Warning = Nothing<()>, Error = Infallible>,
+        V::Temporal: TemporalMaybeToOptical<Warning = Nothing<()>, Error = !>,
     {
         self.name_has_existing_links(name)?;
         let ret = self
@@ -5389,7 +5387,6 @@ where
         L: LayoutKeywords + LayoutOptMeasKeywords,
         T: Copy + Zero + HeaderString + Into<u64>,
         u64: TryInto<T>,
-        <u64 as TryInto<T>>::Error: Default,
         WriteTEXTHeaderError: From<<u64 as TryInto<T>>::Error>,
     {
         let req = self

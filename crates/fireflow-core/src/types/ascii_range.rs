@@ -332,8 +332,6 @@ mod python {
 
     use pyo3::{prelude::*, types::PyInt};
 
-    use std::convert::Infallible;
-
     impl<'py> FromPyObject<'_, 'py> for FixedAsciiRange {
         type Error = PyErr;
         fn extract(obj: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
@@ -344,7 +342,7 @@ mod python {
     impl<'py> IntoPyObject<'py> for FixedAsciiRange {
         type Target = PyInt;
         type Output = Bound<'py, PyInt>;
-        type Error = Infallible;
+        type Error = !;
 
         fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
             self.value().into_pyobject(py)

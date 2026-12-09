@@ -207,8 +207,6 @@ mod python {
 
     use pyo3::{exceptions::PyValueError, prelude::*, types::PyString};
 
-    use std::convert::Infallible;
-
     impl<'a, 'py> FromPyObject<'a, 'py> for &'a NEStr {
         type Error = PyErr;
         fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
@@ -220,7 +218,7 @@ mod python {
     impl<'py> IntoPyObject<'py> for &'_ NEStr {
         type Target = PyString;
         type Output = Bound<'py, Self::Target>;
-        type Error = Infallible;
+        type Error = !;
 
         fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
             self.as_str().into_pyobject(py)

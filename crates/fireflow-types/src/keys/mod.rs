@@ -181,8 +181,6 @@ mod python {
     use pyo3::prelude::*;
     use pyo3::types::PyString;
 
-    use std::convert::Infallible;
-
     macro_rules! impl_to_from_str {
         ($t:ident) => {
             impl<'py> FromPyObject<'_, 'py> for $t {
@@ -195,7 +193,7 @@ mod python {
             impl<'py> IntoPyObject<'py> for $t {
                 type Target = PyString;
                 type Output = Bound<'py, PyString>;
-                type Error = Infallible;
+                type Error = !;
 
                 fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
                     self.to_string().into_pyobject(py)

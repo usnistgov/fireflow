@@ -644,10 +644,10 @@ class TestCore:
         The measurement part of $TR must always point to an optical measurement."""
         # cannot point to temporal measurement
         with pytest.raises(pf.RelationalError):
-            core.tr = (LINK_NAME2, 0)
+            core.tr = (LINK_NAME2, Decimal(0))
         # cannot point to fictitious measurement
         with pytest.raises(pf.RelationalError):
-            core.tr = ("infestis", 0)
+            core.tr = ("infestis", Decimal(0))
 
     @all_core
     def test_par(self, core: AnyCore) -> None:
@@ -2128,7 +2128,7 @@ class TestCore:
     @all_core3
     def test_remove_meas_by_name_with_tr(self, core: AnyCore) -> None:
         """Test removing measurement with $TR pointing to it (should error)."""
-        core.tr = (LINK_NAME1, 1)
+        core.tr = (LINK_NAME1, Decimal(1))
         assert core.remove_measurement_by_name(LINK_NAME2) is not None
         assert core.remove_measurement_by_name(LINK_NAME3) is not None
         # choke if linked

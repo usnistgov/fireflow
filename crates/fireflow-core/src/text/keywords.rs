@@ -2568,6 +2568,25 @@ impl TextRange {
     where
         T: TryFrom<Self, Error = RangeToIntError<T>> + Bounded + Copy,
     {
+        // Avoid memory locks by setting a hard upper limit to $PnR.
+        //
+        // If $PnR is something like 1e1000000000, this can easily be stored in
+        // a BigDecimal since the base is 1 and the scale is -1000000000.
+        // However, since we need to subtract 1 from this in order to process an
+        // integer range properly, the base will become 99999...(something huge)
+        // and the scale will become 0. Since base is a BigInt, this large
+        // number is heap-allocated which causes a memory lock. Furthermore,
+        // displaying this number as an error will require showing a huge number
+        // of digits (vs "1e+1000000000"), which also causes a lock.
+        //
+        // The solution is to truncate $PnR values to some number that is large
+        // enough that nobody will notice/care but small enough not to cause a
+        // memory lock for the files that have large $PnR values (if they
+        // exist). The limit here is 1e1000, which would require 1000 digits in
+        // the TEXT segment for $PnR. Hopefully nobody tries to do this, but if
+        // they do, at least the program won't lock.
+        let hard_limit = BigDecimal::from_bigint(1_u8.into(), -1000);
+        let value = Self(hard_limit.min(self.0));
         // NOTE if $PnR is 0, then this will send a -1 (as a BigDecimal) to the
         // uint converter which will then underflow since -1 is not a valid
         // u8-u64 value.
@@ -2576,11 +2595,7 @@ impl TextRange {
             reason = "false positive, BigDecimal overflow limit \
                       is not fixed and only limited by memory"
         )]
-        // TODO fix pathological case where input is something like 1e100000000
-        // which is actually a small number internally because it stores a 1 and
-        // a 100000000 to encode the decimal shift. However, subtracting 1 will
-        // produce a 9999....(very big) which will crash.
-        let (x, y) = (self - Self::from(1_u8)).into_uint_inner();
+        let (x, y) = (value - Self::from(1_u8)).into_uint_inner();
         (BitmaskValue(x), y)
     }
 

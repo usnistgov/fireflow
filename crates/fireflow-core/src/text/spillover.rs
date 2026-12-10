@@ -17,6 +17,7 @@ use nonempty::{
     IntoIteratorExt as _, NEConcat, NEConcat5, NEDelim, NESlice, NEStr, NEString, NEVec,
     NonEmptyIterator as _, NonEmptyStringError, ToDisplayNE, ToNE,
 };
+use type_families::BifunctorOnce as _;
 
 use derive_more::{AsRef, Display, From};
 use derive_new::new;
@@ -25,6 +26,7 @@ use ndarray::Array2;
 use thiserror::Error;
 
 use std::hash::Hash;
+use std::mem::take;
 use std::num::{NonZeroUsize, ParseIntError};
 
 #[cfg(feature = "serde")]
@@ -33,8 +35,18 @@ use serde::Serialize;
 #[cfg(feature = "python")]
 use {fireflow_core_proc::DisplayAsPyErr, fireflow_types::python as py};
 
-/// The $SPILLOVER keyword (3.1+)
-pub type Spillover = GenericSpillover<Shortname>;
+/// The $SPILLOVER keyword (3.1+) which has at least a 2x2 matrix.
+pub type NESpillover = GenericSpillover<Shortname>;
+
+/// The $SPILLOVER keyword (3.1+) with the option of being empty.
+///
+/// This wrapper is necessary to deal with empty matrices which are written
+/// as `"0"`.
+#[derive(Clone, AsRef, PartialEq, Debug, From, Default)]
+#[as_ref(Option<NESpillover>)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct Spillover(pub Option<NESpillover>);
 
 #[derive(new, Default, Debug, PartialEq)]
 pub struct SpilloverDiagnostics {
@@ -61,17 +73,29 @@ pub struct GenericSpillover<T> {
     matrix: Array2<f32>,
 }
 
+impl NESpillover {
+    /// Return error if any names in matrix are not in measurement vector
+    pub(crate) fn invalid_link_errors(
+        &self,
+        names: &NamedSet<'_>,
+    ) -> impl Iterator<Item = KeyToNameLinkError<Spillover>> {
+        names.invalid_link_errors(&self.measurements)
+    }
+}
+
 impl Spillover {
     pub(crate) fn reassign(&mut self, mapping: &NameMapping) {
-        for n in &mut self.measurements {
-            if let Some(new) = mapping.get(n) {
-                *n = (*new).clone();
+        if let Some(s) = self.0.as_mut() {
+            for n in &mut s.measurements {
+                if let Some(new) = mapping.get(n) {
+                    *n = (*new).clone();
+                }
             }
+            assert!(
+                s.measurements.iter().unique().count() == s.measurements.len(),
+                "reassigned names are not unique"
+            );
         }
-        assert!(
-            self.measurements.iter().unique().count() == self.measurements.len(),
-            "reassigned names are not unique"
-        );
     }
 
     /// Return error if any about-to-removed names are in spillover measurements
@@ -79,30 +103,30 @@ impl Spillover {
     where
         C: HasLink<Inner = Shortname>,
     {
-        let ns = self
-            .measurements
-            .iter()
-            .filter(|n| names.has_link(n))
-            .cloned()
-            .try_into_nonempty_iter();
-        ns.map(|js| ExistingNamedLinkError::new(DollarKey::default(), js.collect()))
-    }
-
-    /// Return error if any names in matrix are not in measurement vector
-    pub(crate) fn invalid_link_errors(
-        &self,
-        names: &NamedSet<'_>,
-    ) -> impl Iterator<Item = KeyToNameLinkError<Self>> {
-        names.invalid_link_errors(&self.measurements)
+        if let Some(s) = self.0.as_ref() {
+            let ns = s
+                .measurements
+                .iter()
+                .filter(|n| names.has_link(n))
+                .cloned()
+                .try_into_nonempty_iter();
+            ns.map(|js| ExistingNamedLinkError::new(DollarKey::default(), js.collect()))
+        } else {
+            None
+        }
     }
 
     /// Remove $SPILLOVER if any names in matrix are not in measurement vector
     pub(crate) fn remove_invalid_link(
-        src: &mut Option<Self>,
+        &mut self,
         names: &NamedSet<'_>,
     ) -> Option<RemovedNamedLink<Self>> {
-        let go = |s: &Self| names.error_link_name(&s.measurements);
-        RemovedNamedLink::remove_invalid_link(src, go)
+        let go = |s: &NESpillover| names.error_link_name(&s.measurements);
+        let ln = self.0.as_ref().and_then(go);
+        ln.map(|x| {
+            let _ = take(self);
+            RemovedNamedLink::new(x)
+        })
     }
 }
 
@@ -110,7 +134,7 @@ impl GenericSpillover<MeasIndex> {
     pub(crate) fn try_into_named(
         self,
         names: &[&Shortname],
-    ) -> Result<Spillover, KeyToIndexLinkError<Spillover>> {
+    ) -> Result<NESpillover, KeyToIndexLinkError<Spillover>> {
         let mut it = self.measurements.into_iter();
         let mut ms = vec![];
         let mut missing = None;
@@ -127,7 +151,7 @@ impl GenericSpillover<MeasIndex> {
             es.extend(it);
             return Err(KeyToIndexLinkError::new_i0(es));
         }
-        Ok(Spillover::new(ms, self.matrix))
+        Ok(NESpillover::new(ms, self.matrix))
     }
 }
 
@@ -223,13 +247,13 @@ impl<'a> GenericSpillover<&'a str> {
     }
 }
 
-impl HasDelim for Spillover {
+impl HasDelim for NESpillover {
     fn has_delim(&self, d: TEXTDelim) -> Option<DelimCollisionError> {
         self.measurements.iter().find_map(|m| m.has_delim(d))
     }
 }
 
-impl<'a> ToDisplayNE<'a> for Spillover {
+impl<'a> ToDisplayNE<'a> for NESpillover {
     type NE = NEConcat5<
         NonZeroUsize,
         char,
@@ -251,7 +275,7 @@ impl<'a> ToDisplayNE<'a> for Spillover {
     }
 }
 
-impl FromStrWith for Spillover {
+impl FromStrWith for NESpillover {
     type Err = ParseSpilloverError;
     type Payload<'a> = &'a [&'a Shortname];
     type Diagnostic = SpilloverDiagnostics;
@@ -264,7 +288,7 @@ impl FromStrWith for Spillover {
     ) -> FromStrWithResult<Self> {
         let trim_flag = conf.trim_intra_value_whitespace;
         let (m, was_trimmed) = GenericSpillover::from_str(s.as_str(), trim_flag)?;
-        let trimmed = was_trimmed.then(|| (Self::std0(), s.to_owned().into()));
+        let trimmed = was_trimmed.then(|| (Spillover::std0(), s.to_owned().into()));
         let use_indices = match conf.spillover_measurement_mode {
             SpilloverMeasurementMode::Guess => m.measurements.iter().all(|x| {
                 if let Ok(i) = x.parse::<MeasIndex>() {
@@ -301,6 +325,27 @@ impl FromStrWith for Spillover {
         };
         let diag = SpilloverDiagnostics::new(trimmed, Some(use_indices));
         Ok(Diagnosed::new(ret, diag))
+    }
+}
+
+impl FromStrWith for Spillover {
+    type Err = ParseSpilloverError;
+    type Payload<'a> = &'a [&'a Shortname];
+    type Diagnostic = SpilloverDiagnostics;
+    type Config = EvaledReadStdKeywordsConfig;
+
+    fn from_str_with(
+        s: &NEStr,
+        ordered_names: Self::Payload<'_>,
+        conf: &Self::Config,
+    ) -> FromStrWithResult<Self> {
+        if s == "0" {
+            let diag = SpilloverDiagnostics::default();
+            Ok(Diagnosed::new(Self(None), diag))
+        } else {
+            NESpillover::from_str_with(s, ordered_names, conf)
+                .map(|diag| diag.first_once(|x| Self(Some(x))))
+        }
     }
 }
 
@@ -365,6 +410,15 @@ mod tests {
     use assert_matches::assert_matches;
 
     #[test]
+    fn spillover_empty() {
+        let conf = EvaledReadStdKeywordsConfig::default();
+        let ns = [];
+        let v = ne_str!("0");
+        let res = Spillover::from_str_with(v, &ns, &conf).unwrap().inner;
+        assert_eq!(res, Spillover(None));
+    }
+
+    #[test]
     fn spillover() {
         let conf = EvaledReadStdKeywordsConfig::default();
         let ns = [
@@ -374,9 +428,9 @@ mod tests {
         let v0 = ne_str!("2,X,Y,0,0,0,0");
         let v1 = ne_str!("3,X,Y,Z,0,0,0,0,0,0,0,0,0");
         let v2 = ne_str!("2,X,Y,1.1,1,0,-1.5");
-        assert_from_to_str_with::<Spillover>(v0, &ns, &conf);
-        assert_from_to_str_with::<Spillover>(v1, &ns, &conf);
-        assert_from_to_str_with::<Spillover>(v2, &ns, &conf);
+        assert_from_to_str_with::<NESpillover>(v0, &ns, &conf);
+        assert_from_to_str_with::<NESpillover>(v1, &ns, &conf);
+        assert_from_to_str_with::<NESpillover>(v2, &ns, &conf);
     }
 
     #[test]
@@ -390,7 +444,7 @@ mod tests {
             &"Y".parse::<Shortname>().unwrap(),
         ];
         let v = ne_str!("2,1,2,0,0,0,0");
-        let res = Spillover::from_str_with(v, &ns, &conf);
+        let res = NESpillover::from_str_with(v, &ns, &conf);
         let spill = res.unwrap().inner.as_string();
         assert_eq!(spill.as_str(), "2,X,Y,0,0,0,0");
     }
@@ -406,7 +460,7 @@ mod tests {
             &"Y".parse::<Shortname>().unwrap(),
         ];
         let v = ne_str!("2,1,2,0,0,0,0");
-        let res = Spillover::from_str_with(v, &ns, &conf);
+        let res = NESpillover::from_str_with(v, &ns, &conf);
         let spill = res.unwrap().inner.as_string();
         assert_eq!(spill.as_str(), "2,X,Y,0,0,0,0");
     }
@@ -422,7 +476,7 @@ mod tests {
             &"Y".parse::<Shortname>().unwrap(),
         ];
         let v = ne_str!("2,X,Y,0,0,0,0");
-        assert_from_to_str_with::<Spillover>(v, &ns, &conf);
+        assert_from_to_str_with::<NESpillover>(v, &ns, &conf);
     }
 
     #[test]
@@ -436,7 +490,7 @@ mod tests {
             &"Y".parse::<Shortname>().unwrap(),
         ];
         let v = ne_str!("2, X,  Y , 0, 0,    0, 0");
-        let res = Spillover::from_str_with(v, &ns, &conf);
+        let res = NESpillover::from_str_with(v, &ns, &conf);
         let spill = res.unwrap().inner.as_string();
         assert_eq!(spill.as_str(), "2,X,Y,0,0,0,0");
     }
@@ -458,7 +512,7 @@ mod tests {
 
         // let v = ne_str!("3,Y,Y,Z,0,0,0,0,0,0,0,0,0");
         assert_matches!(
-            Spillover::from_str_with(v, &ns, &conf),
+            NESpillover::from_str_with(v, &ns, &conf),
             Err(ParseSpilloverError::BadIndex(MalformedIndexError(_)))
         );
     }
@@ -475,7 +529,7 @@ mod tests {
         ];
         let v = ne_str!("2,3,2,0,0,0,0");
         assert_matches!(
-            Spillover::from_str_with(v, &ns, &conf),
+            NESpillover::from_str_with(v, &ns, &conf),
             Err(ParseSpilloverError::IndexLink(_))
         );
     }
@@ -489,7 +543,7 @@ mod tests {
         ];
         let v = ne_str!("3,Khn,,Klek,0,0,0,0,0,0,0,0,0");
         assert_eq!(
-            Spillover::from_str_with(v, &ns, &conf),
+            NESpillover::from_str_with(v, &ns, &conf),
             Err(ParseSpilloverError::Shortname(NonEmptyStringError))
         );
     }
@@ -503,7 +557,7 @@ mod tests {
         ];
         let v = ne_str!("3,Y,Y,Z,0,0,0,0,0,0,0,0,0");
         assert_eq!(
-            Spillover::from_str_with(v, &ns, &conf),
+            NESpillover::from_str_with(v, &ns, &conf),
             Err(ParseSpilloverError::Generic(
                 ParseGenericSpilloverError::New(NewSpilloverError::NonUnique)
             ))
@@ -516,7 +570,7 @@ mod tests {
         let ns = [&"potato".parse::<Shortname>().unwrap()];
         let v = ne_str!("1,potato,0");
         assert_eq!(
-            Spillover::from_str_with(v, &ns, &conf),
+            NESpillover::from_str_with(v, &ns, &conf),
             Err(ParseSpilloverError::Generic(
                 ParseGenericSpilloverError::New(NewSpilloverError::TooSmall)
             ))
@@ -529,7 +583,7 @@ mod tests {
         let ns = [&"wormtail".parse::<Shortname>().unwrap()];
         let v = ne_str!("2,wormtail");
         assert_eq!(
-            Spillover::from_str_with(v, &ns, &conf),
+            NESpillover::from_str_with(v, &ns, &conf),
             Err(ParseSpilloverError::Generic(
                 ParseGenericSpilloverError::TooFewNames {
                     total: 1,
@@ -548,7 +602,7 @@ mod tests {
         ];
         let v = ne_str!("2,moody,padfoot,0,0,0");
         assert_eq!(
-            Spillover::from_str_with(v, &ns, &conf),
+            NESpillover::from_str_with(v, &ns, &conf),
             Err(ParseSpilloverError::Generic(
                 ParseGenericSpilloverError::TooFewValues {
                     total: 3,
@@ -567,7 +621,7 @@ mod tests {
         ];
         let v = ne_str!("mantis shrimp,X,Y,0,0,0,0");
         assert_eq!(
-            Spillover::from_str_with(v, &ns, &conf),
+            NESpillover::from_str_with(v, &ns, &conf),
             Err(ParseSpilloverError::Generic(
                 ParseGenericSpilloverError::BadN
             ))
@@ -583,7 +637,7 @@ mod tests {
         ];
         let v = ne_str!("2,X,Y,0,0,0,threepointonefouronefivenine");
         assert_eq!(
-            Spillover::from_str_with(v, &ns, &conf),
+            NESpillover::from_str_with(v, &ns, &conf),
             Err(ParseSpilloverError::Generic(
                 ParseGenericSpilloverError::BadFloat
             ))
@@ -598,7 +652,7 @@ mod tests {
         ];
         let matrix = Array2::from_shape_vec((2, 3), vec![0.0; 6]).unwrap();
         assert_eq!(
-            Spillover::try_new(ns, matrix),
+            NESpillover::try_new(ns, matrix),
             Err(NewSpilloverError::NonSquare)
         );
     }
@@ -612,7 +666,7 @@ mod tests {
         ];
         let matrix = Array2::from_shape_vec((2, 2), vec![0.0; 4]).unwrap();
         assert_eq!(
-            Spillover::try_new(ns, matrix),
+            NESpillover::try_new(ns, matrix),
             Err(NewSpilloverError::NameLen)
         );
     }
@@ -622,12 +676,12 @@ mod tests {
 mod python {
     use crate::types::shortname::Shortname;
 
-    use super::Spillover;
+    use super::NESpillover;
 
     use numpy::{IntoPyArray as _, PyReadonlyArray2};
     use pyo3::{prelude::*, types::PyTuple};
 
-    impl<'py> FromPyObject<'_, 'py> for Spillover {
+    impl<'py> FromPyObject<'_, 'py> for NESpillover {
         type Error = PyErr;
         fn extract(obj: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
             let (measurements, arr): (Vec<Shortname>, PyReadonlyArray2<f32>) = obj.extract()?;
@@ -636,7 +690,7 @@ mod python {
         }
     }
 
-    impl<'py> IntoPyObject<'py> for Spillover {
+    impl<'py> IntoPyObject<'py> for NESpillover {
         type Target = PyTuple;
         type Output = Bound<'py, PyTuple>;
         type Error = PyErr;

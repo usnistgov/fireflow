@@ -2843,6 +2843,12 @@ pub struct UnstainedCenters(pub HashMap<Shortname, f32>);
 #[derive(Clone)]
 pub struct NEUnstainedCenters(pub(crate) NEMap<Shortname, f32>);
 
+impl HasDelim for NEUnstainedCenters {
+    fn has_delim(&self, d: TEXTDelim) -> Option<DelimCollisionError> {
+        self.0.keys().into_iter().find_map(|m| m.has_delim(d))
+    }
+}
+
 impl<'a> ToDisplayNE<'a> for NEUnstainedCenters {
     type NE = NEConcat5<
         NonZeroUsize,
@@ -3323,7 +3329,7 @@ kw_opt_root_string!(Plateid, Plateid);
 kw_opt_root_string!(Platename, Platename);
 kw_opt_root_string!(Wellid, Wellid);
 
-kw_opt_meta!(Spillover, Spillover, Option<Self>);
+kw_opt_meta!(Spillover, Spillover, Spillover);
 
 kw_opt_meta!(Vol, Vol, Option<Self>);
 

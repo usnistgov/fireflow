@@ -13024,7 +13024,7 @@ impl Kw {
             Self::Carriertype => "Carriertype",
             Self::Locationid => "Locationid",
             Self::UnstainedInfo => "UnstainedInfo",
-            Self::Spillover => return parse_quote!(fireflow_core::text::spillover::Spillover),
+            Self::Spillover => return parse_quote!(fireflow_core::text::spillover::NESpillover),
             Self::UnstainedCenters => "UnstainedCenters",
             Self::Tr => "Trigger",
         };

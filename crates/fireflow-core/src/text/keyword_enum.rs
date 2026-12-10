@@ -7,7 +7,7 @@ use crate::meas::GainLossError;
 use crate::text::datetimes::{BeginDateTime, EndDateTime};
 use crate::text::keywords as kws;
 use crate::text::keywords::ValueToStdKey;
-use crate::text::spillover::Spillover;
+use crate::text::spillover::NESpillover;
 use crate::text::timestamps::FCSDate;
 use crate::types::shortname::Shortname;
 
@@ -32,6 +32,8 @@ use thiserror::Error;
 use std::fmt::{self, Write as _};
 use std::marker::PhantomData;
 use std::num::NonZeroU32;
+
+use super::spillover::Spillover;
 
 #[cfg(feature = "serde")]
 use {fireflow_types::keys::raw_std::BlankKeyword, serde::Serialize};
@@ -264,7 +266,7 @@ pub enum OptRootKeyword<'a> {
     LastModified(SplitKeyword<kws::LastModified>),
     Originality(SplitKeyword<kws::Originality>),
     Mode3_2(SplitKeyword<kws::Mode3_2>),
-    Spillover(RefKeyword<'a, Spillover>),
+    Spillover(SplitKeyword_<DollarKey<Spillover>, &'a NESpillover>),
     Cyt(NEStringKeyword<'a, kws::Cyt>),
     Cytsn(NEStringKeyword<'a, kws::Cytsn>),
     Com(NEStringKeyword<'a, kws::Com>),
@@ -811,6 +813,13 @@ impl<'a> OptRootKeyword<'a> {
             x.try_ne()?,
         )))
     }
+
+    pub(crate) fn from_maybe_spillover(x: &'a Spillover) -> Option<Self> {
+        Some(Self::from(SplitKeyword_::new(
+            DollarKey::default(),
+            x.0.as_ref()?,
+        )))
+    }
 }
 
 impl<'a> OptOpticalKeyword<'a> {
@@ -951,7 +960,8 @@ impl HasDelim for OptRootKeyword<'_> {
             Self::GateMeas(x) => x.has_delim(d),
             Self::Unicode(x) => x.has_delim(d),
             Self::Tr(x) => x.has_delim(d),
-            Self::Spillover(x) => x.has_delim(d),
+            Self::UnstainedCenters(x) => x.value.has_delim(d),
+            Self::Spillover(x) => x.value.has_delim(d),
             Self::Cyt(x) => x.value.has_delim(d),
             Self::Cytsn(x) => x.value.has_delim(d),
             Self::Com(x) => x.value.has_delim(d),

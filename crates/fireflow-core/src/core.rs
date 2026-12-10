@@ -104,7 +104,7 @@ use crate::text::relational::{
     ExistingIndexedLinkError, ExistingLinkError, ExistingLinkErrors, HasLink, IndicesToRemove,
     KeyToNameLinkError, RemovedLink,
 };
-use crate::text::spillover::{Spillover, SpilloverDiagnostics};
+use crate::text::spillover::{Spillover, NESpillover, SpilloverDiagnostics};
 use crate::text::timestamps::{
     Btim, Etim, FCSDate, FCSTime, FCSTime60, FCSTime60Error, FCSTime100, FCSTime100Error,
     FCSTimeError, LookupTimestampsError, Timestamps, TimestampsDiagnostics, Xtim,
@@ -514,10 +514,10 @@ pub struct InnerRootMeta3_1 {
     cytsn: Cytsn,
 
     /// Value of $SPILLOVER
-    #[as_ref(Option<Spillover>)]
+    #[as_ref(Option<NESpillover>)]
     #[new(into)]
     // NOTE not mutable to prevent mutation when part of Core
-    spillover: Option<Spillover>,
+    spillover: Spillover,
 
     /// Values of $LAST_MODIFIED/$LAST_MODIFIER/$ORIGINALITY
     #[as_ref(LastModifier, Option<LastModified>, Option<Originality>)]
@@ -578,10 +578,10 @@ pub struct InnerRootMeta3_2 {
     cyt: Cyt3_2,
 
     /// Value of $SPILLOVER
-    #[as_ref(Option<Spillover>)]
+    #[as_ref(Option<NESpillover>)]
     #[new(into)]
     // NOTE not mutable to prevent mutation when part of Core
-    spillover: Option<Spillover>,
+    spillover: Spillover,
 
     /// Value of $CYTSN
     #[as_ref(Cytsn)]
@@ -2025,18 +2025,18 @@ impl HasCompensation for InnerRootMeta3_0 {
 
 pub trait HasSpillover {
     // private as_mut
-    fn spill_mut(&mut self, _: private::NoTouchy) -> &mut Option<Spillover>;
+    fn spill_mut(&mut self, _: private::NoTouchy) -> &mut Option<NESpillover>;
 }
 
 impl HasSpillover for InnerRootMeta3_1 {
-    fn spill_mut(&mut self, _: private::NoTouchy) -> &mut Option<Spillover> {
-        &mut self.spillover
+    fn spill_mut(&mut self, _: private::NoTouchy) -> &mut Option<NESpillover> {
+        &mut self.spillover.0
     }
 }
 
 impl HasSpillover for InnerRootMeta3_2 {
-    fn spill_mut(&mut self, _: private::NoTouchy) -> &mut Option<Spillover> {
-        &mut self.spillover
+    fn spill_mut(&mut self, _: private::NoTouchy) -> &mut Option<NESpillover> {
+        &mut self.spillover.0
     }
 }
 
@@ -2363,7 +2363,8 @@ impl LookupMetaroot<Identity<Shortname>> for InnerRootMeta3_1 {
         let plate = PlateData::lookup(kws);
 
         let (vol, ve) = Vol::remove_or_drop_root_opt(kws, conf.as_ref());
-        let (spill, se) = Spillover::remove_or_drop_root_opt_with(kws, &ordered_names[..], conf);
+        let (spill, se) =
+            Spillover::remove_or_drop_root_opt_with(kws, &ordered_names[..], conf);
 
         let subset = SubsetData::lookup(kws, conf.as_ref())
             .map_warnings_and_errors(LookupMetarootWarning::from);
@@ -2428,7 +2429,8 @@ impl LookupMetaroot<Identity<Shortname>> for InnerRootMeta3_2 {
         let (mode, me) = Mode3_2::remove_or_drop_root_opt(kws, conf.as_ref());
         let (u_out, ue) = UnstainedData::lookup(kws, conf);
         let (vol, ve) = Vol::remove_or_drop_root_opt(kws, conf.as_ref());
-        let (spill, se) = Spillover::remove_or_drop_root_opt_with(kws, &ordered_names[..], conf);
+        let (spill, se) =
+            Spillover::remove_or_drop_root_opt_with(kws, &ordered_names[..], conf);
 
         let modif = ModificationData::lookup(kws, conf)
             .map_warnings_and_errors(LookupMetarootWarning::from);
@@ -3298,7 +3300,7 @@ impl VersionedRootMeta for InnerRootMeta3_1 {
     ) -> impl Iterator<Item = BrokenNamedLinkError> {
         self.spillover
             .as_ref()
-            .into_iter()
+            .iter()
             .flat_map(|sp| sp.invalid_link_errors(names))
             .map(BrokenNamedLinkError::from)
     }
@@ -3332,8 +3334,7 @@ impl VersionedRootMeta for InnerRootMeta3_1 {
         C: HasLink<Inner = Shortname>,
     {
         self.spillover
-            .as_ref()
-            .and_then(|s| s.existing_link_error(names))
+            .existing_link_error(names)
             .map(AnyExistingNamedLinkError::from)
             .into_iter()
     }
@@ -3352,9 +3353,7 @@ impl VersionedRootMeta for InnerRootMeta3_1 {
     }
 
     fn rename_meas_links_inner(&mut self, mapping: &NameMapping) {
-        if let Some(s) = self.spillover.as_mut() {
-            s.reassign(mapping);
-        }
+        self.spillover.reassign(mapping);
     }
 
     fn insert_meas_index_inner(&mut self, i: MeasIndex) {
@@ -3372,7 +3371,7 @@ impl VersionedRootMeta for InnerRootMeta3_1 {
     fn keywords_opt_inner(&self) -> impl Iterator<Item = OptRootKeyword<'_>> {
         let x0 = OptRootKeyword::from_str(&self.cyt);
         let x1 = OptRootKeyword::from_str(&self.cytsn);
-        let x2 = self.spillover.as_ref().map(OptRootKeyword::from_ref);
+        let x2 = OptRootKeyword::from_maybe_spillover(&self.spillover);
         let x3 = self.vol.map(OptRootKeyword::from_value);
         [x0, x1, x2, x3]
             .into_iter()
@@ -3397,7 +3396,7 @@ impl VersionedRootMeta for InnerRootMeta3_2 {
         let sp = self
             .spillover
             .as_ref()
-            .into_iter()
+            .iter()
             .flat_map(|sp| sp.invalid_link_errors(names))
             .map(BrokenNamedLinkError::from);
         self.unstained
@@ -3440,8 +3439,7 @@ impl VersionedRootMeta for InnerRootMeta3_2 {
     {
         let spill = self
             .spillover
-            .as_ref()
-            .and_then(|s| s.existing_link_error(names))
+            .existing_link_error(names)
             .map(AnyExistingNamedLinkError::from);
         let us = self
             .unstained
@@ -3465,9 +3463,7 @@ impl VersionedRootMeta for InnerRootMeta3_2 {
     }
 
     fn rename_meas_links_inner(&mut self, mapping: &NameMapping) {
-        if let Some(x) = self.spillover.as_mut() {
-            x.reassign(mapping);
-        }
+        self.spillover.reassign(mapping);
         self.unstained.unstainedcenters.reassign(mapping);
     }
 
@@ -3487,7 +3483,7 @@ impl VersionedRootMeta for InnerRootMeta3_2 {
         let x0 = OptRootKeyword::from_str(&self.cytsn);
         let x1 = OptRootKeyword::from_str(&self.flowrate);
         let x2 = self.mode.map(OptRootKeyword::from_value);
-        let x3 = self.spillover.as_ref().map(OptRootKeyword::from_ref);
+        let x3 = OptRootKeyword::from_maybe_spillover(&self.spillover);
         let x4 = self.vol.map(OptRootKeyword::from_value);
         [x0, x1, x2, x3, x4]
             .into_iter()
@@ -3857,7 +3853,7 @@ impl CoreTEXT3_1 {
         etim: Option<Etim<FCSTime100>>,
         date: Option<FCSDate>,
         cytsn: Cytsn,
-        spillover: Option<Spillover>,
+        spillover: Option<NESpillover>,
         last_modifier: LastModifier,
         last_mod_date: Option<LastModified>,
         originality: Option<Originality>,
@@ -3929,7 +3925,7 @@ impl CoreTEXT3_2 {
         begindatetime: Option<BeginDateTime>,
         enddatetime: Option<EndDateTime>,
         cytsn: Cytsn,
-        spillover: Option<Spillover>,
+        spillover: Option<NESpillover>,
         last_modifier: LastModifier,
         last_mod_date: Option<LastModified>,
         originality: Option<Originality>,
@@ -4927,9 +4923,9 @@ where
     }
 
     /// Show $SPILLOVER
-    pub fn spillover(&self) -> Option<&Spillover>
+    pub fn spillover(&self) -> Option<&NESpillover>
     where
-        V::RootMeta: AsRef<Option<Spillover>>,
+        V::RootMeta: AsRef<Option<NESpillover>>,
     {
         self.rootmeta.specific.as_ref().as_ref()
     }
@@ -4938,7 +4934,7 @@ where
     ///
     /// Return error if any measurements reference temporal measurement or
     /// if supplied matrix is invalid.
-    pub fn set_spillover(&mut self, spillover: Option<Spillover>) -> Result<(), SetSpilloverErrors>
+    pub fn set_spillover(&mut self, spillover: Option<NESpillover>) -> Result<(), SetSpilloverErrors>
     where
         V::RootMeta: HasSpillover,
     {
@@ -5195,7 +5191,7 @@ where
     #[cfg(feature = "serde")]
     fn named_spillover(&self) -> Option<(Vec<Shortname>, Array2<f32>)>
     where
-        V::RootMeta: AsRef<Option<Spillover>>,
+        V::RootMeta: AsRef<Option<NESpillover>>,
     {
         self.spillover().as_ref().map(|c| {
             let ns: &[Shortname] = c.as_ref();

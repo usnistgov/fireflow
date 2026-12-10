@@ -522,31 +522,31 @@ mod tests {
 
     #[test]
     fn padded_zero() {
-        let v = PaddedU64::new(3, '0', 0).to_ne_string();
+        let v = PaddedU64::<3, '0'>::new(0).to_ne_string();
         assert_eq!(v.as_str(), "000");
     }
 
     #[test]
     fn padded_zero_nopad() {
-        let v = PaddedU64::new(0, '0', 0).to_ne_string();
+        let v = PaddedU64::<0, '0'>::new(0).to_ne_string();
         assert_eq!(v.as_str(), "0");
     }
 
     #[test]
     fn padded_one() {
-        let v = PaddedU64::new(3, '0', 1).to_ne_string();
+        let v = PaddedU64::<3, '0'>::new(1).to_ne_string();
         assert_eq!(v.as_str(), "001");
     }
 
     #[test]
     fn padded_one_nopad() {
-        let v = PaddedU64::new(0, '0', 1).to_ne_string();
+        let v = PaddedU64::<0, '0'>::new(1).to_ne_string();
         assert_eq!(v.as_str(), "1");
     }
 
     #[test]
     fn padded_not_enough() {
-        let v = PaddedU64::new(2, '0', 100).to_ne_string();
+        let v = PaddedU64::<2, '0'>::new(100).to_ne_string();
         assert_eq!(v.as_str(), "100");
     }
 }

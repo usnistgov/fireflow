@@ -44,7 +44,7 @@ use fireflow_types::index::{MeasIndex, RegionIndex};
 use fireflow_types::keys::StdKey;
 use fireflow_types::keys::nonstd::DollarWrap;
 use fireflow_types::keys::raw_std::{DfcKey, IndexedKey, RegionKeyId, ToStd as _};
-use nonempty::{IntoIteratorExt as _, IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
+use nonempty::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 
 use derive_more::{AsRef, Display, From};
 use derive_new::new;
@@ -507,23 +507,6 @@ impl<T: ValueToStdKey> RemovedIndexLink<T> {
         T: ValueToStdKey<Index = ()>,
     {
         KeyToIndexLinkError::new_i0(self.indices)
-    }
-
-    pub(crate) fn remove_invalid_link<F, I>(src: &mut Option<T>, f: F) -> Option<Self>
-    where
-        F: FnOnce(&T) -> I,
-        I: IntoIterator<Item = MeasIndex>,
-    {
-        let mut removed = None;
-        *src = take(src).and_then(|s| {
-            if let Some(js) = f(&s).try_into_nonempty_iter() {
-                removed = Some(Self::new(js.collect()));
-                None
-            } else {
-                Some(s)
-            }
-        });
-        removed
     }
 }
 

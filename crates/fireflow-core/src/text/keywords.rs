@@ -1577,14 +1577,39 @@ pub enum LookupComp2_0Error {
 }
 
 /// The value of the $COMP keyword (3.0 only)
+#[derive(Clone, From, Into, AsRef, PartialEq, Debug, Delegate, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+#[cfg_attr(feature = "python", derive(FromInnerPyObject))]
+#[as_ref(Option<NECompensation3_0>)]
+#[delegate(ToDisplayNE<'a>, generics = "'a")]
+pub struct Compensation3_0(pub Option<NECompensation3_0>);
+
+/// The value of the $COMP keyword (3.0 only) which is at least at 2x2 matrix.
 #[derive(Clone, From, Into, AsRef, PartialEq, Debug, Delegate)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
 #[cfg_attr(feature = "python", derive(FromInnerPyObject))]
 #[as_ref(Array2<f32>, Compensation)]
 #[delegate(ToDisplayNE<'a>, generics = "'a")]
-pub struct Compensation3_0(pub Compensation);
+pub struct NECompensation3_0(pub Compensation);
 
 impl FromStrWith for Compensation3_0 {
+    type Err = ParseCompError;
+    type Payload<'a> = ();
+    type Diagnostic = Trimmed;
+    type Config = EvaledReadStdKeywordsConfig;
+
+    fn from_str_with(s: &NEStr, (): (), conf: &Self::Config) -> FromStrWithResult<Self> {
+        if s == "0" {
+            Ok(Diagnosed::default())
+        } else {
+            NECompensation3_0::from_str_with(s, (), conf).map(|x| x.first_once(|y| Self(Some(y))))
+        }
+    }
+}
+
+impl FromStrWith for NECompensation3_0 {
     type Err = ParseCompError;
     type Payload<'a> = ();
     type Diagnostic = Trimmed;
@@ -1595,7 +1620,7 @@ impl FromStrWith for Compensation3_0 {
     }
 }
 
-impl FromStrDelim for Compensation3_0 {
+impl FromStrDelim for NECompensation3_0 {
     type Err = ParseCompError;
     const DELIM: char = ',';
 
@@ -1628,26 +1653,31 @@ impl FromStrDelim for Compensation3_0 {
 
 impl Compensation3_0 {
     pub(crate) fn invalid_link_errors(&self, par: Par) -> Option<KeyToIndexLinkError<Self>> {
-        let m: &Array2<_> = self.as_ref();
-        (par.0..m.nrows())
-            .map(MeasIndex::from)
-            .try_into_nonempty_iter()
-            .map(|js| KeyToIndexLinkError::new_i0(js.collect()))
+        if let Some(c) = self.0.as_ref() {
+            let m: &Array2<_> = c.as_ref();
+            (par.0..m.nrows())
+                .map(MeasIndex::from)
+                .try_into_nonempty_iter()
+                .map(|js| KeyToIndexLinkError::new_i0(js.collect()))
+        } else {
+            None
+        }
     }
 
-    pub(crate) fn remove_invalid_link(
-        src: &mut Option<Self>,
-        par: Par,
-    ) -> Option<RemovedIndexLink<Self>> {
-        let go = |c: &Self| {
+    pub(crate) fn remove_invalid_link(&mut self, par: Par) -> Option<RemovedIndexLink<Self>> {
+        let go = |c: &NECompensation3_0| {
             let m: &Array2<_> = c.as_ref();
-            (par.0..m.nrows()).map(MeasIndex::from)
+            NEVec::try_from_vec((par.0..m.nrows()).map(MeasIndex::from).collect())
         };
-        RemovedIndexLink::remove_invalid_link(src, go)
+        let ln = self.0.as_ref().and_then(go);
+        ln.map(|x| {
+            let _ = take(self);
+            RemovedIndexLink::new(x)
+        })
     }
 }
 
-/// Error when parsing [`Compensation3_0`] from string
+/// Error when parsing [`NECompensation3_0`] from string
 #[derive(Debug, Error, PartialEq, Eq, Copy, Clone)]
 pub enum ParseCompError {
     #[error("Expected {expected} entries, found {found}")]
@@ -3314,7 +3344,7 @@ kw_time!(Btim3_1, Btim, FCSTime100, FCSTime100Error, Btim);
 kw_time!(Etim3_1, Etim, FCSTime100, FCSTime100Error, Etim);
 
 // 3.0 only
-kw_opt_meta!(Compensation3_0, Comp, Option<Self>);
+kw_opt_meta!(Compensation3_0, Comp, Compensation3_0);
 kw_opt_meta!(Unicode, Unicode, Option<Self>);
 
 // for 3.0+
@@ -4868,16 +4898,25 @@ mod tests {
     #[test]
     fn str_compensation() {
         let conf = EvaledReadStdKeywordsConfig::default();
-        assert_from_to_str_with::<Compensation3_0>(ne_str!("2,0,0,0,0"), (), &conf);
-        assert_from_to_str_with::<Compensation3_0>(ne_str!("3,0,0,0,0,0,0,0,0,0"), (), &conf);
-        assert_from_to_str_with::<Compensation3_0>(ne_str!("2,1.1,1,0,-1.5"), (), &conf);
+        assert_from_to_str_with::<NECompensation3_0>(ne_str!("2,0,0,0,0"), (), &conf);
+        assert_from_to_str_with::<NECompensation3_0>(ne_str!("3,0,0,0,0,0,0,0,0,0"), (), &conf);
+        assert_from_to_str_with::<NECompensation3_0>(ne_str!("2,1.1,1,0,-1.5"), (), &conf);
+    }
+
+    #[test]
+    fn str_compensation_empty() {
+        let conf = EvaledReadStdKeywordsConfig::default();
+        let res = Compensation3_0::from_str_with(ne_str!("0"), (), &conf)
+            .unwrap()
+            .inner;
+        assert_eq!(res, Compensation3_0::default());
     }
 
     #[test]
     fn str_compensation_too_small() {
         let conf = EvaledReadStdKeywordsConfig::default();
         assert_eq!(
-            Compensation3_0::from_str_with(ne_str!("1,0"), (), &conf),
+            NECompensation3_0::from_str_with(ne_str!("1,0"), (), &conf),
             Err(ParseCompError::New(NewSquareCompError::TooSmall))
         );
     }
@@ -4886,7 +4925,7 @@ mod tests {
     fn str_compensation_mismatch() {
         let conf = EvaledReadStdKeywordsConfig::default();
         assert_eq!(
-            Compensation3_0::from_str_with(ne_str!("2,0,0,0"), (), &conf),
+            NECompensation3_0::from_str_with(ne_str!("2,0,0,0"), (), &conf),
             Err(ParseCompError::WrongLength {
                 found: 3,
                 expected: 4
@@ -4898,7 +4937,7 @@ mod tests {
     fn str_compensation_badfloats() {
         let conf = EvaledReadStdKeywordsConfig::default();
         assert_eq!(
-            Compensation3_0::from_str_with(ne_str!("2,straberina,0,coconick"), (), &conf),
+            NECompensation3_0::from_str_with(ne_str!("2,straberina,0,coconick"), (), &conf),
             Err(ParseCompError::BadFloat)
         );
     }
@@ -4907,7 +4946,7 @@ mod tests {
     fn str_compensation_badn() {
         let conf = EvaledReadStdKeywordsConfig::default();
         assert_eq!(
-            Compensation3_0::from_str_with(ne_str!("inf,0,0,0,0"), (), &conf),
+            NECompensation3_0::from_str_with(ne_str!("inf,0,0,0,0"), (), &conf),
             Err(ParseCompError::BadLength)
         );
     }
@@ -4917,11 +4956,11 @@ mod tests {
         let v = ne_str!("2, 0, 0, 0, 0");
         let mut conf = EvaledReadStdKeywordsConfig::default();
         assert_eq!(
-            Compensation3_0::from_str_with(v, (), &conf),
+            NECompensation3_0::from_str_with(v, (), &conf),
             Err(ParseCompError::BadFloat)
         );
         conf.trim_intra_value_whitespace = true.into();
-        assert_from_to_str_almost_with::<Compensation3_0>(v, "2,0,0,0,0", (), &conf);
+        assert_from_to_str_almost_with::<NECompensation3_0>(v, "2,0,0,0,0", (), &conf);
     }
 
     #[test]

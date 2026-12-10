@@ -257,7 +257,7 @@ pub enum OptRootKeyword<'a> {
     Gating2_0(RefKeyword<'a, kws::Gating2_0>),
     Gating3_0(RefKeyword<'a, kws::Gating3_0>),
     Gating3_2(RefKeyword<'a, kws::Gating3_2>),
-    Comp(RefKeyword<'a, kws::Compensation3_0>),
+    Comp(SplitKeyword_<DollarKey<kws::Compensation3_0>, &'a kws::NECompensation3_0>),
     Unicode(RefKeyword<'a, kws::Unicode>),
     Abrt(SplitKeyword<kws::Abrt>),
     Lost(SplitKeyword<kws::Lost>),
@@ -814,7 +814,14 @@ impl<'a> OptRootKeyword<'a> {
         )))
     }
 
-    pub(crate) fn from_maybe_spillover(x: &'a Spillover) -> Option<Self> {
+    pub(crate) fn from_comp3_0(x: &'a kws::Compensation3_0) -> Option<Self> {
+        Some(Self::from(SplitKeyword_::new(
+            DollarKey::default(),
+            x.0.as_ref()?,
+        )))
+    }
+
+    pub(crate) fn from_spillover(x: &'a Spillover) -> Option<Self> {
         Some(Self::from(SplitKeyword_::new(
             DollarKey::default(),
             x.0.as_ref()?,

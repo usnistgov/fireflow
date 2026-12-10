@@ -83,10 +83,10 @@ use crate::text::keywords::{
     Abrt, AlphaNumType, AnyMeasScaleFix, CSTot, CSVBits, Carrierid, Carriertype, Cells, Com,
     Compensation2_0, Compensation3_0, Cyt, Cyt3_2, Cytsn, Exp, Feature, Fil, Flowrate, Gate, Inst,
     LastModified, LastModifier, Locationid, LookupComp2_0Error, LookupParError,
-    LookupTemporalGainError, Lost, Mode, Mode3_2, ModeUpgradeError, Nextdata, NoCytError, NumType,
-    Op, Originality, Par, Plateid, Platename, Proj, ScaleFix, Smno, Src, Sys, Timestep,
-    TimestepAdded, Tot, Trigger, Unicode, UnstainedCenters, UnstainedInfo, ValueToStdKey as _, Vol,
-    Wellid,
+    LookupTemporalGainError, Lost, Mode, Mode3_2, ModeUpgradeError, NECompensation3_0, Nextdata,
+    NoCytError, NumType, Op, Originality, Par, Plateid, Platename, Proj, ScaleFix, Smno, Src, Sys,
+    Timestep, TimestepAdded, Tot, Trigger, Unicode, UnstainedCenters, UnstainedInfo,
+    ValueToStdKey as _, Vol, Wellid,
 };
 use crate::text::lookup::{
     Diagnosed, OptKeyError, OptStKeyError, OptValue as _, ReqKeyError, ReqValue as _,
@@ -104,7 +104,7 @@ use crate::text::relational::{
     ExistingIndexedLinkError, ExistingLinkError, ExistingLinkErrors, HasLink, IndicesToRemove,
     KeyToNameLinkError, RemovedLink,
 };
-use crate::text::spillover::{Spillover, NESpillover, SpilloverDiagnostics};
+use crate::text::spillover::{NESpillover, Spillover, SpilloverDiagnostics};
 use crate::text::timestamps::{
     Btim, Etim, FCSDate, FCSTime, FCSTime60, FCSTime60Error, FCSTime100, FCSTime100Error,
     FCSTimeError, LookupTimestampsError, Timestamps, TimestampsDiagnostics, Xtim,
@@ -448,10 +448,10 @@ pub struct InnerRootMeta3_0 {
     cyt: Cyt,
 
     /// Value of $COMP
-    #[as_ref(Option<Compensation3_0>)]
+    #[as_ref(Option<NECompensation3_0>)]
     #[new(into)]
     // NOTE not mutable to prevent mutation when part of Core
-    comp: Option<Compensation3_0>,
+    comp: Compensation3_0,
 
     /// Values of $BTIM/ETIM/$DATE
     #[as_ref(Timestamps3_0, Option<FCSDate>)]
@@ -1959,7 +1959,7 @@ impl_ref_specific_ro!(
     RootMeta,
     InnerRootMeta3_0,
     Option<FCSDate>,
-    Option<Compensation3_0>,
+    Option<NECompensation3_0>,
     AppliedGates3_0
 );
 
@@ -2014,10 +2014,10 @@ impl HasCompensation for InnerRootMeta2_0 {
 }
 
 impl HasCompensation for InnerRootMeta3_0 {
-    type Comp = Compensation3_0;
+    type Comp = NECompensation3_0;
 
     fn comp_mut(&mut self, _: private::NoTouchy) -> &mut Option<Self::Comp> {
-        &mut self.comp
+        &mut self.comp.0
     }
 }
 
@@ -2326,7 +2326,7 @@ impl LookupMetaroot<Option<Shortname>> for InnerRootMeta3_0 {
             .map_errors(LookupMetarootError::from)
             .zip_commutative(mode)
             .map_ok_value(|((su, g), m)| {
-                let (co, c_trimmed) = co_out.into_opt_root_pair();
+                let (co, c_trimmed) = co_out.into_root_pair();
                 let (u, u_trimmed) = u_out.into_opt_root_pair();
                 let ret = Self::new(m, cyt, co, ts.inner, cytsn, u, su, g.inner);
                 let trimmed = c_trimmed.into_iter().chain(u_trimmed).collect();
@@ -2363,8 +2363,7 @@ impl LookupMetaroot<Identity<Shortname>> for InnerRootMeta3_1 {
         let plate = PlateData::lookup(kws);
 
         let (vol, ve) = Vol::remove_or_drop_root_opt(kws, conf.as_ref());
-        let (spill, se) =
-            Spillover::remove_or_drop_root_opt_with(kws, &ordered_names[..], conf);
+        let (spill, se) = Spillover::remove_or_drop_root_opt_with(kws, &ordered_names[..], conf);
 
         let subset = SubsetData::lookup(kws, conf.as_ref())
             .map_warnings_and_errors(LookupMetarootWarning::from);
@@ -2429,8 +2428,7 @@ impl LookupMetaroot<Identity<Shortname>> for InnerRootMeta3_2 {
         let (mode, me) = Mode3_2::remove_or_drop_root_opt(kws, conf.as_ref());
         let (u_out, ue) = UnstainedData::lookup(kws, conf);
         let (vol, ve) = Vol::remove_or_drop_root_opt(kws, conf.as_ref());
-        let (spill, se) =
-            Spillover::remove_or_drop_root_opt_with(kws, &ordered_names[..], conf);
+        let (spill, se) = Spillover::remove_or_drop_root_opt_with(kws, &ordered_names[..], conf);
 
         let modif = ModificationData::lookup(kws, conf)
             .map_warnings_and_errors(LookupMetarootWarning::from);
@@ -2743,7 +2741,7 @@ impl ConvertFromMetaroot<InnerRootMeta3_0> for InnerRootMeta2_0 {
                 Self::new(
                     value.mode,
                     value.cyt,
-                    value.comp.map(|x| x.0.into()),
+                    value.comp.0.map(|x| x.0.into()),
                     value.timestamps.map(Into::into),
                     ag,
                 )
@@ -3199,8 +3197,7 @@ impl VersionedRootMeta for InnerRootMeta3_0 {
     ) -> impl Iterator<Item = BrokenIndexedLinkError> {
         let comp = self
             .comp
-            .as_ref()
-            .and_then(|comp| comp.invalid_link_errors(*par))
+            .invalid_link_errors(*par)
             .map(BrokenIndexedLinkError::from);
         self.applied_gates
             .invalid_link_errors(par)
@@ -3239,7 +3236,7 @@ impl VersionedRootMeta for InnerRootMeta3_0 {
         // don't check specific indices for $COMP since this keyword links
         // all indices
         let k = DollarKey::<Compensation3_0>::default();
-        let comp = self.comp.as_ref().and_then(|_| {
+        let comp = self.comp.0.as_ref().and_then(|_| {
             (0..par.0)
                 .map(MeasIndex::from)
                 .try_into_nonempty_iter()
@@ -3256,7 +3253,7 @@ impl VersionedRootMeta for InnerRootMeta3_0 {
     fn rename_meas_links_inner(&mut self, _: &NameMapping) {}
 
     fn insert_meas_index_inner(&mut self, i: MeasIndex) {
-        if let Some(x) = self.comp.as_mut() {
+        if let Some(x) = self.comp.0.as_mut() {
             x.0.insert_identity_by_index_unchecked(i);
         }
         self.applied_gates.shift_meas_indices_after_insert(i);
@@ -3264,7 +3261,7 @@ impl VersionedRootMeta for InnerRootMeta3_0 {
 
     fn remove_meas_index_inner(&mut self, i: MeasIndex) {
         assert!(
-            self.comp.is_none(),
+            self.comp.0.is_none(),
             "tried to remove indices while $COMP present"
         );
         self.applied_gates.shift_meas_indices_after_remove(i);
@@ -3277,7 +3274,7 @@ impl VersionedRootMeta for InnerRootMeta3_0 {
     fn keywords_opt_inner(&self) -> impl Iterator<Item = OptRootKeyword<'_>> {
         let x0 = OptRootKeyword::from_str(&self.cyt);
         let x1 = OptRootKeyword::from_str(&self.cytsn);
-        let x2 = self.comp.as_ref().map(OptRootKeyword::from_ref);
+        let x2 = OptRootKeyword::from_comp3_0(&self.comp);
         let x3 = self.unicode.as_ref().map(OptRootKeyword::from_ref);
         [x0, x1, x2, x3]
             .into_iter()
@@ -3371,7 +3368,7 @@ impl VersionedRootMeta for InnerRootMeta3_1 {
     fn keywords_opt_inner(&self) -> impl Iterator<Item = OptRootKeyword<'_>> {
         let x0 = OptRootKeyword::from_str(&self.cyt);
         let x1 = OptRootKeyword::from_str(&self.cytsn);
-        let x2 = OptRootKeyword::from_maybe_spillover(&self.spillover);
+        let x2 = OptRootKeyword::from_spillover(&self.spillover);
         let x3 = self.vol.map(OptRootKeyword::from_value);
         [x0, x1, x2, x3]
             .into_iter()
@@ -3483,7 +3480,7 @@ impl VersionedRootMeta for InnerRootMeta3_2 {
         let x0 = OptRootKeyword::from_str(&self.cytsn);
         let x1 = OptRootKeyword::from_str(&self.flowrate);
         let x2 = self.mode.map(OptRootKeyword::from_value);
-        let x3 = OptRootKeyword::from_maybe_spillover(&self.spillover);
+        let x3 = OptRootKeyword::from_spillover(&self.spillover);
         let x4 = self.vol.map(OptRootKeyword::from_value);
         [x0, x1, x2, x3, x4]
             .into_iter()
@@ -4934,7 +4931,10 @@ where
     ///
     /// Return error if any measurements reference temporal measurement or
     /// if supplied matrix is invalid.
-    pub fn set_spillover(&mut self, spillover: Option<NESpillover>) -> Result<(), SetSpilloverErrors>
+    pub fn set_spillover(
+        &mut self,
+        spillover: Option<NESpillover>,
+    ) -> Result<(), SetSpilloverErrors>
     where
         V::RootMeta: HasSpillover,
     {

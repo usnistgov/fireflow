@@ -616,13 +616,13 @@ class TestCore:
     def test_trigger(self, core: AnyCore) -> None:
         """Test $TR keyword property."""
         assert core.tr is None
-        tr = (LINK_NAME1, 0)
+        tr = (LINK_NAME1, Decimal(0))
         core.tr = tr
         assert core.tr == tr
         with pytest.raises(TypeError):
             core.tr = cast(pt.Trigger, "over,9000")
         with pytest.raises(pf.ParseKeywordValueError):
-            core.tr = ("", 0)
+            core.tr = ("", Decimal(0))
 
     @all_core
     def test_trigger_threshold(self, core: AnyCore) -> None:
@@ -631,13 +631,11 @@ class TestCore:
         This method will only set the value without the name and must be a
         positive integer.
         """
-        tr = (LINK_NAME1, 0)
+        tr = (LINK_NAME1, Decimal(0))
         core.tr = tr
         assert core.tr == tr
-        core.set_trigger_threshold(1)
-        assert core.tr == (LINK_NAME1, 1)
-        with pytest.raises(OverflowError):
-            core.set_trigger_threshold(-1)
+        core.set_trigger_threshold(Decimal(1))
+        assert core.tr == (LINK_NAME1, Decimal(1))
 
     @all_core2
     def test_trigger_badlink(self, core: AnyCore) -> None:

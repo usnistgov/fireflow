@@ -3806,7 +3806,7 @@ pub fn impl_core_standard_keywords(input: TokenStream) -> TokenStream {
 pub fn impl_core_set_tr_threshold(input: TokenStream) -> TokenStream {
     let t = parse_macro_input!(input as Ident);
     let _ = split_ident_version_pycore(&t);
-    let p = DocArg::new_param("threshold", RsInt::U32, "The threshold to set.");
+    let p = DocArg::new_param("threshold", PyDecimal::default(), "The threshold to set.");
     let doc = DocString::new_method(format!("Set the threshold for {tr}.", tr = Kw::Tr.kw()))
         .arg(p)
         .returns(

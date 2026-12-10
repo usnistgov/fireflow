@@ -536,13 +536,13 @@ pub struct Trigger {
     pub measurement: Shortname,
 
     /// The threshold of the trigger.
-    pub threshold: u32,
+    pub threshold: BigDecimal,
 }
 
 impl<'a> ToDisplayNE<'a> for Trigger {
-    type NE = NEConcat3<ToNE<&'a Shortname>, char, u32>;
+    type NE = NEConcat3<ToNE<&'a Shortname>, char, &'a BigDecimal>;
     fn to_ne(&'a self) -> Self::NE {
-        NEConcat::new(ToNE(&self.measurement), ',').append(self.threshold)
+        NEConcat::new(ToNE(&self.measurement), ',').append(&self.threshold)
     }
 }
 
@@ -629,12 +629,12 @@ impl FromStrDelim for Trigger {
 impl_from_str_with_delim!(Trigger, TriggerError);
 
 /// Error when parsing [`Trigger`] from string
-#[derive(Debug, Error, PartialEq, Eq, Clone)]
+#[derive(Debug, Error, PartialEq, Clone)]
 pub enum TriggerError {
     #[error("must be like 'string,f'")]
     WrongFieldNumber,
     #[error("{0}")]
-    IntFormat(ParseIntError),
+    IntFormat(ParseBigDecimalError),
     #[error("{0}")]
     Shortname(NonEmptyStringError),
 }
@@ -4163,9 +4163,11 @@ mod tests {
     fn tr() {
         let conf = EvaledReadStdKeywordsConfig::default();
         assert_from_to_str_with::<Trigger>(ne_str!("Wooden Leg Pt 3,456"), (), &conf);
+        // decimals are also allowed in order to make compatible with floating
+        // point channels
+        assert_from_to_str_with::<Trigger>(ne_str!("Wooden Leg Pt 3,4.56"), (), &conf);
         let go = |s| Trigger::from_str_with(s, (), &conf);
         assert_matches!(go(ne_str!("x,x")), Err(TriggerError::IntFormat(_)));
-        assert_matches!(go(ne_str!("x,0.0")), Err(TriggerError::IntFormat(_)));
         assert_eq!(go(ne_str!("x")), Err(TriggerError::WrongFieldNumber));
         assert_eq!(go(ne_str!("x,x,x")), Err(TriggerError::WrongFieldNumber));
     }
@@ -5109,14 +5111,14 @@ mod tests {
 
 #[cfg(feature = "python")]
 mod python {
-    use crate::text::display::LinearDisplay;
-    use crate::text::keywords::ScaleFix;
-    use crate::types::shortname::{NoCommaNEString, Shortname};
-
     use super::{
         ByteOrd2_0, Calibration3_1, Calibration3_2, Display, Gating, IndexPair, OpticalScaleFix,
         Scale, TemporalScaleFix, Trigger, UniGate, Unicode, Vertex,
     };
+
+    use crate::text::display::LinearDisplay;
+    use crate::text::keywords::ScaleFix;
+    use crate::types::shortname::{NoCommaNEString, Shortname};
 
     use fireflow_types::keywords::{
         SCALE_DIAGNOSTIC_FORCED, SCALE_DIAGNOSTIC_LOG, SCALE_DIAGNOSTIC_TRIMMED,
@@ -5126,10 +5128,12 @@ mod python {
     use fireflow_types::ranged_float::PositiveFloat;
     use nonempty::{DisplayableNE as _, NEStr, NEString, NEVec};
 
+    use bigdecimal::BigDecimal;
     use pyo3::conversion::IntoPyObjectExt as _;
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
     use pyo3::types::{PyString, PyTuple};
+
     use std::num::NonZeroU8;
 
     // $BYTEORD is a list of integers
@@ -5255,7 +5259,7 @@ mod python {
     impl<'py> FromPyObject<'_, 'py> for Trigger {
         type Error = PyErr;
         fn extract(obj: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
-            let (measurement, threshold): (Shortname, u32) = obj.extract()?;
+            let (measurement, threshold): (Shortname, BigDecimal) = obj.extract()?;
             Ok(Self {
                 measurement,
                 threshold,

@@ -143,6 +143,7 @@ use nonempty::{IntoIteratorExt as _, NESlice, NEStr, NEString, NEVec, NonEmptyIt
 
 use type_families::{BifunctorOnce as _, Functor as _, FunctorOnce as _, Pointed};
 
+use bigdecimal::BigDecimal;
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveTime};
 use derive_more::{AsMut, AsRef, Display, From};
 use derive_new::new;
@@ -4189,7 +4190,7 @@ where
     /// Set threshold for $TR keyword
     ///
     /// Return true if trigger exists, false otherwise.
-    pub fn set_trigger_threshold(&mut self, x: u32) -> bool {
+    pub fn set_trigger_threshold(&mut self, x: BigDecimal) -> bool {
         if let Some(tr) = self.rootmeta.tr.as_mut() {
             tr.threshold = x;
             true

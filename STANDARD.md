@@ -81,6 +81,11 @@ Consequently, the *$UNICODE* value is totally ignored.
 For all versions, `fireflow` will ensure the measurement name in this keyword
 matches a *$PnN*.
 
+Furthermore, `fireflow` parses the threshold value itself as a decimal since the
+trigger name could point to a channel with either floats or integers. Only FCS
+3.2 explicitly specifies this can be a decimal number. Previous versions do not
+forbid decimals but imply only integers are allow by way of example.
+
 ### *$UNSTAINEDCENTERS*
 
 For FCS 3.2, `fireflow` will ensure all measurement names in this keyword

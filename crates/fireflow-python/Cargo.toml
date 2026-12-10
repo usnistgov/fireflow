@@ -12,6 +12,7 @@ fireflow-core = { path = "../fireflow-core", features = ["python"] }
 fireflow-types = { path = "../fireflow-types", features = ["python"] }
 fireflow-python-proc = { path = "../fireflow-python-proc" }
 nonempty = { path = "../nonempty" }
+bigdecimal = { workspace = true }
 hashbrown = { workspace = true }
 chrono = { workspace = true }
 derive_more = { workspace = true, features = ["from", "into"] }

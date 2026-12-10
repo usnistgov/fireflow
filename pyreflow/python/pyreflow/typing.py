@@ -1,8 +1,12 @@
 from __future__ import annotations
+
 from abc import ABC, abstractmethod
-import pyreflow._pyreflow as pf
+from decimal import Decimal
 from typing import Literal
+
 import numpy as np
+
+import pyreflow._pyreflow as pf
 
 #
 # Config flags and values
@@ -493,7 +497,7 @@ type Timestep = float
 This must be greater than ``"0.0"``.
 """
 
-type Trigger = tuple[Shortname, int]
+type Trigger = tuple[Shortname, Decimal]
 """The value of the *$TR* keyword.
 
 The first element is the measurement name (ie a *$PnN*) and the second

@@ -913,6 +913,7 @@ dependencies = [
 name = "fireflow-python"
 version = "0.1.1"
 dependencies = [
+ "bigdecimal",
  "chrono",
  "derive_more",
  "fireflow-core",
@@ -1801,12 +1802,10 @@ dependencies = [
  "bytemuck",
  "derive-new",
  "derive_more",
- "hashbrown 0.16.1",
  "proptest",
  "pyo3",
  "serde",
  "thiserror 2.0.18",
- "type_families",
 ]
 
 [[package]]

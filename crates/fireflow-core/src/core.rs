@@ -7782,10 +7782,7 @@ where
     original.resize_with(xs.len(), || None); // Avoid using Clone for Option<K>
 
     for (i, k) in xs.iter().enumerate() {
-        let n = k.as_opt().map_or(
-            Cow::Owned(Shortname::from(MeasIndex::from(i))),
-            Cow::Borrowed,
-        );
+        let n = Shortname::from_key(k, i.into());
         match counts.entry(n) {
             Entry::Occupied(mut z) => {
                 z.get_mut().push(i);

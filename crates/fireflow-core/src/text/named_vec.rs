@@ -1028,6 +1028,7 @@ impl<K, U, V> NamedVec<K, U, V> {
     where
         K: MightHave<Shortname>,
     {
+        // TODO error W6
         if self
             .iter()
             .any(|e| e.both(|_| false, |v| K::as_opt(&v.key).is_some_and(|n| n == &name)))
@@ -1066,6 +1067,7 @@ impl<K, U, V> NamedVec<K, U, V> {
     where
         K: MightHave<Shortname>,
     {
+        // TODO error W6
         let a = self
             .check_push_center(name)
             .map_errors(InsertCenterError::from);
@@ -1147,6 +1149,8 @@ impl<K, U, V> NamedVec<K, U, V> {
                 Ok((i.into(), Element::NonCenter(p.value)))
             }
             Err(e) => {
+                // TODO error W6
+                // TODO error W1
                 if let Some(mut r) = mem::take(&mut self.center_right) {
                     if &r.center.key == n {
                         // if name matches center, return center and extend the
@@ -1186,6 +1190,7 @@ impl<K, U, V> NamedVec<K, U, V> {
         if !all_unique_names(ks.iter().map(MightHave::as_opt)) {
             return Err(SetNamesError::NonUnique(NonUniqueKeysError).into());
         }
+        // TODO error W5
         let mut mapping = HashMap::new();
         let mut go = |side: &mut PairedVec<K, V>, ks_side: Vec<K>| {
             for (p, k) in side.iter_mut().zip(ks_side) {

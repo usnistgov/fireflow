@@ -511,6 +511,7 @@ impl Default for Timestep {
 }
 
 impl Timestep {
+    // TODO error W12
     pub(crate) fn lookup(
         std: &mut StdLookupTx,
         conf: &EvaledReadStdKeywordsConfig,
@@ -1652,6 +1653,7 @@ impl FromStrDelim for NECompensation3_0 {
 }
 
 impl Compensation3_0 {
+    // TODO panic P6
     pub(crate) fn invalid_link_errors(&self, par: Par) -> Option<KeyToIndexLinkError<Self>> {
         if let Some(c) = self.0.as_ref() {
             let m: &Array2<_> = c.as_ref();
@@ -2462,6 +2464,7 @@ impl GatingToken {
         Ok(acc)
     }
 
+    // TODO error W3
     fn match_expression(tokens: &[Self]) -> Result<GatingInner, GatingError> {
         if let Some((t, ts)) = tokens.split_first() {
             match t {
@@ -2629,6 +2632,7 @@ impl TextRange {
         (BitmaskValue(x), y)
     }
 
+    // TODO error W14
     pub(crate) fn into_ascii_uint(self) -> (AsciiRangeValue, Option<RangeToIntError<()>>) {
         let (x, y) = self.into_uint_inner::<u64>();
         (AsciiRangeValue(x), y)
@@ -2672,6 +2676,7 @@ macro_rules! try_from_range_int {
         impl TryFrom<TextRange> for $inttype {
             type Error = RangeToIntError<$inttype>;
 
+            // TODO error W24
             fn try_from(value: TextRange) -> Result<Self, Self::Error> {
                 let x = &value.0;
                 let err = |error_kind| RangeToIntError {
@@ -3533,6 +3538,7 @@ impl ValueToStdKey for CSVFlag {
 }
 
 // $PKn (2.0-3.1)
+// TODO error W21
 newtype_int!(PeakBin, u32);
 kw_opt_meas!(PeakBin, Pk, Option<Self>);
 
@@ -3959,6 +3965,7 @@ impl KeywordOptimizer {
                 RootKeywordClass::Cyt => self.found_cyt = true,
                 RootKeywordClass::Tot => self.found_tot = true,
                 RootKeywordClass::Mode => {
+                    // TODO error W28
                     let m = value
                         .parse::<Mode>()
                         .map_or(ModeValue::Missing, |m| match m {

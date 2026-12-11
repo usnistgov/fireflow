@@ -1158,6 +1158,7 @@ impl OptRootKeyword<'_> {
             // loss when converting. Note $MODE is valid in all versions but its
             // value is constrained in 3.2; this is dealt with elsewhere
             Self::Mode3_2(_)
+            // TODO error W13
             | Self::Btim2_0(_)
             | Self::Btim3_0(_)
             | Self::Btim3_1(_)

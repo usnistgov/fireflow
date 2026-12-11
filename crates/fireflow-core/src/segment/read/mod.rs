@@ -1050,6 +1050,7 @@ where
             match offsets_res {
                 Ok(mut offsets) => {
                     let overflow_res = if let Some(ne) = offsets.as_nonempty_mut() {
+                        // TODO panic P2
                         ne.truncate_dataset_len((), reader, conf)
                             .map_err(ReqOffsetsWithDefaultErrorInner::from)
                             .into_deferred_switchable3(missing_flag)
@@ -1207,6 +1208,7 @@ where
         }
     }
 
+    // TODO error W9
     fn get_opt_pair(kws: &StdLookupTx) -> OptPair<Self::B, Self::E> {
         let x0 = Self::get_opt::<Self::B>(kws).map_err(OptSegmentKeyError::Begin);
         let x1 = Self::get_opt::<Self::E>(kws).map_err(OptSegmentKeyError::End);
@@ -1324,6 +1326,7 @@ where
                 .map_err(OptOffsetsError::Segment);
             match offsets_res {
                 Ok(mut offsets) => {
+                    // TODO panic P2
                     let overflow_res = if let Some(ne) = offsets.as_nonempty_mut() {
                         ne.truncate_dataset_len((), reader, conf)
                             .map_err(OptOffsetsWithDefaultWarning::from)
@@ -2145,6 +2148,7 @@ impl OtherOffsets20 {
                     .by_ref()
                     .take(usize::from(m))
                     .all(|zs| is_offset(&zs[..w_]) && is_offset(&zs[w_..]));
+                // TODO error W10
                 all_valid && !(ys.next().is_some() || ys.remainder().is_empty())
             } else if n.is_multiple_of(ww.get()) {
                 xs.as_slice().chunks_exact(w_).all(is_offset)

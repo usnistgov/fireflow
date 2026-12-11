@@ -900,6 +900,7 @@ impl GatedMeasurements {
         // keywords will be flagged later as "hyper gate").
         let max_gate = kws.max_gate();
         let (maybe_gate, ge) = Gate::remove_or_drop_root_opt(kws, conf.as_ref());
+        // TODO error W4
         if let Some(n) = maybe_gate.map(|n| n.min(Gate(max_gate))) {
             (0..n.0)
                 .map(|i| {

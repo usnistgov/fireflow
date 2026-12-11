@@ -89,7 +89,7 @@ pub struct RowBufferMatrixDims {
 
 /// Error when making new [`RowBufferSize`].
 #[derive(Error, Debug)]
-#[error("Row buffer size must be greater than {MIN_ROW_BUFFER_SIZE} bytes")]
+#[error("Row buffer size must be at least {MIN_ROW_BUFFER_SIZE} bytes")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(crate::python::ConfigError))]
 pub struct RowBufferSizeError;

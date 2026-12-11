@@ -184,7 +184,7 @@ enum InnerPatternError {
     Native(ParseError),
     #[display("centiseconds exceeded 99")]
     ExceededCenti,
-    #[display("1/60th fraction seconds exceeded 60")]
+    #[display("1/60th fraction seconds exceeded 59")]
     ExceededSexa,
 }
 

@@ -218,6 +218,7 @@ impl FCSDate {
 impl FromStr for FCSDate {
     type Err = FCSDateError;
 
+    // TODO error W22
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         NaiveDate::parse_from_str(s, DEFAULT_DATE_FORMAT)
             .or(Err(FCSDateError::Std(StdFCSDateError)))

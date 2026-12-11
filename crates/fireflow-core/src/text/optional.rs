@@ -105,7 +105,7 @@ pub trait MightHave<A>: Pointed<A> + Sized {
     ///
     /// Obviously, the implementation needs to ensure this is in sync with the
     /// meaning of [`Wrapper<T>`](type_families::Kind1::Type).
-    const INFALLABLE: bool;
+    const INFALLIBLE: bool;
 
     /// Consume a wrapped value and possibly return its contents.
     ///
@@ -125,8 +125,9 @@ pub trait MightHave<A>: Pointed<A> + Sized {
     fn as_opt(&self) -> Option<&A>;
 }
 
+// TODO error W27
 impl<A> MightHave<A> for Option<A> {
-    const INFALLABLE: bool = true;
+    const INFALLIBLE: bool = true;
 
     fn unwrap(self) -> Result<A, Self> {
         self.ok_or(None)
@@ -146,7 +147,7 @@ impl<A> MightHave<A> for Option<A> {
 pub struct AlwaysFamily;
 
 impl<A> MightHave<A> for Identity<A> {
-    const INFALLABLE: bool = true;
+    const INFALLIBLE: bool = true;
 
     fn unwrap(self) -> Result<A, Self> {
         Ok(self.0)

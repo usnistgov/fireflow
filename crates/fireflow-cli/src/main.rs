@@ -701,7 +701,7 @@ struct ReadRepairKeywordsConfigArgs {
     #[arg(long = ta::REPLACE_STD_KEY_VALS)]
     #[arg(value_name = std_key_val_pair_value_name!("KEY", "VAL"))]
     #[arg(help = concatcp!(
-        "Replace values of standard keys matching KEY with VAl. ",
+        "Replace values of standard keys matching KEY with VAL. ",
         std_key_val_pair_help_common!("KEY", "VAL")
     ))]
     replace_std_key_vals: Option<CliStdKeyValues>,
@@ -797,6 +797,7 @@ struct ReadDataKeywordsConfigArgs {
 
 /// Arguments which map onto [`tc::ReadDatasetConfig`].
 #[derive(Args)]
+// TODO error W32
 struct ReadDatasetConfigArgs {
     #[arg(long = ta::DATA_REMAINDER_LIMIT)]
     #[arg(value_name = "LIMIT")]
@@ -1003,7 +1004,7 @@ struct MultiDatasetArgs {
     #[arg(action = ArgAction::SetTrue)]
     #[arg(help = formatcp!(
         "If given, scan for the next dataset by looking for version \
-         tags rather then relying on {NEXTDATA}"
+         tags rather than relying on {NEXTDATA}"
     ))]
     scan: Option<bool>,
 }
@@ -1019,6 +1020,7 @@ struct MultiDatasetArgs {
 #[derive(Clone, Copy)]
 struct CliTriFlag<T>(T);
 
+// TODO error W17
 impl<T> FromStr for CliTriFlag<T>
 where
     T: TriErrorFlag,
@@ -1422,6 +1424,9 @@ ne_nullable_arg!(
 // This is necessary to override some arguments where a strategy might set a
 // non-null value.
 
+const NULLABLE_HELP_COMMON: &str =
+    formatcp!(" Set to {none} to supply no value.", none = NULLABLE_VAL);
+
 macro_rules! nullable_arg {
     ($t:ident, $long:expr, $valuename:expr, $inner:path, $help:expr) => {
         #[derive(Args)]
@@ -1429,7 +1434,7 @@ macro_rules! nullable_arg {
             #[arg(id = $long)]
             #[arg(long = $long)]
             #[arg(value_name = $valuename)]
-            #[arg(help = concatcp!($help, " Set to {none} to supply no value."))]
+            #[arg(help = concatcp!($help, NULLABLE_HELP_COMMON))]
             inner: Option<Nullable<$inner>>,
         }
 
@@ -1454,11 +1459,13 @@ macro_rules! nullable_arg {
 #[derive(Clone, Copy, Into)]
 struct Nullable<T>(Option<T>);
 
+const NULLABLE_VAL: &str = "none";
+
 impl<T: FromStr> FromStr for Nullable<T> {
     type Err = T::Err;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let ret = if s == "none" {
+        let ret = if s == NULLABLE_VAL {
             None
         } else {
             Some(s.parse::<T>()?)
@@ -1682,7 +1689,7 @@ proc_kw_fail_arg!(
     ProcessHyperParArg,
     ta::PROCESS_HYPER_PAR,
     tc::ProcessHyperPar,
-    formatcp!("Process measurement keywords whose index is greater than {PAR}.")
+    formatcp!("Process measurement keywords whose index (starting at 1) is greater than {PAR}.")
 );
 
 proc_kw_fail_arg!(
@@ -2253,6 +2260,7 @@ impl DatasetCmdArgs {
         let mut ibuf = IBuf::new();
         let mut fbuf = FBuf::new();
 
+        // TODO panic P10
         let mut write_buffer = |start_row, end_row| -> io::Result<()> {
             buf.clear();
             for col in &cols {

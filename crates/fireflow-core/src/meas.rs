@@ -956,7 +956,7 @@ pub enum DatasetSetUnnamedMeasAndDataSchemaError {
 /// Error when setting measurements without $PnN and DATA/dataframe simultaneously
 #[derive(From, Display, Debug, Error, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
-pub enum SetUnnamdMeasurementsAndDataError {
+pub enum SetUnnamedMeasurementsAndDataError {
     Meas(SetUnnamedMeasurementsError),
     Mismatch(DataSchemaToDataFrameError),
 }
@@ -1563,6 +1563,7 @@ impl SwapOpticalWithTemporal<InnerTemporal3_2> for InnerOptical3_2 {
 pub trait TemporalFromOptical<O: OpticalKeywords>: Sized {
     type TData;
 
+    // TODO error W11
     fn from_optical<X>(
         opt: ScaledOptical<X, O>,
         i: MeasIndex,
@@ -3959,7 +3960,7 @@ where
         &mut self,
         measurements: VTemporalsAndOpticals<V>,
         df: PrimitiveDataFrame,
-    ) -> Result<(), SetUnnamdMeasurementsAndDataError>
+    ) -> Result<(), SetUnnamedMeasurementsAndDataError>
     where
         V::DataFrame: WithPrimitiveDataFrame<DfTarget = V::DataFrame>,
     {

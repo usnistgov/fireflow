@@ -43,6 +43,7 @@ impl StdIndices {
     }
 }
 
+// TODO error W25
 impl fmt::Display for StdIndices {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
         let (x0, xs) = (&self.0).into_nonempty_iter().next();

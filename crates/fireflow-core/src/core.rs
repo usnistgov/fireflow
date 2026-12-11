@@ -45,7 +45,7 @@ use crate::meas::{
     MissingTimeError, NewMeasError, Optical, OpticalFromTemporal, PushOpticalError,
     PushTemporalError, ReplaceTemporalByIndexError, ReplaceTemporalByNameError, ScaledOptical,
     SetScalesError, SetScalesSummary, SetTemporalByIndexError, SetTemporalByNameError,
-    SetTemporalError, SetUnnamdMeasurementsAndDataError, SetUnnamedMeasurementsAndDataSchemaError,
+    SetTemporalError, SetUnnamedMeasurementsAndDataError, SetUnnamedMeasurementsAndDataSchemaError,
     SetUnnamedMeasurementsError, SwapOpticalWithTemporal, Temporal, TemporalFromOptical,
     TemporalMaybeToOptical, TemporalsAndOpticalsWithScale2_0, TemporalsAndOpticalsWithScale3_0,
     TemporalsAndOpticalsWithScale3_1, TemporalsAndOpticalsWithScale3_2,
@@ -1284,7 +1284,7 @@ pub enum SetNamedMeasurementsAndDataError {
 /// Error when setting measurements and DATA/dataframe simultaneously
 #[derive(From, Display, Debug, Error, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
-pub enum SetUnnamdMeasurementsAndDataSchemaAndDataFrameError {
+pub enum SetUnnamedMeasurementsAndDataSchemaAndDataFrameError {
     Data(DataSchemaToDataFrameError),
     Meas(SetUnnamedMeasurementsAndDataSchemaError),
 }
@@ -2717,6 +2717,7 @@ pub trait ConvertFromMetaroot<M: VersionedRootMeta>: Sized + VersionedRootMeta {
     }
 }
 
+// TODO error W13
 impl ConvertFromMetaroot<InnerRootMeta3_0> for InnerRootMeta2_0 {
     fn convert_from_metaroot_inner(
         value: InnerRootMeta3_0,
@@ -3120,6 +3121,8 @@ impl VersionedRootMeta for InnerRootMeta2_0 {
         empty()
     }
 
+    // TODO panic P5: includes meas_has_existing_index_links_with_inner,
+    // rename_meas_links_inner, insert_meas_index_inner, remove_meas_index_inner
     fn meas_has_existing_index_links_with_inner<C>(
         &self,
         _: Par,
@@ -3681,6 +3684,7 @@ impl<M: VersionedRootMeta> RootMeta<M> {
         N: MightHave<Shortname>,
     {
         let n = cur_meas.len();
+        // TODO panic P4
         assert_eq_msg!(n, new_meas.len(), "current measurement", "new measurements");
         let ns = cur_meas.all_names_to_remove();
         let s = &self.specific;
@@ -4321,9 +4325,10 @@ where
     /// Set all $PnN keywords to list of names.
     ///
     /// The length of the names must match the number of measurements. Any
-    /// keywords refering to the old names will be updated to reflect the new
+    /// keywords referring to the old names will be updated to reflect the new
     /// names. For 2.0 and 3.0 which have optional $PnN, all $PnN will end up
     /// being set.
+    // TODO error W5
     pub fn set_all_shortnames(&mut self, ns: Vec<Shortname>) -> Result<NameMapping, SetNamesError> {
         let mapping = self.meas.set_all_shortnames(ns)?;
         self.rootmeta.rename_meas_links(&mapping);
@@ -5493,7 +5498,7 @@ where
     where
         L: LayoutOptMeasKeywords,
     {
-        let ns = (!V::Name::INFALLABLE)
+        let ns = (!V::Name::INFALLIBLE)
             .then(|| {
                 self.meas
                     .meta()
@@ -5533,7 +5538,7 @@ where
     where
         L: LayoutKeywords,
     {
-        let ns = (V::Name::INFALLABLE)
+        let ns = (V::Name::INFALLIBLE)
             .then(|| {
                 self.meas
                     .meta()
@@ -6691,7 +6696,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
     /// measurements.
     #[allow(
         clippy::needless_pass_by_value,
-        reason = "keep API consisten b/t coretext and coredataset"
+        reason = "keep API consistent b/t coretext and coredataset"
     )]
     pub fn set_data_schema(
         &mut self,
@@ -6707,7 +6712,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
     /// Set measurements without $PnN and data_schema
     #[allow(
         clippy::needless_pass_by_value,
-        reason = "keep API consisten b/t coretext and coredataset"
+        reason = "keep API consistent b/t coretext and coredataset"
     )]
     pub fn set_measurements_and_data_schema(
         &mut self,
@@ -6730,7 +6735,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
     /// lengths.
     #[allow(
         clippy::needless_pass_by_value,
-        reason = "keep API consisten b/t coretext and coredataset"
+        reason = "keep API consistent b/t coretext and coredataset"
     )]
     pub fn set_named_measurements_and_data_schema(
         &mut self,
@@ -6913,7 +6918,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         &mut self,
         measurements: VTemporalsAndOpticals<V>,
         df: PrimitiveDataFrame,
-    ) -> Result<(), SetUnnamdMeasurementsAndDataError>
+    ) -> Result<(), SetUnnamedMeasurementsAndDataError>
     where
         V::DataFrame: WithPrimitiveDataFrame<DfTarget = V::DataFrame>,
     {
@@ -6929,7 +6934,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         measurements: VTemporalsAndOpticals<V>,
         data_schema: &V::DataSchema,
         df: PrimitiveDataFrame,
-    ) -> Result<(), SetUnnamdMeasurementsAndDataSchemaAndDataFrameError>
+    ) -> Result<(), SetUnnamedMeasurementsAndDataSchemaAndDataFrameError>
     where
         V::DataSchema: WithPrimitiveDataFrame<DfTarget = V::DataFrame>,
     {
@@ -7817,6 +7822,7 @@ where
         original[i] = mem::replace(&mut xs[i], K::wrap(r)).to_opt();
     }
 
+    // TODO panic P3
     assert!(
         all_unique_names(xs.iter().map(|k| k.as_opt())),
         "names are still not unique"
@@ -7939,6 +7945,7 @@ mod serialize {
                 .and_then(|c| match c {
                     '\t' => Some(Self::Tab),
                     ',' => Some(Self::Comma),
+                    // TODO error W16
                     '\x30' => Some(Self::Record),
                     _ => None,
                 })
@@ -7960,6 +7967,8 @@ mod serialize {
             w.write_all(&[self.value()])
         }
 
+        // TODO error W16
+        // TODO panic P11 (windows only)
         pub fn write_escaped<W: Write>(self, w: &mut W, bytes: &[u8]) -> io::Result<()> {
             let mut start = 0;
             match self {

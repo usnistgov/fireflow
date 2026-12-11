@@ -104,6 +104,7 @@ impl Compensation {
         self.dim
     }
 
+    // TODO panic P7
     pub(crate) fn square_view(&self, n: usize) -> Option<Self> {
         let m = self.matrix.slice(s![..n, ..n]).into_owned();
         Self::try_from(m).ok()

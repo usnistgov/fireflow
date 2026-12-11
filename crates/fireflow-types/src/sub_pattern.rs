@@ -50,9 +50,8 @@ impl SubPattern {
                 // Check for dollar signs in front of this reference. If number
                 // is odd, one of them escapes this one which makes the match
                 // not a real reference.
-                let preceeding_dollar =
-                    &tmp[0..i0].iter().rev().take_while(|&&c| c == b'$').count();
-                if preceeding_dollar & 1 == 0 {
+                let preceding_dollar = &tmp[0..i0].iter().rev().take_while(|&&c| c == b'$').count();
+                if preceding_dollar & 1 == 0 {
                     tmp[i0] = b' ';
                 }
             }
@@ -92,7 +91,7 @@ impl SubPattern {
 
 /// Error when parsing [`SubPattern`] from string for configuration
 #[derive(Debug, Error)]
-#[error("References in '{to}' to not match capture patterns in '{from}'")]
+#[error("References in '{to}' do not match capture patterns in '{from}'")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(crate::python::ConfigError))]
 pub struct SubPatternError {

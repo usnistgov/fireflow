@@ -49,6 +49,7 @@ impl CSVFlags {
         // 1994) which seems to say they are required. Either way, I'm still not
         // sure how these were ever supposed to be used. Good luck ;)
         let n = csmode.map_or_default(|x| x.0);
+        // TODO error W20
         let flags = (0..n)
             .filter_map(|i| {
                 let (f, fe) = CSVFlag::remove_or_drop_meas_opt(kws, i.into(), conf);

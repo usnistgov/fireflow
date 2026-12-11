@@ -118,7 +118,7 @@ impl<T, Raw> Default for InternalSeries<T, Raw> {
 
 /// Error when building [`DataFrame`] from individual series
 #[derive(Debug, Error)]
-#[error("series lengths to not match")]
+#[error("series lengths do not match")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::RelationalError))]
 pub struct NewDataframeError;
@@ -216,6 +216,7 @@ impl<T> CastValueResult<T> {
 }
 
 impl<F> CastValueResult<F> {
+    // TODO error W18
     fn int_to_float<I>(x: I) -> Self
     where
         I: PartialEq + AsPrimitive<F>,
@@ -877,6 +878,7 @@ where
     let mut inner = buf.into_mut().right_or_else(Buffer::to_vec);
     for (i, x) in inner.iter_mut().enumerate() {
         let res = Y::from_value(x);
+        // TODO error W30
         if res.lossy {
             err = Some(CastSeriesError::new(i, X::TYPE, Y::TYPE));
         }
@@ -1350,6 +1352,7 @@ impl<C> DataFrame<C> {
         Ok(())
     }
 
+    // TODO error W19
     pub(crate) fn check_new_series<X>(&self, col: &X) -> Result<(), SeriesLengthError>
     where
         X: HasLen,
@@ -1523,6 +1526,7 @@ impl<Prim, Wrapped> InternalSeries<Prim, Wrapped> {
     where
         Prim: Copy + PartialOrd + BitAndAssign,
     {
+        // TODO error W2
         let mut xs = mem::take(&mut self.inner)
             .into_mut()
             .right_or_else(Buffer::to_vec);

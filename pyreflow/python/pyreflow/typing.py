@@ -1000,6 +1000,7 @@ type HeaderOrSuppNamedOffsets = NamedOffsets[HeaderOrSuppOffsetsName]
 """Segment offsets from *HEADER* or the supplemented *TEXT* offsets"""
 
 
+# TODO error W31
 type SuppTEXTOffsetsOriginType = Literal[
     "empty",
     "unparsed",

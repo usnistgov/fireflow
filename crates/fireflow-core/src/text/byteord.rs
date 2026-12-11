@@ -549,7 +549,7 @@ pub struct NewByteOrdError(pub usize);
 impl fmt::Display for NewByteOrdError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
         if self.0 == 0 {
-            write!(f, "byte order not be empty")
+            write!(f, "byte order must not be empty")
         } else {
             write!(f, "byte order must include 1-{} uniquely", self.0)
         }

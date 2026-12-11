@@ -850,7 +850,7 @@ impl FromNonEmptyIterator<()> for () {
         I: IntoNonEmptyIterator<Item = ()>,
     {
         // NOTE: 2025-11-11 Can't just be a short-circuited `()` due to the
-        // potential for side-effects to be occuring within the original
+        // potential for side-effects to be occurring within the original
         // iterator.
         let _: () = iter.into_nonempty_iter().into_iter().collect();
     }

@@ -360,6 +360,7 @@ where
     S: PartialEq + AsRef<[u8]>,
     M: PartialEq,
 {
+    // TODO error W15
     fn eq(&self, other: &Self) -> bool {
         self.iter().zip_longest(other.iter()).all(|e| {
             if let EitherOrBoth::Both(x, y) = e {

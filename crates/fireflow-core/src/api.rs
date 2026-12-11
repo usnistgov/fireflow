@@ -1708,6 +1708,7 @@ impl FlatTEXTOutput {
                                 .map_pure_errors(ParseFlatTEXTError::from)
                                 .map_ok_value(
                                     |(supp_index, mut supp_diag)| {
+                                        // TODO error W8
                                         let out = prim_idx.concat(supp_index);
                                         supp_diag.non_unique_std_keywords.extend(out.std_dups);
                                         supp_diag
@@ -2011,6 +2012,7 @@ impl SplitTEXTDiagnostics {
         let even_delim_flag = conf.allow_even_delims.is_error();
         let extra_delim_flag = delim_bound_flag; // TODO is this right?
 
+        // TODO error W7
         let n_non_unique = self
             .non_unique_std_keywords
             .len()
@@ -2692,6 +2694,7 @@ impl SuppTEXTOffsetsOutput {
                 }
             }
             Version::FCS3_2 => {
+                // TODO error W9
                 let x0 = get_opt::<Beginstext>(index).map_err(OptSegmentKeyError::Begin);
                 let x1 = get_opt::<Endstext>(index).map_err(OptSegmentKeyError::End);
                 let pair = OneOrTwo::from_results(x0, x1).map(|(x, y)| x.zip(y));
@@ -4155,6 +4158,7 @@ fn trunc_bytes(xs: &[u8]) -> String {
     }
 }
 
+// TODO error W29
 fn trunc_str(s: &str) -> String {
     let escape = |c| {
         let esc = |x| OneOrTwo::Two('\\', x);

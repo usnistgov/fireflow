@@ -1064,7 +1064,7 @@ impl fmt::Display for IndexedBitmaskError {
                 format!("{v} is less than zero")
             }
             RangeToBitmaskError::Float(v) => {
-                format!("{v} would has decimal precision which would be lost")
+                format!("{v} would have decimal precision which would be lost")
             }
         };
         write!(f, "could not make bitmask from {rng} because {e}")
@@ -8583,6 +8583,7 @@ where
 
     let dims = buffer_nbytes.matrix_dims::<LEN>(nrows, ncols);
 
+    // TODO panic P1
     assert!(bytes.len().is_multiple_of(LEN), "slice not multiple of LEN");
     // SAFETY: this is checked in above assertion
     let buffered_values = unsafe { bytes.as_chunks_unchecked::<LEN>() };

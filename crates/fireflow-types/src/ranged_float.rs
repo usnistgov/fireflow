@@ -22,6 +22,7 @@ use {
 /// A non-negative [`f32`]
 ///
 /// `NaN` and `-inf` are also forbidden.
+// TODO error W26
 #[derive(Clone, Copy, PartialEq, Into, Add, Mul, One, Zero, Debug, Delegate)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(feature = "python", derive(IntoPyObject, TryFromPyObject))]

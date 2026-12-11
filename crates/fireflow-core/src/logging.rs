@@ -3696,6 +3696,7 @@ mod python {
         }
     }
 
+    // TODO panic P12
     pub fn emit_warnings<W>(ws: impl IntoIterator<Item = W>) -> PyResult<()>
     where
         W: Display,

@@ -147,7 +147,7 @@ impl FinalHeaderOffsets {
     ///
     /// Will try to fix overlaps subject to limit or will throw error.
     ///
-    /// With throw error if any offsets overlaps with HEADER itself.
+    /// Throw error if any offsets overlaps with HEADER itself.
     #[must_use]
     pub(crate) fn try_new_with_limit(
         primary: PrimaryHeaderOffsets,
@@ -165,7 +165,7 @@ impl FinalHeaderOffsets {
     /// The returned struct encodes DATA and ANALYSIS offsets that should
     /// actually be used for reading these segments. Since this takes no inputs,
     /// TEXT offsets cannot be included, therefore it should only be called in
-    /// 2.0 code which does not include TEXT segmetns.
+    /// 2.0 code which does not include TEXT segments.
     pub(crate) fn as_dataset_offsets_2_0(&self) -> DatasetOffsets {
         let d = self.data.into_any();
         let a = self.analysis.into_any();
@@ -675,7 +675,7 @@ impl AnyHeaderOffsetsMut<'_> {
 /// doesn't exist until primary TEXT is read.
 #[derive(Debug, Error, new, PartialEq, Clone)]
 #[error(
-    "primary TEXT offsets offsets (begin = {begin}, length = {nbytes}) exceed \
+    "primary TEXT offsets (begin = {begin}, length = {nbytes}) exceed \
      file length {file_len} by {overflow} bytes given dataset offset of \
      {dataset_offset}",
     begin = self.pair.begin(),

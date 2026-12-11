@@ -44,7 +44,7 @@ impl PrimaryHeaderOffsets {
     ///
     /// Will try to fix overlaps subject to limit or will throw error.
     ///
-    /// With throw error if any offsets overlaps with HEADER itself.
+    /// Throw error if any offsets overlaps with HEADER itself.
     #[must_use]
     pub(crate) fn try_new(
         text: PrimaryTextOffsets,

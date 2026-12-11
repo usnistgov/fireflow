@@ -131,6 +131,7 @@ impl Spillover {
 }
 
 impl GenericSpillover<MeasIndex> {
+    // TODO panic P9
     pub(crate) fn try_into_named(
         self,
         names: &[&Shortname],
@@ -156,6 +157,7 @@ impl GenericSpillover<MeasIndex> {
 }
 
 impl<T> GenericSpillover<T> {
+    // TODO error W23
     pub fn try_new(measurements: Vec<T>, matrix: Array2<f32>) -> Result<Self, NewSpilloverError>
     where
         T: Eq + Hash,
@@ -265,6 +267,7 @@ impl<'a> ToDisplayNE<'a> for NESpillover {
         let n = NonZeroUsize::new(self.measurements.len()).expect("matrix should be 2x2");
         let names = NESlice::try_from_slice(&self.measurements[..]).expect("matrix should be 2x2");
         // NDArrays are row-major, no need to transpose
+        // TODO panic P8
         let xs =
             NEVec::try_from_slice(self.matrix.as_slice().expect("matrix should be contiguous"))
                 .expect("matrix should be 2x2");

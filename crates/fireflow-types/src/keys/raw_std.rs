@@ -89,7 +89,7 @@ pub enum RootKey {
     Plateid,
     Platename,
     Wellid,
-    // unstained kewords
+    // unstained keywords
     UnstainedCenters,
     UnstainedInfo,
     // carrier keywords

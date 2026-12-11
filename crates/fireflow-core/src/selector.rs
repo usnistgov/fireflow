@@ -221,11 +221,11 @@ impl<T> Selector<T> {
     }
 
     #[must_use]
-    pub fn if_then_else(cond: Condition, consequent: Self, alterantive: Self) -> Self {
+    pub fn if_then_else(cond: Condition, consequent: Self, alternative: Self) -> Self {
         Self::Branch(Branch::If(Box::new(If::new(
             cond,
             consequent,
-            Some(alterantive),
+            Some(alternative),
         ))))
     }
 

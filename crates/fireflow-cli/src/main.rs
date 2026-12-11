@@ -2261,7 +2261,7 @@ impl DatasetCmdArgs {
         let mut fbuf = FBuf::new();
 
         // TODO panic P10
-        let mut write_buffer = |start_row, end_row| -> io::Result<()> {
+        let mut write_buffer = |start_row, end_row, stride| -> io::Result<()> {
             buf.clear();
             for col in &cols {
                 for r in start_row..end_row {
@@ -2289,7 +2289,7 @@ impl DatasetCmdArgs {
                     // numbers
                     w.write_all(bs)?;
                     // SAFETY: this will be bounded by the buffer size
-                    buf_idx = unsafe { buf_idx.unchecked_add(dims.rows_per_buffer.get()) };
+                    buf_idx = unsafe { buf_idx.unchecked_add(stride) };
                 }
                 writeln!(w)?;
             }
@@ -2300,10 +2300,10 @@ impl DatasetCmdArgs {
             let end_row = start_row
                 .checked_add(dims.rows_per_buffer.get())
                 .expect("this is bounded by nrows");
-            write_buffer(start_row, end_row)?;
+            write_buffer(start_row, end_row, dims.rows_per_buffer.get())?;
         }
 
-        write_buffer(dims.first_remainder_row, nrows.get())?;
+        write_buffer(dims.first_remainder_row, nrows.get(), dims.remainder_nrows)?;
 
         Ok(())
     }

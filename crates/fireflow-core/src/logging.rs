@@ -3696,7 +3696,6 @@ mod python {
         }
     }
 
-    // TODO panic P12
     pub fn emit_warnings<W>(ws: impl IntoIterator<Item = W>) -> PyResult<()>
     where
         W: Display,
@@ -3704,8 +3703,10 @@ mod python {
         Python::attach(|py| -> PyResult<()> {
             let wt = py.get_type::<PyreflowWarning>();
             for w in ws {
-                let s = CString::new(w.to_string())?;
-                PyErr::warn(py, &wt, &s, 0)?;
+                // Escape NUL chars since python can't display them.
+                let s = w.to_string().replace('\0', "\\0");
+                let cs = CString::new(s)?;
+                PyErr::warn(py, &wt, &cs, 0)?;
             }
             Ok(())
         })

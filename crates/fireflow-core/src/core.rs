@@ -114,7 +114,7 @@ use crate::types::compensation::Compensation;
 use crate::types::csvflags::{CSVFlags, LookupCSVFlagsError};
 use crate::types::dataframe::{AnyPrimitiveSeries, PrimitiveDataFrame};
 use crate::types::read_state::{
-    CRC_LEN, CRCError, DatasetLen, DatasetOffset, NewTEXTReaderError, TEXTReader, WriteFCSDigest,
+    CRC_LEN, CRCError, DatasetOffset, NewTEXTReaderError, TEXTReader, WriteFCSDigest,
 };
 use crate::types::shortname::Shortname;
 use crate::types::string_or_bytes::StringOrBytes;

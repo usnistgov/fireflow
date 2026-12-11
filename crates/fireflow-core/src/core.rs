@@ -7821,7 +7821,6 @@ where
         original[i] = mem::replace(&mut xs[i], K::wrap(r)).to_opt();
     }
 
-    // TODO panic P3
     assert!(
         all_unique_names(xs.iter().map(|k| k.as_opt())),
         "names are still not unique"
@@ -7941,11 +7940,11 @@ mod serialize {
         fn from_str(s: &str) -> Result<Self, Self::Err> {
             s.parse::<char>()
                 .ok()
+                .and_then(|c| u8::try_from(c).ok())
                 .and_then(|c| match c {
-                    '\t' => Some(Self::Tab),
-                    ',' => Some(Self::Comma),
-                    // TODO error W16
-                    '\x30' => Some(Self::Record),
+                    b'\t' => Some(Self::Tab),
+                    b',' => Some(Self::Comma),
+                    30 => Some(Self::Record),
                     _ => None,
                 })
                 .ok_or(ParseTableDelimError)
@@ -7966,9 +7965,8 @@ mod serialize {
             w.write_all(&[self.value()])
         }
 
-        // TODO error W16
-        // TODO panic P11 (windows only)
         pub fn write_escaped<W: Write>(self, w: &mut W, bytes: &[u8]) -> io::Result<()> {
+            const RS: u8 = 30; // record sep
             let mut start = 0;
             match self {
                 // Write tab, newline, carriage return, and backslash as '\t',
@@ -7978,7 +7976,7 @@ mod serialize {
                     #[cfg(windows)]
                     while let Some(end) = bytes
                         .iter()
-                        .position(|&x| x == b'\t' | b'\n' | b'\r' | b'\\')
+                        .position(|&x| x == b'\t' || x == b'\n' || x == b'\r' || x == b'\\')
                     {
                         let delim = match bytes[end] {
                             b'\t' => b't',
@@ -8015,11 +8013,11 @@ mod serialize {
                 // makes me very sad).
                 Self::Record => {
                     #[cfg(windows)]
-                    for end in memchr3_iter(b'\x30', b'\n', b'\r', bytes) {
+                    for end in memchr3_iter(RS, b'\n', b'\r', bytes) {
                         w.write_all(&bytes[start..end])?;
-                        if bytes[end] == b'\x30' {
-                            w.write_all(b"\x30\x30")?;
-                        } else if bytes[end] == b'r' {
+                        if bytes[end] == RS {
+                            w.write_all(&[RS, RS])?;
+                        } else if bytes[end] == b'\r' {
                             w.write_all(b"\\r")?;
                         } else {
                             w.write_all(b"\\n")?;
@@ -8030,10 +8028,10 @@ mod serialize {
                     }
 
                     #[cfg(not(windows))]
-                    for end in memchr2_iter(b'\x30', b'\n', bytes) {
+                    for end in memchr2_iter(RS, b'\n', bytes) {
                         w.write_all(&bytes[start..end])?;
-                        if bytes[end] == b'\x30' {
-                            w.write_all(b"\x30\x30")?;
+                        if bytes[end] == RS {
+                            w.write_all(&[RS, RS])?;
                         } else {
                             w.write_all(b"\\n")?;
                         }

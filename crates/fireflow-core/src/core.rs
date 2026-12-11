@@ -6399,8 +6399,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         std: &StdKeywords,
         pnonstd: PseudoNonStdKeywords,
         nonstd: NonStdKeywords,
-        dataset_offset: DatasetOffset,
-        dataset_len: Option<DatasetLen>,
+        scan_next_dataset: bool,
         mmap: bool,
         conf: &C,
     ) -> WarningsAndIOGroupResult<
@@ -6430,7 +6429,8 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         )]
         // TODO consolidate
         let fr = io_to_log!(AnyReader::open(p, mmap));
-        TEXTReader::try_new(fr, dataset_offset, dataset_len, start_time)
+        let dataset_len = hns.nextdata.map(|nd| NBytes(u64::from(nd)));
+        TEXTReader::try_new(fr, hns.header.dataset_offset, dataset_len, start_time)
             .map_err(NewStdDatasetFromKeywordsError::from)
             .map_err(IOErrorGroup::new_pure_one)
             .into_log()
@@ -6443,7 +6443,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
                     pnonstd,
                     nonstd,
                     &mut hns,
-                    false,
+                    scan_next_dataset,
                     start_time,
                     &conf,
                 )

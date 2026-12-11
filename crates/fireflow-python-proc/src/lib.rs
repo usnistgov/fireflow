@@ -5129,8 +5129,7 @@ pub fn impl_coredataset_from_kws(input: TokenStream) -> TokenStream {
         PyAlias::new_nonstd_keywords(),
         "Non-Standard keywords.",
     );
-    let dataset_offset_param = DocArg::new_dataset_offset_param(true);
-    let dataset_len_param = DocArg::new_dataset_len_param();
+    let scan_param = DocArg::new_scan_param();
     let mmap_param = DocArg::new_mmap_param();
 
     let exc0 = PyException::new_parse_keyval();
@@ -5150,8 +5149,7 @@ pub fn impl_coredataset_from_kws(input: TokenStream) -> TokenStream {
         .arg(pnonstd_param)
         .arg(nonstd_param)
         .args(config_args)
-        .arg(dataset_offset_param)
-        .arg(dataset_len_param)
+        .arg(scan_param)
         .arg(mmap_param)
         .returns(
             DocReturn::new(
@@ -5209,8 +5207,7 @@ pub fn impl_coredataset_from_kws(input: TokenStream) -> TokenStream {
                     &std,
                     pnonstd,
                     nonstd,
-                    dataset_offset,
-                    dataset_len,
+                    scan,
                     mmap,
                     &conf
                 ).py_resolve_commutative()?;
@@ -10574,14 +10571,14 @@ impl DocArgParam {
         Self::new_param("dataset_offset", PyInt::new_dataset_offset(), desc).def_auto_if(default)
     }
 
-    fn new_dataset_len_param() -> Self {
-        let desc = format!(
-            "The length of the dataset to be read; should correspond to \
-             {NEXTDATA} or end of file (whichever is lesser) minus the starting \
-             offset of the dataset."
-        );
-        Self::new_param("dataset_len", PyOpt::new1(PyInt::new_nbytes()), desc).def_auto()
-    }
+    // fn new_dataset_len_param() -> Self {
+    //     let desc = format!(
+    //         "The length of the dataset to be read; should correspond to \
+    //          {NEXTDATA} or end of file (whichever is lesser) minus the starting \
+    //          offset of the dataset."
+    //     );
+    //     Self::new_param("dataset_len", PyOpt::new1(PyInt::new_nbytes()), desc).def_auto()
+    // }
 
     fn new_skip_param(desc: impl fmt::Display) -> Self {
         let pt = PyOpt::new1(PyInt::new_int(RsInt::Usize));

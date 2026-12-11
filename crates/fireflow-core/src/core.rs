@@ -4319,7 +4319,11 @@ where
     /// For cases where $PnN is optional and its value is not given, this will
     /// return "Pn" where "n" is the parameter index starting at 1.
     pub fn all_shortnames(&self) -> Vec<Shortname> {
-        self.meas.meta().iter_all_names().collect()
+        self.meas
+            .meta()
+            .iter_all_names()
+            .map(Cow::into_owned)
+            .collect()
     }
 
     /// Set all $PnN keywords to list of names.
@@ -7773,18 +7777,21 @@ where
     // First get list of all duplicates by collecting all names and pairing with
     // their indices. Any key with more than one index is duplicated and should
     // be processed later.
-    let mut counts: HashMap<&Shortname, NEVec<usize>> = HashMap::new();
+    let mut counts: HashMap<Cow<'_, Shortname>, NEVec<usize>> = HashMap::new();
     let mut original = vec![];
     original.resize_with(xs.len(), || None); // Avoid using Clone for Option<K>
+
     for (i, k) in xs.iter().enumerate() {
-        if let Some(n) = k.as_opt() {
-            match counts.entry(n) {
-                Entry::Occupied(mut z) => {
-                    z.get_mut().push(i);
-                }
-                Entry::Vacant(z) => {
-                    z.insert_entry(NEVec::new(i));
-                }
+        let n = k.as_opt().map_or(
+            Cow::Owned(Shortname::from(MeasIndex::from(i))),
+            Cow::Borrowed,
+        );
+        match counts.entry(n) {
+            Entry::Occupied(mut z) => {
+                z.get_mut().push(i);
+            }
+            Entry::Vacant(z) => {
+                z.insert_entry(NEVec::new(i));
             }
         }
     }
@@ -7794,11 +7801,6 @@ where
     // until it results in a unique name. Once it is unique, save this with
     // its index and repeat for remaining indices under the duplicated name.
     // Finally, repeat this process for all duplicated names.
-    //
-    // ASSUME: we don't need to check "ghost names" (ie names that will be made
-    // in place of missing names) because they will have a different prefix.
-    // Ghost names will be like "P1", "P2", etc and deduped names (here) will be
-    // like "P~1", "P~2", etc.
     let mut replacements: Vec<(usize, Shortname)> = vec![];
     for (key, indices) in counts.iter().filter(|(_, v)| usize::from(v.len()) > 1) {
         let mut n = 0;

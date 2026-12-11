@@ -1,3 +1,4 @@
+use crate::text::optional::MightHave;
 use fireflow_types::config::DEDUP_PNN_SEP;
 use fireflow_types::index::MeasIndex;
 use nonempty::{
@@ -6,6 +7,7 @@ use nonempty::{
 
 use ambassador::Delegate;
 use derive_more::{AsRef, Display, From, FromStr, Into};
+use std::borrow::Cow;
 use std::str::FromStr;
 use thiserror::Error;
 
@@ -65,6 +67,14 @@ impl Shortname {
 
     pub(crate) fn increment(&self, i: usize) -> Self {
         Self(self.0.increment(i))
+    }
+
+    pub(crate) fn from_key<K: MightHave<Self>>(k: &K, i: MeasIndex) -> Cow<'_, Self> {
+        Self::from_opt(k.as_opt(), i)
+    }
+
+    pub(crate) fn from_opt(opt: Option<&Self>, i: MeasIndex) -> Cow<'_, Self> {
+        opt.map_or_else(|| Cow::Owned(Self::from(i)), Cow::Borrowed)
     }
 }
 

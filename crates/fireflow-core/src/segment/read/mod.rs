@@ -816,6 +816,7 @@ impl<I, S> IsAbsoluteOffsetPair for NonEmptyOffsets<I, S> {
 
 pub(crate) trait HasOffsetPair: Sized {
     fn final_offsets(segs: &HeaderAndSuppOffsets) -> HeaderOffsets<Self>;
+
     fn original_offsets(segs: &HeaderAndSuppOffsets) -> OriginalOffsets;
 
     fn offset_pair(segs: &HeaderAndSuppOffsets) -> (HeaderOffsets<Self>, OriginalOffsets) {

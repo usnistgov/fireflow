@@ -517,14 +517,14 @@ impl<K, U, V> NamedVec<K, U, V> {
     }
 
     /// Return iterator over key names with non-existent names as default.
-    pub(crate) fn iter_all_names(&self) -> impl Iterator<Item = Shortname> + '_
+    pub(crate) fn iter_all_names(&self) -> impl Iterator<Item = Cow<'_, Shortname>> + '_
     where
         K: MightHave<Shortname>,
     {
         self.iter().enumerate().map(|(i, r)| {
             r.both(
-                |x| x.key.clone(),
-                |x| x.key.as_opt().cloned().unwrap_or(MeasIndex::from(i).into()),
+                |x| Cow::Borrowed(&x.key),
+                |x| Shortname::from_key(&x.key, i.into()),
             )
         })
     }
@@ -985,13 +985,13 @@ impl<K, U, V> NamedVec<K, U, V> {
         self.check_element_index(index, true)
             .map_err(RenameError::Index)?;
         let i = index.into();
-        let k = to_opt_or_indexed(key.as_opt(), index);
+        let name = Shortname::from_key(&key, index).into_owned();
         if self
             .iter_all_names()
             .enumerate()
-            .any(|(j, n)| j != i && n == k)
+            .any(|(j, n)| j != i && n.as_ref() == &name)
         {
-            return Err(RenameError::NonUnique(NamePresentError { name: k }));
+            return Err(RenameError::NonUnique(NamePresentError { name }));
         }
         let old = match self.split3_index(i) {
             Split3Index::Left(li) => mem::replace(&mut self.left[li].key, key),
@@ -1002,7 +1002,7 @@ impl<K, U, V> NamedVec<K, U, V> {
                     .expect("index was checked above")
                     .center
                     .key;
-                K::wrap(mem::replace(ck, k.clone()))
+                K::wrap(mem::replace(ck, name.clone()))
             }
             Split3Index::Right(ri) => {
                 let rk = &mut self
@@ -1014,8 +1014,8 @@ impl<K, U, V> NamedVec<K, U, V> {
                 mem::replace(rk, key)
             }
         };
-        let old_k = to_opt_or_indexed(old.as_opt(), index);
-        Ok((old_k, k))
+        let old_k = Shortname::from_key(&old, index).into_owned();
+        Ok((old_k, name))
     }
 
     /// Rename center element.
@@ -1636,10 +1636,8 @@ impl<K, U, V> NamedVec<K, U, V> {
     where
         K: MightHave<Shortname>,
     {
-        let name = key
-            .as_opt()
-            .map_or_else(|| Cow::Owned(Shortname::from(index)), Cow::Borrowed);
-        if self.iter_all_names().any(|n| &n == name.as_ref()) {
+        let name = Shortname::from_key(key, index);
+        if self.iter_all_names().any(|n| n == name) {
             Err(NamePresentError::new(name.into_owned()))
         } else {
             Ok(name)
@@ -1662,9 +1660,7 @@ impl<K, U, V> NamedVec<K, U, V> {
     where
         K: MightHave<Shortname>,
     {
-        let name = key
-            .as_opt()
-            .map_or_else(|| Cow::Owned(Shortname::from(index)), Cow::Borrowed);
+        let name = Shortname::from_key(key, index);
         if self
             .iter_all_names_shifted(index.into())
             .any(|n| &n == name.as_ref())
@@ -1713,7 +1709,7 @@ impl<K, U, V> NamedVec<K, U, V> {
     where
         K: MightHave<Shortname>,
     {
-        if self.iter_all_names().any(|n| &n == name) {
+        if self.iter_all_names().any(|n| n.as_ref() == name) {
             Err(NamePresentError::new(name.clone()))
         } else {
             Ok(())
@@ -2307,15 +2303,11 @@ impl Split3Index {
 
 // Misc functions
 
-fn to_opt_or_indexed(x: Option<&Shortname>, i: MeasIndex) -> Shortname {
-    x.cloned().unwrap_or(i.into())
-}
-
 pub(crate) fn all_unique_names<'a>(xs: impl IntoIterator<Item = Option<&'a Shortname>>) -> bool {
     all_unique(
         xs.into_iter()
             .enumerate()
-            .map(|(i, x)| to_opt_or_indexed(x, i.into())),
+            .map(|(i, k)| Shortname::from_opt(k, i.into())),
     )
 }
 

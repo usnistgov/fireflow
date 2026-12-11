@@ -5494,6 +5494,31 @@ class TestConfig:
 
         self._test_config_flag(go, ["poppy~0", "poppy~1"], [pf.RelationalError])
 
+    @pytest.mark.parametrize("version", ["FCS2.0", "FCS3.0"])
+    def test_dedup_meas_names_opt(self, version: pt.FCSVersion, tmp_path: Path) -> None:
+        """Test the dedup_measurement_names arg (when one is missing)."""
+        kws = {
+            "$P1E": "0,0",
+            "$P1B": "32",
+            "$P1R": "32",
+            "$P2N": "P1",
+            "$P2E": "0,0",
+            "$P2B": "32",
+            "$P2R": "32",
+        }
+        p = tmp_path / "thing.fcs"
+        self.mock_header_std_text(p, version, kws=kws, par=2, tot=0)
+
+        def go(f: bool) -> list[str]:
+            core, _ = pf.api.fcs_read_std_text(
+                p,
+                dedup_measurement_names=f,
+                time_meas_pattern="",
+            )
+            return core.all_shortnames
+
+        self._test_config_flag(go, ["P1~0", "P1~1"], [pf.RelationalError])
+
     @all_versions
     def test_trim_intra_value_whitespace(
         self, version: pt.FCSVersion, tmp_path: Path

@@ -3429,8 +3429,7 @@ def fcs_read_flat_dataset_with_keywords(
     row_buffer_size: int = 28000,
     warnings_are_errors: bool = False,
     hide_warnings: bool = False,
-    dataset_offset: int = 0,
-    dataset_len: int | None = None,
+    scan: bool = False,
     mmap: bool = False,
 ) -> NewFlatDatasetFromKwsOutput: ...
 

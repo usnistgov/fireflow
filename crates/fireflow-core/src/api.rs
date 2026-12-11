@@ -48,8 +48,7 @@ use crate::text::keywords::{
 use crate::text::lookup::{MissingKeyError, ParseKeyError, ReqKeyErrorInner_};
 use crate::types::dataframe::PrimitiveDataFrame;
 use crate::types::read_state::{
-    CRCError, DatasetLen, DatasetOffset, DatasetOffsetError, HeaderReader, NewTEXTReaderError,
-    TEXTReader,
+    CRCError, DatasetOffset, DatasetOffsetError, HeaderReader, NewTEXTReaderError, TEXTReader,
 };
 use crate::types::string_or_bytes::{NEStringOrBytes, StringOrBytes};
 
@@ -218,8 +217,7 @@ pub fn fcs_read_flat_dataset_with_keywords(
     path: &PathBuf,
     mut hns: HeaderAndSuppOffsets,
     std: &StdKeywords,
-    dataset_offset: DatasetOffset,
-    dataset_len: Option<DatasetLen>,
+    scan_next_dataset: bool,
     mmap: bool,
     conf: &ReadFlatDatasetFromKeywordsConfig,
 ) -> WarningsAndIOGroupResult<
@@ -230,15 +228,17 @@ pub fn fcs_read_flat_dataset_with_keywords(
 > {
     let start_time = Instant::now();
     let fr = io_to_log!(AnyReader::open(path, mmap));
-    TEXTReader::try_new(fr, dataset_offset, dataset_len, start_time)
+    let dataset_len = hns.nextdata.map(|nd| NBytes(u64::from(nd)));
+    TEXTReader::try_new(fr, hns.header.dataset_offset, dataset_len, start_time)
         .map_err(ReadFlatDatasetWithKwsError::from)
         .map_err(IOErrorGroup::new_pure_one)
         .into_log()
         .and_then_commutative(|mut treader| {
             let v = hns.header.version;
             let tx = std.as_transaction();
+            let sn = scan_next_dataset;
             let st = treader.start_time();
-            FlatDatasetFromKwsOutput::read(&mut treader, v, &tx, &mut hns, false, st, &conf)
+            FlatDatasetFromKwsOutput::read(&mut treader, v, &tx, &mut hns, sn, st, &conf)
                 .map_pure_errors(ReadFlatDatasetWithKwsError::from)
         })
         .map_ok_value(|dataset| NewFlatDatasetFromKwsOutput::new(dataset, hns.header.final_offsets))

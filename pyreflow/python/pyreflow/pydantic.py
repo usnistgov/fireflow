@@ -435,16 +435,16 @@ class PyreflowReadFlatDatasetFromKeywordsConfig(
         path: Path,
         header: pfa.HeaderAndSuppOffsets,
         std: pft.StdKeywords,
-        dataset_offset: int = 0,
-        dataset_len: int | None = None,
+        scan: bool = False,
+        mmap: bool = False,
     ) -> pfa.NewFlatDatasetFromKwsOutput:
         """Wrapper for :py::func:`~pyreflow.api.fcs_read_flat_dataset_with_keywords`."""
         return pfa.fcs_read_flat_dataset_with_keywords(
             path,
             header,
             std,
-            dataset_offset=dataset_offset,
-            dataset_len=dataset_len,
+            scan=scan,
+            mmap=mmap,
             **self.model_dump(),
         )
 

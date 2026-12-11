@@ -590,8 +590,7 @@ pub fn def_fcs_read_flat_dataset_with_keywords(input: TokenStream) -> TokenStrea
     let path_arg = DocArg::new_path_param(true);
     let header_arg = DocArg::new_header_and_supp_param();
     let std_arg = DocArg::new_std_keywords_param();
-    let dataset_offset_arg = DocArg::new_dataset_offset_param(true);
-    let dataset_len_arg = DocArg::new_dataset_len_param();
+    let scan_next_dataset_arg = DocArg::new_scan_param();
     let mmap_arg = DocArg::new_mmap_param();
 
     let (offset_conf, offset_args, offset_recs) = DocArgParam::new_read_offset_config_params(None);
@@ -620,8 +619,7 @@ pub fn def_fcs_read_flat_dataset_with_keywords(input: TokenStream) -> TokenStrea
         .args(layout_args)
         .args(data_args)
         .args(shared_args)
-        .arg(dataset_offset_arg)
-        .arg(dataset_len_arg)
+        .arg(scan_next_dataset_arg)
         .arg(mmap_arg)
         .returns(DocReturn::new(PyClass::new_py(["api"], "NewFlatDatasetFromKwsOutput")).exc(xs));
 
@@ -644,8 +642,7 @@ pub fn def_fcs_read_flat_dataset_with_keywords(input: TokenStream) -> TokenStrea
                 &path,
                 header.into(),
                 &std,
-                dataset_offset,
-                dataset_len,
+                scan,
                 mmap,
                 &conf
             ).py_resolve_commutative()?;

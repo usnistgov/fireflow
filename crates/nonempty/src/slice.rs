@@ -1,5 +1,3 @@
-#![allow(clippy::default_numeric_fallback)]
-
 use crate::vec::Iter;
 use crate::{HasNELen, IntoNonEmptyIterator, NEString, NEVec, NonEmptyIterator};
 
@@ -157,7 +155,7 @@ impl<T> NESlice<T> {
         let p: *const [T] = from_ref(bytes);
         // SAFETY: NESlice<T> and [T] have same layout
         unsafe {
-            #[allow(clippy::as_conversions)]
+            #[allow(clippy::as_conversions, reason = "no alternative")]
             &*(p as *const Self)
         }
     }
@@ -166,7 +164,7 @@ impl<T> NESlice<T> {
         let p: *mut [T] = from_mut(bytes);
         // SAFETY: NESlice<T> and [T] have same layout
         unsafe {
-            #[allow(clippy::as_conversions)]
+            #[allow(clippy::as_conversions, reason = "no alternative")]
             &mut *(p as *mut Self)
         }
     }

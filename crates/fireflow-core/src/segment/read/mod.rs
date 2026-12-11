@@ -847,8 +847,6 @@ impl HasOffsetPair for AnalysisSegmentId {
 
 /// Operations to obtain optional segment from TEXT keywords
 pub(crate) trait KeyedSegmentInner: KeyedOffsets + HasRegion {
-    #[allow(clippy::type_complexity)]
-    #[allow(clippy::result_large_err)]
     fn pair_to_offsets<R, C, D>(
         x0: i128,
         x1: i128,
@@ -898,8 +896,6 @@ where
     Self::B: ReqValue,
     Self::E: ReqValue,
 {
-    #[allow(clippy::type_complexity)]
-    #[allow(clippy::result_large_err)]
     fn with_req_pair<R, C, D>(
         pair: ReqPair<Self::B, Self::E>,
         corr: TEXTCorrection<Self>,
@@ -1007,7 +1003,6 @@ where
         Self::with_req_pair_default(Self::remove_req_pair(kws), segs, corr, ignore, reader, conf)
     }
 
-    #[allow(clippy::too_many_lines)]
     fn with_req_pair_default<C>(
         pair: ReqPair<Self::B, Self::E>,
         segs: &mut HeaderAndSuppOffsets,
@@ -1166,6 +1161,9 @@ impl KeyedReqSegmentWithDefault for AnalysisSegmentId {
 
 type OptPair<B, E> = Result<Option<(i128, i128)>, OneOrTwo<OptSegmentKeyError<B, E>>>;
 
+type WithOptPairResult<T> =
+    Option<PairResult<T, OptSegmentKeyError<<T as KeyedOffsets>::B, <T as KeyedOffsets>::E>>>;
+
 macro_rules! lookup_opt {
     ($kws:ident, $fun:ident, $($gen:tt),*) => {{
         $kws.$fun::<$($gen),*>(&())
@@ -1183,14 +1181,12 @@ where
     Self::B: OptValue<Outer = Option<Self::B>>,
     Self::E: OptValue<Outer = Option<Self::E>>,
 {
-    #[allow(clippy::result_large_err)]
-    #[allow(clippy::type_complexity)]
     fn with_opt_pair<R, C, D>(
         pair: OptPair<Self::B, Self::E>,
         corr: TEXTCorrection<Self>,
         reader: &DatasetReader<R, D>,
         conf: &C,
-    ) -> Option<PairResult<Self, OptSegmentKeyError<Self::B, Self::E>>>
+    ) -> WithOptPairResult<Self>
     where
         C: AsRef<ReadOffsetConfig>,
         i128: From<Self::B> + From<Self::E>,
@@ -1875,7 +1871,6 @@ impl<I: Copy> HeaderOffsets<I> {
 // Implement methods for OTHER segment offsets
 
 impl OtherOffsets20 {
-    #[allow(clippy::too_many_lines)]
     pub(crate) fn read_others<C>(
         reader: &mut HeaderReader,
         begin_pos: AbsoluteOffset,

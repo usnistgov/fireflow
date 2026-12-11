@@ -117,6 +117,11 @@ impl<'a> ToDisplayNE<'a> for FCSDate {
     }
 }
 
+type TimestampsLookupResult<T, X> = (
+    Diagnosed<T, TimestampsDiagnostics>,
+    LookupTimestampsErrorTable<X, <X as FromStr>::Err>,
+);
+
 impl<X> Timestamps<X> {
     // pub fn set_btim(&mut self, time: Option<Btim<X>>)
     // where
@@ -150,14 +155,7 @@ impl<X> Timestamps<X> {
         )
     }
 
-    #[allow(clippy::type_complexity)]
-    pub(crate) fn lookup<C>(
-        kws: &mut StdLookupTx,
-        conf: &C,
-    ) -> (
-        Diagnosed<Self, TimestampsDiagnostics>,
-        LookupTimestampsErrorTable<X, X::Err>,
-    )
+    pub(crate) fn lookup<C>(kws: &mut StdLookupTx, conf: &C) -> TimestampsLookupResult<Self, X>
     where
         Btim<X>: OptValue<Outer = Option<Btim<X>>> + ValueToStdKey<Index = ()>,
         Etim<X>: OptValue<Outer = Option<Etim<X>>> + ValueToStdKey<Index = ()>,

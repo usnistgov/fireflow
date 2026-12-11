@@ -185,7 +185,6 @@ impl BivariateRegion<MeasOrGateIndex> {
 }
 
 /// The values for $Gm* keywords (2.0-3.1)
-#[allow(clippy::too_many_arguments)]
 #[derive(Clone, Default, PartialEq, new)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct GatedMeasurement {
@@ -218,6 +217,25 @@ pub struct GatedMeasurement {
     #[new(into)]
     pub detector_voltage: Option<GateDetectorVoltage>,
 }
+
+type SplitAppliedGatesPre3_2<I> = (
+    Vec<GatedMeasurement>,
+    HashMap<RegionIndex, Region<I>>,
+    Option<Gating<I>>,
+);
+
+type LookupAppliedGatesPre3_2Result<T, I> = WarningsAndErrorsResult<
+    Diagnosed<T, AppliedGatesDiagnostics>,
+    (),
+    LookupAppliedGatesPre3_2Error<I>,
+    LookupAppliedGatesPre3_2Error<I>,
+>;
+
+type LookupResultResult<T, I> = DeferredWarningsAndErrors<
+    Diagnosed<Option<T>, TrimmedKeywords>,
+    LookupRegionError<I, LookupRegionIndexError<I>>,
+    LookupRegionError<I, LookupRegionIndexError<I>>,
+>;
 
 #[derive(new, Default)]
 pub(crate) struct AppliedGatesDiagnostics {
@@ -354,28 +372,15 @@ impl<I> AppliedGatesPre3_2<I> {
     // }
 
     #[must_use]
-    #[allow(clippy::type_complexity)]
-    pub fn split(
-        self,
-    ) -> (
-        Vec<GatedMeasurement>,
-        HashMap<RegionIndex, Region<I>>,
-        Option<Gating<I>>,
-    ) {
+    pub fn split(self) -> SplitAppliedGatesPre3_2<I> {
         let (r, g) = self.scheme.split();
         (self.gated_measurements.0, r, g)
     }
 
-    #[allow(clippy::type_complexity)]
     pub(crate) fn lookup<C>(
         kws: &mut StdLookupTx,
         conf: &C,
-    ) -> WarningsAndErrorsResult<
-        Diagnosed<Self, AppliedGatesDiagnostics>,
-        (),
-        LookupAppliedGatesPre3_2Error<I>,
-        LookupAppliedGatesPre3_2Error<I>,
-    >
+    ) -> LookupAppliedGatesPre3_2Result<Self, I>
     where
         GateIndex: TryFrom<I>,
         I: FromStr + LinkedMeasIndex + PartialEq + Copy,
@@ -645,16 +650,7 @@ impl<I> Region<I> {
         }
     }
 
-    #[allow(clippy::type_complexity)]
-    fn lookup<C>(
-        kws: &mut StdLookupTx,
-        ri: RegionIndex,
-        conf: &C,
-    ) -> DeferredWarningsAndErrors<
-        Diagnosed<Option<Self>, TrimmedKeywords>,
-        LookupRegionError<I, LookupRegionIndexError<I>>,
-        LookupRegionError<I, LookupRegionIndexError<I>>,
-    >
+    fn lookup<C>(kws: &mut StdLookupTx, ri: RegionIndex, conf: &C) -> LookupResultResult<Self, I>
     where
         I: FromStr + LinkedMeasIndex + PartialEq,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<EvaledReadStdKeywordsConfig>,

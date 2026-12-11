@@ -122,7 +122,6 @@ pub fn def_fcs_read_header(input: TokenStream) -> TokenStream {
 
         #[pyfunction]
         #doc
-        #[allow(clippy::too_many_arguments)]
         pub fn fcs_read_header(#fun_args) -> #ret_path {
             let header = #header_conf { #(#header_recs),* };
             let offset = #offset_conf { #(#offset_recs),* };
@@ -209,7 +208,6 @@ pub fn def_fcs_read_flat_text(input: TokenStream) -> TokenStream {
 
         #[pyfunction]
         #one_doc
-        #[allow(clippy::too_many_arguments)]
         pub fn fcs_read_flat_text(#one_fun_args) -> #one_ret_path {
             #conf_q
             Ok(#fun_one_path(&path, dataset_offset, mmap, &conf).py_resolve_commutative()?.into())
@@ -217,7 +215,6 @@ pub fn def_fcs_read_flat_text(input: TokenStream) -> TokenStream {
 
         #[pyfunction]
         #many_doc
-        #[allow(clippy::too_many_arguments)]
         pub fn fcs_read_flat_texts(#many_fun_args) -> #many_ret_path {
             #conf_q
             let xs = #fun_many_path(&path, skip, limit, scan, mmap, &conf).py_resolve_commutative()?;
@@ -321,7 +318,6 @@ pub fn def_fcs_read_std_text(input: TokenStream) -> TokenStream {
 
         #[pyfunction]
         #one_doc
-        #[allow(clippy::too_many_arguments)]
         pub fn fcs_read_std_text(#one_fun_args) -> #one_ret_path {
             #conf_q
             let (core, data) = #fun_one_path(&path, dataset_offset, mmap, &conf).py_resolve_commutative()?;
@@ -330,7 +326,6 @@ pub fn def_fcs_read_std_text(input: TokenStream) -> TokenStream {
 
         #[pyfunction]
         #many_doc
-        #[allow(clippy::too_many_arguments)]
         pub fn fcs_read_std_texts(#many_fun_args) -> #many_ret_path {
             #conf_q
             let xs = #fun_many_path(&path, skip, limit, scan, mmap, &conf).py_resolve_commutative()?;
@@ -340,7 +335,6 @@ pub fn def_fcs_read_std_text(input: TokenStream) -> TokenStream {
     .into()
 }
 
-#[allow(clippy::too_many_lines)]
 #[proc_macro]
 pub fn def_fcs_read_flat_dataset(input: TokenStream) -> TokenStream {
     let parsed = parse_macro_input!(input as ReadPaths3);
@@ -448,7 +442,6 @@ pub fn def_fcs_read_flat_dataset(input: TokenStream) -> TokenStream {
 
         #[pyfunction]
         #one_doc
-        #[allow(clippy::too_many_arguments)]
         pub fn fcs_read_flat_dataset(#one_fun_args) -> #one_ret_path {
             #conf_q
             Ok(#fun_one_path(&path, dataset_offset, scan, mmap, &conf).py_resolve_commutative()?.into())
@@ -456,7 +449,6 @@ pub fn def_fcs_read_flat_dataset(input: TokenStream) -> TokenStream {
 
         #[pyfunction]
         #many_doc
-        #[allow(clippy::too_many_arguments)]
         pub fn fcs_read_flat_datasets(#many_fun_args) -> #many_ret_path {
             #conf_q
             let xs = #fun_many_path(&path, skip, limit, scan, mmap, &conf).py_resolve_commutative()?;
@@ -465,7 +457,6 @@ pub fn def_fcs_read_flat_dataset(input: TokenStream) -> TokenStream {
 
         #[pyfunction]
         #smry_doc
-        #[allow(clippy::too_many_arguments)]
         pub fn fcs_summarize(#smry_fun_args) -> #smry_ret_path {
             #conf_q
             let xs = #fun_smry_path(&path, skip, limit, scan, mmap, &conf).py_resolve_commutative()?;
@@ -476,7 +467,6 @@ pub fn def_fcs_read_flat_dataset(input: TokenStream) -> TokenStream {
 }
 
 #[proc_macro]
-#[allow(clippy::too_many_lines)]
 pub fn def_fcs_read_std_dataset(input: TokenStream) -> TokenStream {
     let parsed = parse_macro_input!(input as ReadPaths2);
     let fun_one_path = &parsed.path0;
@@ -572,7 +562,6 @@ pub fn def_fcs_read_std_dataset(input: TokenStream) -> TokenStream {
 
         #[pyfunction]
         #one_doc
-        #[allow(clippy::too_many_arguments)]
         pub fn fcs_read_std_dataset(#one_fun_args) -> #one_ret_path {
             #conf_q
             let (core, data) = #fun_one_path(&path, dataset_offset, scan, mmap, &conf)
@@ -582,7 +571,6 @@ pub fn def_fcs_read_std_dataset(input: TokenStream) -> TokenStream {
 
         #[pyfunction]
         #many_doc
-        #[allow(clippy::too_many_arguments)]
         pub fn fcs_read_std_datasets(#many_fun_args) -> #many_ret_path {
             #conf_q
             let xs = #fun_many_path(&path, skip, limit, scan, mmap, &conf)
@@ -646,7 +634,6 @@ pub fn def_fcs_read_flat_dataset_with_keywords(input: TokenStream) -> TokenStrea
 
         #[pyfunction]
         #doc
-        #[allow(clippy::too_many_arguments)]
         pub fn fcs_read_flat_dataset_with_keywords(#fun_args) -> #ret_path {
             let offset = #offset_conf { #(#offset_recs),* };
             let layout = #layout_conf { #(#layout_recs),* };
@@ -715,7 +702,6 @@ pub fn def_fcs_write_datasets(input: TokenStream) -> TokenStream {
 
         #[pyfunction]
         #doc
-        #[allow(clippy::too_many_arguments)]
         pub fn fcs_write_datasets(#fun_args) -> #ret_path {
             let tconf = fireflow_types::config::WriteTEXTInnerConfig::new(
                 delim,
@@ -768,7 +754,6 @@ pub fn def_fcs_scan_dataset_boundaries(input: TokenStream) -> TokenStream {
 
         #[pyfunction]
         #doc
-        #[allow(clippy::too_many_arguments)]
         pub fn fcs_scan_dataset_boundaries(#fun_args) -> PyResult<#ret_path> {
             Ok(#fun_path(&path, mmap)?)
         }
@@ -1336,7 +1321,6 @@ pub fn impl_py_new_flat_dataset_with_kws_output(input: TokenStream) -> TokenStre
 }
 
 #[proc_macro]
-#[allow(clippy::too_many_lines)]
 pub fn impl_py_supp_text_offsets_origin(input: TokenStream) -> TokenStream {
     const ORIGIN_TYPE: &str = "origin_type";
     const FINAL_OFFSETS: &str = "final_offsets";
@@ -1521,7 +1505,6 @@ pub fn impl_py_supp_text_offsets_origin(input: TokenStream) -> TokenStream {
 }
 
 #[proc_macro]
-#[allow(clippy::too_many_lines)]
 pub fn impl_py_text_offsets_origin(input: TokenStream) -> TokenStream {
     const ORIGIN_TYPE: &str = "origin_type";
     const ORIGINAL_OFFSETS: &str = "original_offsets";
@@ -1665,7 +1648,6 @@ pub fn impl_py_text_offsets_origin(input: TokenStream) -> TokenStream {
 }
 
 #[proc_macro]
-#[allow(clippy::too_many_lines)]
 pub fn impl_py_repair_diagnostics(input: TokenStream) -> TokenStream {
     let path = parse_macro_input!(input as Path);
     let name = path.segments.last().unwrap().ident.clone();
@@ -1797,7 +1779,6 @@ pub fn impl_py_repair_diagnostics(input: TokenStream) -> TokenStream {
 }
 
 #[proc_macro]
-#[allow(clippy::too_many_lines)]
 pub fn impl_py_read_dataset_diagnostics(input: TokenStream) -> TokenStream {
     const NEXT_DATASET_OFFSET: &str = "next_dataset_offset";
     let path = parse_macro_input!(input as Path);
@@ -2308,7 +2289,6 @@ pub fn impl_py_offsets_overlap(input: TokenStream) -> TokenStream {
 }
 
 #[proc_macro]
-#[allow(clippy::too_many_lines)]
 pub fn impl_py_std_diagnostics(input: TokenStream) -> TokenStream {
     let path = parse_macro_input!(input as Path);
     let name = path.segments.last().unwrap().ident.clone();
@@ -2887,7 +2867,6 @@ pub fn impl_py_new_std_dataset_with_kws_output(input: TokenStream) -> TokenStrea
     doc.into_impl_class(name, &path, new, None).1.into()
 }
 
-#[allow(clippy::too_many_lines)]
 #[proc_macro]
 pub fn impl_py_header_supp(input: TokenStream) -> TokenStream {
     let path = parse_macro_input!(input as Path);
@@ -2936,7 +2915,6 @@ pub fn impl_py_header_supp(input: TokenStream) -> TokenStream {
     doc.into_impl_class(name, &path, new, None).1.into()
 }
 
-#[allow(clippy::too_many_lines)]
 #[proc_macro]
 pub fn impl_py_flat_text_diagnostics(input: TokenStream) -> TokenStream {
     let path = parse_macro_input!(input as Path);
@@ -3040,7 +3018,6 @@ pub fn impl_py_flat_text_diagnostics(input: TokenStream) -> TokenStream {
 }
 
 #[proc_macro]
-#[allow(clippy::too_many_lines)]
 pub fn impl_py_split_text_diagnostics(input: TokenStream) -> TokenStream {
     let path = parse_macro_input!(input as Path);
     let name = path.segments.last().unwrap().ident.clone();
@@ -3251,7 +3228,6 @@ pub fn impl_py_split_text_diagnostics(input: TokenStream) -> TokenStream {
     doc.into_impl_class(name, &path, new, None).1.into()
 }
 
-#[allow(clippy::too_many_lines)]
 #[proc_macro]
 pub fn impl_py_dataset_summary(input: TokenStream) -> TokenStream {
     let path = parse_macro_input!(input as Path);
@@ -3520,7 +3496,6 @@ pub fn impl_py_build_info(input: TokenStream) -> TokenStream {
 }
 
 #[proc_macro]
-#[allow(clippy::too_many_lines)]
 pub fn impl_new_core(input: TokenStream) -> TokenStream {
     let info = parse_macro_input!(input as NewCoreInfo);
     let version = info.version;
@@ -3864,7 +3839,6 @@ pub fn impl_core_write_text(input: TokenStream) -> TokenStream {
         #[pymethods]
         impl #i {
             #doc
-            #[allow(clippy::too_many_arguments)]
             fn write_text(&self, #fun_args) -> #ret_path {
                 let tconf = fireflow_types::config::WriteTEXTInnerConfig::new(
                     delim,
@@ -3928,7 +3902,6 @@ pub fn impl_core_write_dataset(input: TokenStream) -> TokenStream {
         #[pymethods]
         impl #i {
             #doc
-            #[allow(clippy::too_many_arguments)]
             fn write_dataset(&self, #fun_args) -> #ret_path {
                 let tconf = fireflow_types::config::WriteTEXTInnerConfig::new(
                     delim,
@@ -4582,7 +4555,6 @@ pub fn impl_core_push_measurement(input: TokenStream) -> TokenStream {
 }
 
 #[proc_macro]
-#[allow(clippy::too_many_lines)]
 pub fn impl_core_remove_measurement(input: TokenStream) -> TokenStream {
     let i: Ident = syn::parse(input).unwrap();
     let (is_dataset, version) = split_ident_version_pycore(&i);
@@ -5099,7 +5071,6 @@ pub fn impl_coretext_from_kws(input: TokenStream) -> TokenStream {
         #[pymethods]
         impl #pyname {
             #[classmethod]
-            #[allow(clippy::too_many_arguments)]
             #doc
             fn from_kws(_: &Bound<'_, pyo3::types::PyType>, #fun_args) -> #ret_path {
                 #[allow(clippy::needless_update)]
@@ -5124,7 +5095,6 @@ pub fn impl_coretext_from_kws(input: TokenStream) -> TokenStream {
 }
 
 #[proc_macro]
-#[allow(clippy::too_many_lines)]
 pub fn impl_coredataset_from_kws(input: TokenStream) -> TokenStream {
     let path = parse_macro_input!(input as Path);
     let ident = path.segments.last().unwrap().ident.clone();
@@ -5208,7 +5178,6 @@ pub fn impl_coredataset_from_kws(input: TokenStream) -> TokenStream {
         #[pymethods]
         impl #pyname {
             #[classmethod]
-            #[allow(clippy::too_many_arguments)]
             #doc
             fn from_kws(_: &Bound<'_, pyo3::types::PyType>, #fun_args) -> #ret_path {
                 #[allow(clippy::needless_update)]
@@ -5599,7 +5568,7 @@ pub fn impl_coredataset_set_measurements_data_schema_and_data(input: TokenStream
                     .into_iter()
                     .map(type_families::BifunctorOnce::bimap_into_once)
                     .collect();
-                Ok(self.0.set_measurements_data_schema_and_data(ms, data_schema.into(), data.into())?)
+                Ok(self.0.set_measurements_data_schema_and_data(ms, &data_schema.into(), data.into())?)
             }
         }
     }
@@ -5673,7 +5642,6 @@ pub fn impl_coredataset_to_text(input: TokenStream) -> TokenStream {
 // the are encapsulated by a newtype which doesn't have a direct mapping to a
 // type in python. The only way to ensure things line up is using unit tests.
 #[proc_macro]
-#[allow(clippy::too_many_lines)]
 pub fn impl_new_meas(input: TokenStream) -> TokenStream {
     let path: Path = syn::parse(input).unwrap();
     let name = path.segments.last().unwrap().ident.clone();
@@ -6374,7 +6342,6 @@ pub fn impl_new_delim_ascii_data_schema(input: TokenStream) -> TokenStream {
 }
 
 #[proc_macro]
-#[allow(clippy::too_many_lines)]
 pub fn impl_new_ordered_float_data_schema(input: TokenStream) -> TokenStream {
     const RANGES: &str = "ranges";
     let parsed = parse_macro_input!(input as SizedDataSchemaPath);
@@ -6656,7 +6623,6 @@ pub fn impl_new_gate_bi_regions_3_0(input: TokenStream) -> TokenStream {
     make_gate_region3_0(&path, false)
 }
 
-#[allow(clippy::too_many_lines)]
 fn make_gate_region3_0(path: &Path, is_uni: bool) -> TokenStream {
     let region_ident = path.segments.last().unwrap().ident.clone();
 
@@ -6711,7 +6677,6 @@ fn make_gate_region3_0(path: &Path, is_uni: bool) -> TokenStream {
 }
 
 // TODO doc exceptions here
-#[allow(clippy::too_many_lines)]
 fn make_gate_region(path: &Path, is_uni: bool) -> TokenStream {
     let index_name = if is_uni { "index" } else { "x/y indices" };
     let region_ident = path.segments.last().unwrap().ident.clone();
@@ -12083,7 +12048,6 @@ impl ClassDocString {
             impl #pyname {
                 #sig
                 #[new]
-                #[allow(clippy::too_many_arguments)]
                 #new
 
                 #get_set_methods

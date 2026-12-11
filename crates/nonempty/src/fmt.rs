@@ -31,7 +31,6 @@ pub struct ToNE<T>(pub T);
 impl<T> ToNE<T> {
     /// Wrap inner type on a borrowed slice.
     #[must_use]
-    #[allow(clippy::needless_pass_by_value)]
     pub fn on_inner_slice(s: &NESlice<T>) -> &NESlice<Self> {
         let n = s.len().get();
         let p = s.as_ref().as_ptr();

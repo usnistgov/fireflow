@@ -1,4 +1,3 @@
-#![allow(clippy::default_numeric_fallback)]
 use crate::vec::Iter;
 use crate::{HasNELen, IntoNonEmptyIterator, NESlice, NEVec, NonEmptyIterator};
 
@@ -157,31 +156,37 @@ mod test {
 
     #[test]
     fn iter() {
-        let iter0 = [1, 2, 3, 4].into_nonempty_iter();
+        let iter0 = [1_u32, 2, 3, 4].into_nonempty_iter();
         let (first0, rest0) = iter0.next();
         assert_eq!(1, first0);
         assert_eq!(vec![2, 3, 4], rest0.into_iter().collect::<Vec<_>>());
 
-        let iter1 = [1].into_nonempty_iter();
+        let iter1 = [1_u32].into_nonempty_iter();
         let (first1, rest1) = iter1.next();
         assert_eq!(1, first1);
         assert_eq!(0, rest1.into_iter().count());
 
-        assert_eq!(33, [1, -2, 33, 4].into_nonempty_iter().max());
+        assert_eq!(
+            33_i32,
+            [1_i32, -2_i32, 33_i32, 4_i32].into_nonempty_iter().max()
+        );
     }
 
     #[test]
     fn iter_ref() {
-        let iter0 = (&[1, 2, 3, 4]).into_nonempty_iter();
+        let iter0 = (&[1_u32, 2, 3, 4]).into_nonempty_iter();
         let (first0, rest0) = iter0.next();
         assert_eq!(&1, first0);
         assert_eq!(vec![&2, &3, &4], rest0.into_iter().collect::<Vec<_>>());
 
-        let iter1 = (&[1]).into_nonempty_iter();
+        let iter1 = (&[1_u32]).into_nonempty_iter();
         let (first1, rest1) = iter1.next();
         assert_eq!(&1, first1);
         assert_eq!(0, rest1.into_iter().count());
 
-        assert_eq!(&33, (&[1, -2, 33, 4]).into_nonempty_iter().max());
+        assert_eq!(
+            &33_i32,
+            (&[1_i32, -2_i32, 33_i32, 4_i32]).into_nonempty_iter().max()
+        );
     }
 }

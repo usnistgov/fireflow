@@ -15,9 +15,9 @@ use crate::data::{
 use crate::fixed_vec::OneOrTwo;
 use crate::io::AnyReader;
 use crate::logging::{
-    DeferredError, DeferredSwitchableErrors, ErrorGroup, ErrorResult, ErrorsResult, LogResult,
-    OptionExt as _, ResultExt as _, SwitchableErrorResult, WarningAndErrorResult,
-    WarningAndErrorsResult, WarningsAndErrorsResult, WarningsAndIOGroupResult,
+    DeferredError, DeferredSwitchableErrors, ErrorGroup, ErrorsResult, LogResult, OptionExt as _,
+    ResultExt as _, SwitchableErrorResult, WarningAndErrorResult, WarningAndErrorsResult,
+    WarningsAndErrorsResult, WarningsAndIOGroupResult,
 };
 use crate::macros::{assert_eq_msg, def_summary};
 use crate::segment::read::AnyDataOffsets;
@@ -407,7 +407,6 @@ pub struct InnerOptical3_1 {
 }
 
 /// Optical measurement fields specific to version 3.2
-#[allow(clippy::too_many_arguments)]
 #[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, new)]
 #[new(visibility(""))]
 #[cfg_attr(feature = "serde", derive(Serialize))]
@@ -1458,6 +1457,13 @@ impl TemporalMaybeToOptical for InnerTemporal3_2 {
 
 // Implement common method to swap optical and temporal measurement
 
+type SwapOptWithTmpResult<X, T> = SwitchableErrorResult<
+    (Optical<X>, Temporal<T>),
+    (Temporal<T>, Optical<X>),
+    AllowLoss,
+    SwapOpticalTemporalErrors,
+>;
+
 pub trait SwapOpticalWithTemporal<T: TemporalKeywords>: Sized + OpticalKeywords {
     /// Swap convert a temporal and optical channel into the other.
     ///
@@ -1471,17 +1477,11 @@ pub trait SwapOpticalWithTemporal<T: TemporalKeywords>: Sized + OpticalKeywords 
     /// ownership model dictates that the successful conversion consume the
     /// original value, in which case we are stuck halfway with no path to
     /// recover the original state.
-    #[allow(clippy::type_complexity)]
     fn swap_optical_temporal(
         old: (MeasIndex, Temporal<T>),
         new: (MeasIndex, Optical<Self>),
         flag: AllowLoss,
-    ) -> SwitchableErrorResult<
-        (Optical<Self>, Temporal<T>),
-        (Temporal<T>, Optical<Self>),
-        AllowLoss,
-        SwapOpticalTemporalErrors,
-    > {
+    ) -> SwapOptWithTmpResult<Self, T> {
         let go = |old_t: Temporal<T>, old_o: Optical<Self>| {
             let (so, st) = Self::swap_optical_temporal_inner(old_t.specific, old_o.specific);
             let f = Filter::default();
@@ -1630,24 +1630,25 @@ impl TemporalFromOptical<InnerOptical3_2> for InnerTemporal3_2 {
 
 // Implement method to convert temporal -> optical conversion
 
+type FromTemporalResult<X, T> = LogResult<
+    (Optical<X>, <X as OpticalFromTemporal<T>>::TData),
+    Temporal<T>,
+    <T as TemporalMaybeToOptical>::Warning,
+    Nothing<()>,
+    <X as OpticalFromTemporal<T>>::LossFlag,
+    <T as TemporalMaybeToOptical>::Error,
+    Nothing<<T as TemporalMaybeToOptical>::Error>,
+>;
+
 pub trait OpticalFromTemporal<T: TemporalMaybeToOptical>: Sized {
     type TData;
     type LossFlag;
 
-    #[allow(clippy::type_complexity)]
     fn from_temporal(
         tmp: Temporal<T>,
         i: MeasIndex,
         flag: Self::LossFlag,
-    ) -> LogResult<
-        (Optical<Self>, Self::TData),
-        Temporal<T>,
-        T::Warning,
-        Nothing<()>,
-        Self::LossFlag,
-        T::Error,
-        Nothing<T::Error>,
-    >;
+    ) -> FromTemporalResult<Self, T>;
 
     fn from_temporal_unchecked(t: Temporal<T>) -> (Optical<Self>, Self::TData) {
         let (specific, td) = Self::from_temporal_inner(t.specific);
@@ -1670,12 +1671,11 @@ impl OpticalFromTemporal<InnerTemporal2_0> for InnerOptical2_0 {
     type TData = ();
     type LossFlag = ();
 
-    #[allow(clippy::type_complexity)]
     fn from_temporal(
         tmp: Temporal<InnerTemporal2_0>,
         i: MeasIndex,
         (): Self::LossFlag,
-    ) -> ErrorResult<(Optical<Self>, Self::TData), Temporal<InnerTemporal2_0>, !> {
+    ) -> FromTemporalResult<Self, InnerTemporal2_0> {
         let () = tmp.specific.can_convert_to_optical(i).unwrap_infallible();
         LogResult::new_ok(Self::from_temporal_unchecked(tmp))
     }
@@ -1690,12 +1690,11 @@ impl OpticalFromTemporal<InnerTemporal3_0> for InnerOptical3_0 {
     type TData = Timestep;
     type LossFlag = ();
 
-    #[allow(clippy::type_complexity)]
     fn from_temporal(
         tmp: Temporal<InnerTemporal3_0>,
         i: MeasIndex,
         (): Self::LossFlag,
-    ) -> ErrorResult<(Optical<Self>, Self::TData), Temporal<InnerTemporal3_0>, !> {
+    ) -> FromTemporalResult<Self, InnerTemporal3_0> {
         let () = tmp.specific.can_convert_to_optical(i).unwrap_infallible();
         LogResult::new_ok(Self::from_temporal_unchecked(tmp))
     }
@@ -1710,12 +1709,11 @@ impl OpticalFromTemporal<InnerTemporal3_1> for InnerOptical3_1 {
     type TData = Timestep;
     type LossFlag = ();
 
-    #[allow(clippy::type_complexity)]
     fn from_temporal(
         tmp: Temporal<InnerTemporal3_1>,
         i: MeasIndex,
         (): Self::LossFlag,
-    ) -> ErrorResult<(Optical<Self>, Self::TData), Temporal<InnerTemporal3_1>, !> {
+    ) -> FromTemporalResult<Self, InnerTemporal3_1> {
         let () = tmp.specific.can_convert_to_optical(i).unwrap_infallible();
         LogResult::new_ok(Self::from_temporal_unchecked(tmp))
     }
@@ -1730,17 +1728,11 @@ impl OpticalFromTemporal<InnerTemporal3_2> for InnerOptical3_2 {
     type TData = Timestep;
     type LossFlag = AllowLoss;
 
-    #[allow(clippy::type_complexity)]
     fn from_temporal(
         tmp: Temporal<InnerTemporal3_2>,
         i: MeasIndex,
         flag: AllowLoss,
-    ) -> SwitchableErrorResult<
-        (Optical<Self>, Self::TData),
-        Temporal<InnerTemporal3_2>,
-        AllowLoss,
-        AnyTemporalToOpticalKeyLossError,
-    > {
+    ) -> FromTemporalResult<Self, InnerTemporal3_2> {
         tmp.specific
             .can_convert_to_optical(i)
             .into_deferred_switchable3::<_, Nothing<_>>(flag)
@@ -2582,6 +2574,13 @@ type ScaledOpticalConvertResult<X, O> = WarningsAndErrorsResult<
     ScaledOpticalConvertError,
 >;
 
+type SwapOptTmpResult<X, T> = WarningAndErrorsResult<
+    (X, Temporal<T>),
+    (Temporal<T>, X),
+    SwapScaledOpticalTemporalError,
+    SwapScaledOpticalTemporalError,
+>;
+
 impl<X, O> ScaledOptical<X, O> {
     pub fn inner(&self) -> &Optical<O> {
         &self.inner
@@ -2683,17 +2682,11 @@ impl<X, O> ScaledOptical<X, O> {
     /// identity, and the inner optical and temporal structs must be converted
     /// without error. The latter is delegated to [`SwapOpticalWithTemporal`]
     /// trait.
-    #[allow(clippy::type_complexity)]
     fn swap_optical_temporal<T>(
         old: (MeasIndex, Temporal<T>),
         new: (MeasIndex, Self),
         allow_loss: AllowLoss,
-    ) -> WarningAndErrorsResult<
-        (Self, Temporal<T>),
-        (Temporal<T>, Self),
-        SwapScaledOpticalTemporalError,
-        SwapScaledOpticalTemporalError,
-    >
+    ) -> SwapOptTmpResult<Self, T>
     where
         X: Default + CheckedScaleTransform + Copy,
         T: TemporalKeywords,
@@ -2719,7 +2712,6 @@ impl<X, O> ScaledOptical<X, O> {
 // Implement methods for optical keyword type
 
 impl Optical2_0 {
-    #[allow(clippy::too_many_arguments)]
     #[must_use]
     pub fn new_2_0(
         wavelength: Option<Wavelength>,
@@ -2747,7 +2739,6 @@ impl Optical2_0 {
 }
 
 impl Optical3_0 {
-    #[allow(clippy::too_many_arguments)]
     #[must_use]
     pub fn new_3_0(
         wavelength: Option<Wavelength>,
@@ -2775,7 +2766,6 @@ impl Optical3_0 {
 }
 
 impl Optical3_1 {
-    #[allow(clippy::too_many_arguments)]
     #[must_use]
     pub fn new_3_1(
         wavelengths: Wavelengths,
@@ -2806,7 +2796,6 @@ impl Optical3_1 {
 }
 
 impl Optical3_2 {
-    #[allow(clippy::too_many_arguments)]
     #[must_use]
     pub fn new_3_2(
         wavelengths: Wavelengths,
@@ -2935,8 +2924,10 @@ impl<O> Optical<O> {
 
 // Implement methods for temporal keyword type
 
+type TryConvertResult<Lf, Vf> =
+    WarningsAndErrorsResult<VCoreMeasurements<Lf, Vf>, (), MeasConvertWarning, MeasConvertError>;
+
 impl Temporal2_0 {
-    #[allow(clippy::too_many_arguments)]
     #[must_use]
     pub fn new_2_0(bin: Option<PeakBin>, size: Option<PeakIndex>, longname: Longname) -> Self {
         let common = CommonMeasurement::new(longname);
@@ -2946,7 +2937,6 @@ impl Temporal2_0 {
 }
 
 impl Temporal3_0 {
-    #[allow(clippy::too_many_arguments)]
     #[must_use]
     pub fn new_3_0(
         timestep: Timestep,
@@ -2961,7 +2951,6 @@ impl Temporal3_0 {
 }
 
 impl Temporal3_1 {
-    #[allow(clippy::too_many_arguments)]
     #[must_use]
     pub fn new_3_1(
         timestep: Timestep,
@@ -2977,7 +2966,6 @@ impl Temporal3_1 {
 }
 
 impl Temporal3_2 {
-    #[allow(clippy::too_many_arguments)]
     #[must_use]
     pub fn new_3_2(
         timestep: Timestep,
@@ -3139,11 +3127,7 @@ where
         self.meta.set_keys(ns)
     }
 
-    #[allow(clippy::type_complexity)]
-    pub(crate) fn try_convert<Vf, Lf>(
-        self,
-        allow_loss: AllowLoss,
-    ) -> WarningsAndErrorsResult<VCoreMeasurements<Lf, Vf>, (), MeasConvertWarning, MeasConvertError>
+    pub(crate) fn try_convert<Vf, Lf>(self, allow_loss: AllowLoss) -> TryConvertResult<Lf, Vf>
     where
         Vf: VersionMeasSet,
         Vf::Optical: ConvertFromOptical<V::Optical>,
@@ -4104,7 +4088,6 @@ impl LookupOpticalErrorTable {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 #[derive(new)]
 pub struct LookupSpecOpticalErrorTable {
     wavelength: Option<OptKeyError<Wavelength>>,

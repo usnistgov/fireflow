@@ -25,7 +25,6 @@ struct ClassAndMethodsStubs {
     methods: Vec<&'static str>,
 }
 
-#[allow(clippy::too_many_lines)]
 fn render_common_issues(tmpl_env: &Environment, outdir: &Path) -> Result<(), Box<dyn Error>> {
     let path = outdir.join("_pyreflow.pyi");
     let file = BufWriter::new(File::create(&path).unwrap());

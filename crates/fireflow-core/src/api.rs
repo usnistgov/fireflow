@@ -214,7 +214,6 @@ pub fn fcs_read_std_dataset(
 
 /// Read DATA/ANALYSIS in FCS file using provided keywords.
 #[must_use]
-#[allow(clippy::too_many_arguments)]
 pub fn fcs_read_flat_dataset_with_keywords(
     path: &PathBuf,
     mut hns: HeaderAndSuppOffsets,
@@ -507,7 +506,6 @@ pub struct NewFlatDatasetFromKwsOutput {
 
 /// Output when making flat TEXT+DATA
 #[derive(Clone, PartialEq, new)]
-#[allow(clippy::too_many_arguments)]
 pub struct FlatDatasetFromKwsOutput {
     /// DATA output
     pub data: PrimitiveDataFrame,
@@ -529,7 +527,6 @@ pub struct FlatDatasetFromKwsOutput {
 }
 
 /// Data pertaining to parsing the TEXT segment.
-#[allow(clippy::too_many_arguments)]
 #[derive(new, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct FlatTEXTDiagnostics {
@@ -638,7 +635,6 @@ pub struct ValidSuppTEXTOffsets {
 
 /// Data pertaining to parsing the TEXT segment.
 #[derive(new, Clone, PartialEq)]
-#[allow(clippy::too_many_arguments)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct SplitTEXTDiagnostics {
     /// Delimiter used to parse TEXT.
@@ -719,7 +715,6 @@ pub struct SplitTEXTDiagnostics {
 /// Summary of an FCS dataset
 #[derive(Clone, PartialEq, new)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-#[allow(clippy::too_many_arguments)]
 pub struct DatasetSummary {
     /// FCS version
     pub version: Version,
@@ -814,7 +809,6 @@ pub type PseudoStdKeywords = HashMap<PseudoStdKey, NEString>;
 /// Diagnostic output from repairing the keyword list.
 #[derive(Clone, PartialEq, new)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-#[allow(clippy::too_many_arguments)]
 pub struct RepairDiagnostics {
     /// Standard keys which were demoted.
     pub demoted: Vec<StdKey>,
@@ -1618,7 +1612,6 @@ impl FlatTEXTOutput {
     }
 
     /// Read flat TEXT from file handle with offsets from HEADER.
-    #[allow(clippy::too_many_lines)]
     fn read_from_header<C>(
         mut reader: HeaderReader,
         mut header: Header,
@@ -1715,11 +1708,12 @@ impl FlatTEXTOutput {
                                 .map_pure_errors(ParseFlatTEXTError::from)
                                 .map_ok_value(
                                     |(supp_index, mut supp_diag)| {
-                                        let (index, std_dups, pnonstd_dups) =
-                                            prim_idx.concat(supp_index);
-                                        supp_diag.non_unique_std_keywords.extend(std_dups);
-                                        supp_diag.non_unique_pnonstd_keywords.extend(pnonstd_dups);
-                                        (index, supp_out, Some(supp_diag))
+                                        let out = prim_idx.concat(supp_index);
+                                        supp_diag.non_unique_std_keywords.extend(out.std_dups);
+                                        supp_diag
+                                            .non_unique_pnonstd_keywords
+                                            .extend(out.pnonstd_dups);
+                                        (out.inner, supp_out, Some(supp_diag))
                                     },
                                 )
                             } else {
@@ -2109,7 +2103,6 @@ impl SplitTEXTDiagnostics {
         LogResult::new_ok(()).set_commutative_warnings(warnings)
     }
 
-    #[allow(clippy::too_many_lines)]
     fn parse_escaped(
         nonstd: &mut ParsedNonStdKeywords,
         delim: u8,
@@ -2411,7 +2404,6 @@ impl SplitTEXTDiagnostics {
         (kws, Self::build(inner, diag))
     }
 
-    #[allow(clippy::too_many_lines)]
     fn parse_unescaped(
         nonstd: &mut ParsedNonStdKeywords,
         delim: u8,
@@ -2547,7 +2539,6 @@ impl SuppTEXTOffsetsOutput {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
     fn lookup<C>(
         index: &StdKeywords,
         header: &mut Header,
@@ -2981,7 +2972,6 @@ impl SuppTEXTOffsetsOutput {
 }
 
 impl ValidKeywords {
-    #[allow(clippy::too_many_lines)]
     pub(crate) fn repair(
         &mut self,
         conf: &EvaledReadRepairKeywordsConfig,
@@ -3474,19 +3464,18 @@ struct EvenTokens<'a, 'b> {
     input_was_even: bool,
 }
 
+#[derive(new)]
+struct ConcatStdKeywordsResult<T> {
+    inner: T,
+    std_dups: Vec<(StdKey, TruncatedNEString)>,
+    pnonstd_dups: Vec<(PseudoNonStdKey, TruncatedNEString)>,
+}
+
 impl ParsedStdKeywords {
-    #[allow(clippy::type_complexity)]
-    fn concat(
-        self,
-        other: Self,
-    ) -> (
-        Self,
-        Vec<(StdKey, TruncatedNEString)>,
-        Vec<(PseudoNonStdKey, TruncatedNEString)>,
-    ) {
+    fn concat(self, other: Self) -> ConcatStdKeywordsResult<Self> {
         let (std, std_dups) = self.std.concat(other.std);
         let (pnonstd, pnonstd_dups) = self.pnonstd.concat(other.pnonstd);
-        (Self::new(std, pnonstd), std_dups, pnonstd_dups)
+        ConcatStdKeywordsResult::new(Self::new(std, pnonstd), std_dups, pnonstd_dups)
     }
 }
 
@@ -4210,6 +4199,10 @@ const fn is_valid_delim(b: u8) -> bool {
 const TRUNCATED_BYTES_LIMIT: usize = 20;
 const TRUNCATED_STR_LIMIT: usize = 20;
 
+#[allow(
+    clippy::allow_attributes_without_reason,
+    reason = "this has autogenerated code without reasons attached"
+)]
 mod built {
     include!(concat!(env!("OUT_DIR"), "/built.rs"));
 }
@@ -4241,7 +4234,6 @@ mod tests {
     use super::*;
     use nonempty::{IntoIteratorExt as _, NonEmptyIterator as _};
 
-    #[allow(clippy::needless_pass_by_value)]
     fn assert_guessed_mode(s: &str, comp: GuessedEscapeMode) {
         let segs: NEVec<_> = s
             .as_bytes()

@@ -237,6 +237,21 @@ macro_rules! impl_from_str_with_delim {
 
 pub(crate) use impl_from_str_with_delim;
 
+type RemoveReqWithResult<T> = Result<
+    Diagnosed<T, <T as FromStrWith>::Diagnostic>,
+    ReqKeyErrorInner<<T as FromStrWith>::Err, T>,
+>;
+
+type RemoveOptWith<T> = (
+    Diagnosed<<T as OptValue>::Outer, <T as FromStrWith>::Diagnostic>,
+    Option<ParseKeyError<<T as FromStrWith>::Err, T>>,
+);
+
+type RemoveDropOptWith<T> = (
+    Diagnosed<<T as OptValue>::Outer, <T as FromStrWith>::Diagnostic>,
+    Option<OptStKeyError<T>>,
+);
+
 /// A required key
 pub(crate) trait ReqValue: Sized + ValueToStdKey {
     fn get_req(kws: &StdLookupTx, i: Self::Index) -> Result<Self, ReqKeyErrorInner<Self::Err, Self>>
@@ -281,13 +296,12 @@ pub(crate) trait ReqValue: Sized + ValueToStdKey {
             .map_err(ReqKeyErrorInner::from)
     }
 
-    #[allow(clippy::type_complexity)]
     fn remove_req_with(
         kws: &mut StdLookupTx,
         i: Self::Index,
         data: Self::Payload<'_>,
         conf: &Self::Config,
-    ) -> Result<Diagnosed<Self, Self::Diagnostic>, ReqKeyErrorInner<Self::Err, Self>>
+    ) -> RemoveReqWithResult<Self>
     where
         Self: FromStrWith,
         Self::Index: Copy,
@@ -409,16 +423,12 @@ pub(crate) trait OptValue: Sized + ValueToStdKey {
         Self::remove_opt(kws, k, flag)
     }
 
-    #[allow(clippy::type_complexity)]
     fn remove_or_transfer_opt_with<C>(
         kws: &mut StdLookupTx,
         k: Self::Index,
         data: Self::Payload<'_>,
         conf: &C,
-    ) -> (
-        Diagnosed<Self::Outer, Self::Diagnostic>,
-        Option<ParseKeyError<Self::Err, Self>>,
-    )
+    ) -> RemoveOptWith<Self>
     where
         Self: FromStrWith,
         Self::Index: Copy,
@@ -454,15 +464,11 @@ pub(crate) trait OptValue: Sized + ValueToStdKey {
         Self::remove_or_transfer_opt(kws, (), conf)
     }
 
-    #[allow(clippy::type_complexity)]
     fn remove_or_drop_root_opt_with<C>(
         kws: &mut StdLookupTx,
         data: Self::Payload<'_>,
         conf: &C,
-    ) -> (
-        Diagnosed<Self::Outer, Self::Diagnostic>,
-        Option<OptStKeyError<Self>>,
-    )
+    ) -> RemoveDropOptWith<Self>
     where
         Self: ValueToStdKey<Index = ()> + FromStrWith,
         Self::Diagnostic: Default,
@@ -500,16 +506,12 @@ pub(crate) trait OptValue: Sized + ValueToStdKey {
         Self::remove_or_transfer_opt(kws, i, conf)
     }
 
-    #[allow(clippy::type_complexity)]
     fn remove_or_drop_meas_opt_with<C>(
         kws: &mut StdLookupTx,
         i: Self::Index,
         data: Self::Payload<'_>,
         conf: &C,
-    ) -> (
-        Diagnosed<Self::Outer, Self::Diagnostic>,
-        Option<OptStKeyError<Self>>,
-    )
+    ) -> RemoveDropOptWith<Self>
     where
         Self: FromStrWith,
         Self::Index: Copy,
@@ -539,17 +541,13 @@ pub(crate) trait OptValue: Sized + ValueToStdKey {
         }
     }
 
-    #[allow(clippy::type_complexity)]
     fn remove_opt_with(
         kws: &mut StdLookupTx,
         i: Self::Index,
         data: Self::Payload<'_>,
         flag: ProcessOptionalFailure,
         conf: &Self::Config,
-    ) -> (
-        Diagnosed<Self::Outer, Self::Diagnostic>,
-        Option<ParseKeyError<Self::Err, Self>>,
-    )
+    ) -> RemoveOptWith<Self>
     where
         Self: FromStrWith,
         Self::Diagnostic: Default,

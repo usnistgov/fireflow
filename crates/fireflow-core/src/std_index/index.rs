@@ -484,8 +484,6 @@ impl StdLookupTx<'_> {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn finalize(
         &self,
         par: Par,

@@ -159,7 +159,7 @@ use std::io::{self, BufWriter, Write};
 use std::iter::{empty, once};
 use std::mem;
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 #[cfg(feature = "serde")]
@@ -295,7 +295,6 @@ pub struct Others(pub Vec<Other>);
 /// Explicit fields are common to all FCS versions.
 ///
 /// The generic type parameter allows version-specific data to be encoded.
-#[allow(clippy::too_many_arguments)]
 #[derive(Clone, AsRef, AsMut, PartialEq, new)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct RootMeta<X> {
@@ -432,7 +431,6 @@ pub struct InnerRootMeta2_0 {
 }
 
 /// Metaroot fields specific to version 3.0
-#[allow(clippy::too_many_arguments)]
 #[derive(Clone, AsRef, AsMut, PartialEq, new)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct InnerRootMeta3_0 {
@@ -487,7 +485,6 @@ pub struct InnerRootMeta3_0 {
 }
 
 /// Metaroot fields specific to version 3.1
-#[allow(clippy::too_many_arguments)]
 #[derive(Clone, AsRef, AsMut, PartialEq, new)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct InnerRootMeta3_1 {
@@ -552,7 +549,6 @@ pub struct InnerRootMeta3_1 {
 }
 
 /// Metaroot fields specific to version 3.2
-#[allow(clippy::too_many_arguments)]
 #[derive(Clone, AsRef, AsMut, PartialEq, new)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct InnerRootMeta3_2 {
@@ -841,7 +837,6 @@ pub struct StdDatasetFromKwsOutput {
 /// Diagnostic output from reading entire dataset.
 #[derive(Clone, PartialEq, Default, new)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-#[allow(clippy::too_many_arguments)]
 pub struct DatasetDiagnostics {
     /// The width of one event in bytes (if not ASCII delimited and non-zero).
     pub event_width: Option<NonZeroNBytes>,
@@ -1081,7 +1076,6 @@ impl WriteHeaderAndTextConfig<'_> {
 
 /// Diagnostic output from standardizing TEXT
 #[derive(Clone, PartialEq, new)]
-#[allow(clippy::too_many_arguments)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct StdTEXTDiagnostics {
     /// Optional keys which could not be parsed
@@ -1160,7 +1154,6 @@ pub(crate) type TrimmedKeyword = (StdKey, TruncatedNEString);
 pub(crate) type TrimmedKeywords = Vec<TrimmedKeyword>;
 
 impl StdTEXTDiagnostics {
-    #[allow(clippy::too_many_arguments)]
     fn from_extra(
         extra: ExtraStdKeywords,
         original_names: Vec<Option<Shortname>>,
@@ -2134,7 +2127,6 @@ impl_version_set!(Version3_2, InnerRootMeta3_2, TEXTOffsets3_2);
 //
 // Used to keep messy functions out of public API
 
-#[allow(clippy::too_many_arguments)]
 #[derive(new)]
 pub(crate) struct LookupFlatDatasetOutput {
     pub(crate) df: PrimitiveDataFrame,
@@ -3733,8 +3725,128 @@ pub(crate) struct LookupCoreOutput<T> {
     pub(crate) lookup_end: Instant,
 }
 
+type UnsetTemporalLossyResult<V> =
+    WarningOrErrorResult<
+        Option<
+            <<V as VersionMeasSet>::Optical as OpticalFromTemporal<
+                <V as VersionMeasSet>::Temporal,
+            >>::TData,
+        >,
+        (),
+        AnyTemporalToOpticalKeyLossError,
+        AnyTemporalToOpticalKeyLossError,
+    >;
+
+type LookupNamesResult<V> = WarningsAndErrorsResult<
+    (Vec<<V as VersionMeasSet>::Name>, Vec<Option<Shortname>>),
+    (),
+    OptKeyError<Shortname>,
+    LookupShortnameError,
+>;
+
+type NewFromTxWithOffsetsResult<T, V> = WarningsAndErrorsResult<
+    (LookupCoreOutput<T>, MetarootTEXTOffsets<V>),
+    (),
+    StdTEXTFromTxWithOffsetsWarning,
+    StdTEXTFromTxWithOffsetsError,
+>;
+
+#[cfg(feature = "python")]
+type PyScale<V> = <<V as VersionMeasSet>::OpticalScale as PySplitScale>::MaybeScale;
+
+#[cfg(feature = "python")]
+type PyName<V> = <V as VersionMeasSet>::Name;
+
+#[cfg(feature = "python")]
+type PyRemoveMeasByNameResult<V, R> =
+    Result<(MeasIndex, VTemporalOrOptical<V>, R, PyScale<V>), RemoveMeasByNameError>;
+
+#[cfg(feature = "python")]
+type PyRemoveMeasByNameTypedResult<V, R> = Result<
+    (
+        MeasIndex,
+        VTemporalOrOptical<V>,
+        FullRange,
+        PyScale<V>,
+        Option<R>,
+    ),
+    RemoveMeasByNameError,
+>;
+
+#[cfg(feature = "python")]
+type PyRemoveMeasByIndexResult<V, R> =
+    Result<(PyName<V>, VTemporalOrOptical<V>, R, PyScale<V>), RemoveMeasByIndexError>;
+
+#[cfg(feature = "python")]
+type PyRemoveMeasByIndexTypedResult<V, R> = Result<
+    (
+        PyName<V>,
+        VTemporalOrOptical<V>,
+        FullRange,
+        PyScale<V>,
+        Option<R>,
+    ),
+    RemoveMeasByIndexError,
+>;
+
+#[cfg(feature = "python")]
+type PyRemoveSeriesByNameResult<V, R> = Result<
+    (
+        MeasIndex,
+        VTemporalOrOptical<V>,
+        AnyPrimitiveSeries,
+        R,
+        PyScale<V>,
+    ),
+    RemoveMeasByNameError,
+>;
+
+#[cfg(feature = "python")]
+type PyRemoveSeriesByNameTypedResult<V, R> = Result<
+    (
+        MeasIndex,
+        VTemporalOrOptical<V>,
+        AnyPrimitiveSeries,
+        FullRange,
+        PyScale<V>,
+        Option<R>,
+    ),
+    RemoveMeasByNameError,
+>;
+
+#[cfg(feature = "python")]
+type PyRemoveSeriesByIndexResult<V, R> = Result<
+    (
+        PyName<V>,
+        VTemporalOrOptical<V>,
+        AnyPrimitiveSeries,
+        R,
+        PyScale<V>,
+    ),
+    RemoveMeasByIndexError,
+>;
+
+#[cfg(feature = "python")]
+type PyRemoveSeriesByIndexTypedResult<V, R> = Result<
+    (
+        PyName<V>,
+        VTemporalOrOptical<V>,
+        AnyPrimitiveSeries,
+        FullRange,
+        PyScale<V>,
+        Option<R>,
+    ),
+    RemoveMeasByIndexError,
+>;
+
+type AnyCoreTEXTFromKwsResult<T> = WarningsAndErrorsResult<
+    AnyCoreOutput<T>,
+    (),
+    AnyStdTEXTFromKeywordsWarning,
+    AnyStdTEXTFromKeywordsError,
+>;
+
 impl CoreTEXT2_0 {
-    #[allow(clippy::too_many_arguments)]
     #[must_use]
     pub fn try_new_2_0(
         measurements: TemporalsAndOpticalsWithScale2_0,
@@ -3779,7 +3891,6 @@ impl CoreTEXT2_0 {
 }
 
 impl CoreTEXT3_0 {
-    #[allow(clippy::too_many_arguments)]
     #[must_use]
     pub fn try_new_3_0(
         measurements: TemporalsAndOpticalsWithScale3_0,
@@ -3839,7 +3950,6 @@ impl CoreTEXT3_0 {
 }
 
 impl CoreTEXT3_1 {
-    #[allow(clippy::too_many_arguments)]
     #[must_use]
     pub fn try_new_3_1(
         measurements: TemporalsAndOpticalsWithScale3_1,
@@ -3909,7 +4019,6 @@ impl CoreTEXT3_1 {
 }
 
 impl CoreTEXT3_2 {
-    #[allow(clippy::too_many_arguments)]
     #[must_use]
     pub fn try_new_3_2(
         measurements: TemporalsAndOpticalsWithScale3_2,
@@ -4308,16 +4417,7 @@ where
     ///
     /// Return true if a time measurement existed and was converted, false
     /// otherwise.
-    #[allow(clippy::type_complexity)]
-    pub fn unset_temporal_lossy(
-        &mut self,
-        allow_loss: AllowLoss,
-    ) -> WarningOrErrorResult<
-        Option<<V::Optical as OpticalFromTemporal<V::Temporal>>::TData>,
-        (),
-        AnyTemporalToOpticalKeyLossError,
-        AnyTemporalToOpticalKeyLossError,
-    >
+    pub fn unset_temporal_lossy(&mut self, allow_loss: AllowLoss) -> UnsetTemporalLossyResult<V>
     where
         V::Optical: OpticalFromTemporal<V::Temporal, LossFlag = AllowLoss>,
         V::Temporal: TemporalMaybeToOptical<
@@ -5088,7 +5188,6 @@ where
     ///
     /// Conversion may fail if some required keywords in the target version
     /// are not present in current version.
-    #[allow(clippy::type_complexity)]
     pub fn try_convert<Vf, Lf>(
         self,
         allow_loss: AllowLoss,
@@ -5483,7 +5582,6 @@ where
     }
 
     #[cfg(feature = "serde")]
-    #[allow(clippy::too_many_lines)]
     fn print_meas_table<'a, W: Write>(&'a self, w: &mut W, delim: TableDelim) -> io::Result<()>
     where
         V::Temporal: Clone,
@@ -5689,17 +5787,7 @@ where
         Ok(())
     }
 
-    #[allow(clippy::type_complexity)]
-    fn lookup_names<C>(
-        kws: &mut StdLookupTx,
-        par: Par,
-        conf: &C,
-    ) -> WarningsAndErrorsResult<
-        (Vec<V::Name>, Vec<Option<Shortname>>),
-        (),
-        OptKeyError<Shortname>,
-        LookupShortnameError,
-    >
+    fn lookup_names<C>(kws: &mut StdLookupTx, par: Par, conf: &C) -> LookupNamesResult<V>
     where
         C: AsRef<ReadDataKeywordsConfig> + AsRef<EvaledReadStdKeywordsConfig>,
         V::RootMeta: LookupMetaroot<V::Name>,
@@ -5730,7 +5818,6 @@ where
         LogResult::new_from_err_iter(errors, (n, o), ()).set_commutative_warnings(warnings)
     }
 
-    #[allow(clippy::too_many_lines)]
     fn lookup_measurements<C>(
         kws: &mut StdLookupTx,
         names: Vec<V::Name>,
@@ -5859,8 +5946,6 @@ where
 }
 
 impl<V: VersionSet> VersionedCoreTEXT<V> {
-    #[allow(clippy::type_complexity)]
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_from_transaction_with_offsets<C>(
         mut tx: StdLookupTx,
         pstd: &mut PseudoStdKeywords,
@@ -5870,12 +5955,7 @@ impl<V: VersionSet> VersionedCoreTEXT<V> {
         start_time: Instant,
         reader: &TEXTReader,
         conf: &C,
-    ) -> WarningsAndErrorsResult<
-        (LookupCoreOutput<Self>, MetarootTEXTOffsets<V>),
-        (),
-        StdTEXTFromTxWithOffsetsWarning,
-        StdTEXTFromTxWithOffsetsError,
-    >
+    ) -> NewFromTxWithOffsetsResult<Self, V>
     where
         V::RootMeta: LookupMetaroot<V::Name>,
         V::Temporal: LookupTemporal,
@@ -5940,7 +6020,6 @@ impl<V: VersionSet> VersionedCoreTEXT<V> {
             .deanonymize()
     }
 
-    #[allow(clippy::too_many_lines)]
     fn lookup_inner<C>(
         mut std: StdLookupTx,
         pstd: &mut PseudoStdKeywords,
@@ -6092,20 +6171,11 @@ impl<V: VersionSet> VersionedCoreTEXT<V> {
         self.remove_measurement_by_name_inner(n)
     }
 
-    #[allow(clippy::type_complexity)]
     #[cfg(feature = "python")]
     pub fn py_remove_measurement_by_name<R>(
         &mut self,
         n: &Shortname,
-    ) -> Result<
-        (
-            MeasIndex,
-            VTemporalOrOptical<V>,
-            R,
-            <V::OpticalScale as PySplitScale>::MaybeScale,
-        ),
-        RemoveMeasByNameError,
-    >
+    ) -> PyRemoveMeasByNameResult<V, R>
     where
         V::DataSchema: LayoutRemove<R>,
         V::OpticalScale: PySplitScale,
@@ -6117,21 +6187,11 @@ impl<V: VersionSet> VersionedCoreTEXT<V> {
         self.remove_measurement_by_name(n).map(go)
     }
 
-    #[allow(clippy::type_complexity)]
     #[cfg(feature = "python")]
     pub fn py_remove_measurement_by_name_typed<R>(
         &mut self,
         n: &Shortname,
-    ) -> Result<
-        (
-            MeasIndex,
-            VTemporalOrOptical<V>,
-            FullRange,
-            <V::OpticalScale as PySplitScale>::MaybeScale,
-            Option<R>,
-        ),
-        RemoveMeasByNameError,
-    >
+    ) -> PyRemoveMeasByNameTypedResult<V, R>
     where
         R: PyRangeType,
         V::DataSchema: LayoutRemove<R::Range>,
@@ -6158,20 +6218,11 @@ impl<V: VersionSet> VersionedCoreTEXT<V> {
         self.remove_measurement_by_index_inner(index)
     }
 
-    #[allow(clippy::type_complexity)]
     #[cfg(feature = "python")]
     pub fn py_remove_measurement_by_index<R>(
         &mut self,
         index: MeasIndex,
-    ) -> Result<
-        (
-            V::Name,
-            VTemporalOrOptical<V>,
-            R,
-            <V::OpticalScale as PySplitScale>::MaybeScale,
-        ),
-        RemoveMeasByIndexError,
-    >
+    ) -> PyRemoveMeasByIndexResult<V, R>
     where
         V::Name: MightHave<Shortname>,
         V::DataSchema: LayoutRemove<R>,
@@ -6185,21 +6236,11 @@ impl<V: VersionSet> VersionedCoreTEXT<V> {
         self.remove_measurement_by_index(index).map(go)
     }
 
-    #[allow(clippy::type_complexity)]
     #[cfg(feature = "python")]
     pub fn py_remove_measurement_by_index_typed<R>(
         &mut self,
         index: MeasIndex,
-    ) -> Result<
-        (
-            V::Name,
-            VTemporalOrOptical<V>,
-            FullRange,
-            <V::OpticalScale as PySplitScale>::MaybeScale,
-            Option<R>,
-        ),
-        RemoveMeasByIndexError,
-    >
+    ) -> PyRemoveMeasByIndexTypedResult<V, R>
     where
         V::Name: MightHave<Shortname>,
         R: PyRangeType,
@@ -6246,7 +6287,6 @@ impl<V: VersionSet> VersionedCoreTEXT<V> {
 
     // only meant to be called during lookup when keywords are being parsed
     // straight from TEXT
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn try_new<C>(
         mut std: StdLookupTx,
         pstd: &mut PseudoStdKeywords,
@@ -6348,7 +6388,6 @@ impl<V: VersionSet> VersionedCoreTEXT<V> {
 }
 
 impl<V: VersionSet> VersionedCoreDataset<V> {
-    #[allow(clippy::too_many_arguments)]
     pub fn new_from_keywords<C>(
         p: &PathBuf,
         mut hns: HeaderAndSuppOffsets,
@@ -6414,7 +6453,6 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
             .deanonymize()
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_from_transaction<C>(
         reader: &mut TEXTReader,
         tx: StdLookupTx,
@@ -6651,8 +6689,10 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
     ///
     /// Will return error if data schema does not have same number of columns as
     /// measurements.
-    // pass by value here to keep api consistent b/t coretext and coredataset
-    #[allow(clippy::needless_pass_by_value)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "keep API consisten b/t coretext and coredataset"
+    )]
     pub fn set_data_schema(
         &mut self,
         data_schema: V::DataSchema,
@@ -6665,8 +6705,10 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
     }
 
     /// Set measurements without $PnN and data_schema
-    #[allow(clippy::needless_pass_by_value)]
-    // pass by value here to keep api consistent b/t coretext and coredataset
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "keep API consisten b/t coretext and coredataset"
+    )]
     pub fn set_measurements_and_data_schema(
         &mut self,
         measurements: VTemporalsAndOpticals<V>,
@@ -6686,8 +6728,10 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
     /// Return error if measurement names are not unique, there is more than one
     /// time measurement, or the data schema and measurements have different
     /// lengths.
-    // pass by value here to keep api consistent b/t coretext and coredataset
-    #[allow(clippy::needless_pass_by_value)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "keep API consisten b/t coretext and coredataset"
+    )]
     pub fn set_named_measurements_and_data_schema(
         &mut self,
         measurements: VNamedTemporalsAndOpticalsWithScale<V>,
@@ -6733,21 +6777,11 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         Ok((index, meas, col, rng))
     }
 
-    #[allow(clippy::type_complexity)]
     #[cfg(feature = "python")]
     pub fn py_remove_measurement_by_name<R>(
         &mut self,
         n: &Shortname,
-    ) -> Result<
-        (
-            MeasIndex,
-            VTemporalOrOptical<V>,
-            AnyPrimitiveSeries,
-            R,
-            <V::OpticalScale as PySplitScale>::MaybeScale,
-        ),
-        RemoveMeasByNameError,
-    >
+    ) -> PyRemoveSeriesByNameResult<V, R>
     where
         V::DataFrame: LayoutRemove<RangeAndSeries<R>>,
         V::OpticalScale: PySplitScale,
@@ -6759,22 +6793,11 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         self.remove_measurement_by_name(n).map(go)
     }
 
-    #[allow(clippy::type_complexity)]
     #[cfg(feature = "python")]
     pub fn py_remove_measurement_by_name_typed<R>(
         &mut self,
         n: &Shortname,
-    ) -> Result<
-        (
-            MeasIndex,
-            VTemporalOrOptical<V>,
-            AnyPrimitiveSeries,
-            FullRange,
-            <V::OpticalScale as PySplitScale>::MaybeScale,
-            Option<R>,
-        ),
-        RemoveMeasByNameError,
-    >
+    ) -> PyRemoveSeriesByNameTypedResult<V, R>
     where
         R: PyRangeType,
         V::DataFrame: LayoutRemove<RangeAndSeries<R::Range>>,
@@ -6802,21 +6825,11 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         Ok((meas, col, rng))
     }
 
-    #[allow(clippy::type_complexity)]
     #[cfg(feature = "python")]
     pub fn py_remove_measurement_by_index<R>(
         &mut self,
         index: MeasIndex,
-    ) -> Result<
-        (
-            V::Name,
-            VTemporalOrOptical<V>,
-            AnyPrimitiveSeries,
-            R,
-            <V::OpticalScale as PySplitScale>::MaybeScale,
-        ),
-        RemoveMeasByIndexError,
-    >
+    ) -> PyRemoveSeriesByIndexResult<V, R>
     where
         V::Name: MightHave<Shortname>,
         V::DataFrame: LayoutRemove<RangeAndSeries<R>>,
@@ -6830,22 +6843,11 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         self.remove_measurement_by_index(index).map(go)
     }
 
-    #[allow(clippy::type_complexity)]
     #[cfg(feature = "python")]
     pub fn py_remove_measurement_by_index_typed<R>(
         &mut self,
         index: MeasIndex,
-    ) -> Result<
-        (
-            V::Name,
-            VTemporalOrOptical<V>,
-            AnyPrimitiveSeries,
-            FullRange,
-            <V::OpticalScale as PySplitScale>::MaybeScale,
-            Option<R>,
-        ),
-        RemoveMeasByIndexError,
-    >
+    ) -> PyRemoveSeriesByIndexTypedResult<V, R>
     where
         V::Name: MightHave<Shortname>,
         R: PyRangeType,
@@ -6922,11 +6924,10 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
     /// Set measurements without $PnN, data schema, and data itself together
     ///
     /// Each input must represent the same number of columns.
-    #[allow(clippy::needless_pass_by_value)]
     pub fn set_measurements_data_schema_and_data(
         &mut self,
         measurements: VTemporalsAndOpticals<V>,
-        data_schema: V::DataSchema,
+        data_schema: &V::DataSchema,
         df: PrimitiveDataFrame,
     ) -> Result<(), SetUnnamdMeasurementsAndDataSchemaAndDataFrameError>
     where
@@ -7035,7 +7036,6 @@ impl<A, L2_0, L3_0, L3_1, L3_2, O> AnyCore<A, L2_0, L3_0, L3_1, L3_2, O> {
 }
 
 impl AnyCoreTEXT {
-    #[allow(clippy::type_complexity)]
     pub(crate) fn from_keywords<C>(
         version: Version,
         mut kws: ValidKeywords,
@@ -7043,12 +7043,7 @@ impl AnyCoreTEXT {
         read_text_end: Instant,
         reader: &TEXTReader,
         conf: &C,
-    ) -> WarningsAndErrorsResult<
-        AnyCoreOutput<Self>,
-        (),
-        AnyStdTEXTFromKeywordsWarning,
-        AnyStdTEXTFromKeywordsError,
-    >
+    ) -> AnyCoreTEXTFromKwsResult<Self>
     where
         C: AsRef<ReadFlatTEXTInnerConfig>
             + AsRef<ReadRepairKeywordsConfig>
@@ -7154,7 +7149,6 @@ impl AnyCoreDataset {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_from_keywords<C>(
         reader: &mut TEXTReader,
         hns: &mut HeaderAndSuppOffsets,
@@ -7602,7 +7596,6 @@ impl DarkBytes {
 }
 
 impl DatasetDiagnostics {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_parts<C>(
         reader: &mut TEXTReader,
         version: Version,
@@ -7832,9 +7825,8 @@ where
     original
 }
 
-#[allow(clippy::ptr_arg)]
-fn path_to_ne_string(p: &PathBuf) -> Option<NEString> {
-    let n = p.as_path().file_name()?;
+fn path_to_ne_string(p: &Path) -> Option<NEString> {
+    let n = p.file_name()?;
     let s = n.to_str()?;
     let ne = NEStr::try_new(s)?;
     Some(ne.to_owned())

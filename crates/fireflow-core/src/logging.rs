@@ -647,6 +647,24 @@ impl<T> OptionExt for Option<T> {
     }
 }
 
+type ZipLogResult<T, V, LWC, RWC> = LogResult<
+    (<T as ResultExt>::Ok, V),
+    (),
+    LWC,
+    RWC,
+    (),
+    <T as ResultExt>::Error,
+    Vec<<T as ResultExt>::Error>,
+>;
+
+type ZipFixedLogResult<T, V> = Result<(<T as ResultExt>::Ok, V), OneOrTwo<<T as ResultExt>::Error>>;
+
+type Zip2LogResult<T, V1, E1> =
+    Result<(<T as ResultExt>::Ok, V1), Error2<<T as ResultExt>::Error, E1>>;
+
+type Zip3LogResult<T, V1, V2, E1, E2> =
+    Result<(<T as ResultExt>::Ok, V1, V2), Error3<<T as ResultExt>::Error, E1, E2>>;
+
 /// Extension trait for converting [`Result<T, E>`] to [`LogResult`]
 pub(crate) trait ResultExt: Sized {
     type Ok;
@@ -792,11 +810,7 @@ pub(crate) trait ResultExt: Sized {
         x
     }
 
-    #[allow(clippy::type_complexity)]
-    fn zip<V, LWC, RWC>(
-        self,
-        a: Result<V, Self::Error>,
-    ) -> LogResult<(Self::Ok, V), (), LWC, RWC, (), Self::Error, Vec<Self::Error>>
+    fn zip<V, LWC, RWC>(self, a: Result<V, Self::Error>) -> ZipLogResult<Self, V, LWC, RWC>
     where
         LWC: Default,
         RWC: Default,
@@ -812,11 +826,7 @@ pub(crate) trait ResultExt: Sized {
         }
     }
 
-    #[allow(clippy::type_complexity)]
-    fn zip_fixed<V>(
-        self,
-        a: Result<V, Self::Error>,
-    ) -> Result<(Self::Ok, V), OneOrTwo<Self::Error>> {
+    fn zip_fixed<V>(self, a: Result<V, Self::Error>) -> ZipFixedLogResult<Self, V> {
         match (self.into_result(), a) {
             (Ok(x0), Ok(x1)) => Ok((x0, x1)),
             (Ok(_), Err(e)) | (Err(e), Ok(_)) => Err(OneOrTwo::One(e)),
@@ -824,8 +834,7 @@ pub(crate) trait ResultExt: Sized {
         }
     }
 
-    #[allow(clippy::type_complexity)]
-    fn zip2<V1, E1>(self, a: Result<V1, E1>) -> Result<(Self::Ok, V1), Error2<Self::Error, E1>> {
+    fn zip2<V1, E1>(self, a: Result<V1, E1>) -> Zip2LogResult<Self, V1, E1> {
         match (self.into_result(), a) {
             (Ok(x0), Ok(x1)) => Ok((x0, x1)),
             (Err(e), Ok(_)) => Err(Error2::Error0(e)),
@@ -834,12 +843,11 @@ pub(crate) trait ResultExt: Sized {
         }
     }
 
-    #[allow(clippy::type_complexity)]
     fn zip3<V1, V2, E1, E2>(
         self,
         a: Result<V1, E1>,
         b: Result<V2, E2>,
-    ) -> Result<(Self::Ok, V1, V2), Error3<Self::Error, E1, E2>> {
+    ) -> Zip3LogResult<Self, V1, V2, E1, E2> {
         self.zip2(a).zip2(b).map(|((x0, x1), x2)| (x0, x1, x2))
     }
 
@@ -1890,7 +1898,6 @@ impl<V, P, WC, E, EC> CommutativeResult<V, P, WC, E, EC> {
     //     }
     // }
 
-    #[allow(clippy::needless_pass_by_value)]
     pub(crate) fn eval_warning_or_error3<Pf, Fe, Fv, Fp, W, M, X>(
         mut self,
         flag: X,
@@ -1917,7 +1924,6 @@ impl<V, P, WC, E, EC> CommutativeResult<V, P, WC, E, EC> {
         }
     }
 
-    #[allow(clippy::needless_pass_by_value)]
     pub(crate) fn extend_errors<F>(self, errors: impl IntoIterator<Item = E>, f: F) -> Self
     where
         F: FnOnce(V) -> P,
@@ -1959,7 +1965,6 @@ impl<V, P, WC, E, EC> CommutativeResult<V, P, WC, E, EC> {
     //     }
     // }
 
-    #[allow(clippy::needless_pass_by_value)]
     pub(crate) fn extend_warnings_or_errors3<X, M, W, Fv, Fw, Fe>(
         mut self,
         errors: impl IntoIterator<Item = M>,
@@ -2095,7 +2100,7 @@ impl<V, P, WC, E, EC> CommutativeResult<V, P, WC, E, EC> {
     }
 
     /// Combine four commutative results.
-    #[allow(clippy::type_complexity)]
+    #[allow(clippy::type_complexity, reason = "already simple enough")]
     pub(crate) fn zip4_commutative<V1, V2, V3, P1, P2, P3>(
         self,
         a: CommutativeResult<V1, P1, WC, E, EC>,
@@ -2723,6 +2728,17 @@ impl<V, LWC, E> NonCommutativeResult<V, (), LWC, E, Nothing<E>> {
 //
 // Switchable LogResult
 //
+
+type MapSwitchableErrorsResult<V, P, X, EC, Ef> = LogResult<
+    V,
+    P,
+    Sibling1<<EC as SwitchableErrorContainer>::Warn, Ef>,
+    Nothing<()>,
+    X,
+    Ef,
+    Sibling1<EC, Ef>,
+>;
+
 impl<V, P, X, WC, E, EC> LogResult<V, P, WC, Nothing<()>, X, E, EC> {
     pub(crate) fn new_switchable_ok(value: V, flag: X) -> Self
     where
@@ -2853,11 +2869,10 @@ impl<V, P, X, WC, E, EC> LogResult<V, P, WC, Nothing<()>, X, E, EC> {
     }
 
     /// Convert errors in non-commutative/switchable Results
-    #[allow(clippy::type_complexity)]
     pub(crate) fn map_switchable_errors<F, Ef>(
         self,
         f: F,
-    ) -> LogResult<V, P, Sibling1<EC::Warn, Ef>, Nothing<()>, X, Ef, Sibling1<EC, Ef>>
+    ) -> MapSwitchableErrorsResult<V, P, X, EC, Ef>
     where
         F: Fn(E) -> Ef,
         EC: SwitchableErrorContainer<Warn = WC, Inner = E> + Functor<E>,
@@ -3409,7 +3424,7 @@ impl<V, P, LWC, RWC, X, E, EC> LogResult<V, P, LWC, RWC, X, E, EC> {
     /// (move) the value before the other can use it. This function will move
     /// the value once depending on the branch where is can be consumed by
     /// both closures as an argument.
-    #[allow(clippy::type_complexity)]
+    #[allow(clippy::type_complexity, reason = "already simple enough")]
     pub(crate) fn inject_value<I>(self, x: I) -> LogResult<(V, I), (P, I), LWC, RWC, X, E, EC> {
         match self {
             Succ(s) => Succ(s.fmap_once(|v| (v, x))),
@@ -3478,7 +3493,7 @@ impl<V, P, LWC, RWC, X, E, EC> LogResult<V, P, LWC, RWC, X, E, EC> {
         self.group_with(G::default())
     }
 
-    #[allow(clippy::type_complexity)]
+    #[allow(clippy::type_complexity, reason = "already simple enough")]
     pub fn group_with<G>(self, s: G) -> GroupLogResult<V, P, LWC, RWC, X, E, G>
     where
         EC: IntoNewCardinality<Vec<E>>,

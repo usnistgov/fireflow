@@ -3691,7 +3691,7 @@ impl KeywordVersionScore {
     }
 }
 
-#[allow(clippy::struct_excessive_bools)]
+#[allow(clippy::struct_excessive_bools, reason = "this isn't a state machine")]
 #[derive(Default)]
 pub(crate) struct KeywordOptimizer {
     /// Number of keywords not counted elsewhere here
@@ -3780,7 +3780,6 @@ pub(crate) struct KeywordOptimizer {
 }
 
 impl KeywordOptimizer {
-    #[allow(clippy::too_many_lines)]
     pub(crate) fn get_score(&self, version: Version, par: Par) -> KeywordVersionScore {
         let mut score = KeywordVersionScore::default();
 
@@ -3936,7 +3935,6 @@ impl KeywordOptimizer {
         score
     }
 
-    #[allow(clippy::too_many_lines)]
     pub(crate) fn classify_keyword(
         &mut self,
         key: &RawStdKey,

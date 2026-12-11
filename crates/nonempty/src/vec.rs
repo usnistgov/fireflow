@@ -1,5 +1,3 @@
-#![allow(clippy::default_numeric_fallback)]
-
 use crate::iter::{FromNonEmptyIterator, HasNELen};
 use crate::{IntoNonEmptyIterator, NEChunks, NESlice, NonEmptyIterator, Singleton};
 
@@ -321,14 +319,14 @@ impl<T> NEVec<T> {
 
     /// Get the last element. Never fails.
     #[must_use]
-    #[allow(clippy::missing_panics_doc)] // never fails
+    #[allow(clippy::missing_panics_doc, reason = "never fails")]
     pub fn last(&self) -> &T {
         self.inner.last().unwrap()
     }
 
     /// Get the last element mutably.
     #[must_use]
-    #[allow(clippy::missing_panics_doc)] // never fails
+    #[allow(clippy::missing_panics_doc, reason = "never fails")]
     pub fn last_mut(&mut self) -> &mut T {
         self.inner.last_mut().unwrap()
     }
@@ -497,7 +495,7 @@ impl<T> NEVec<T> {
     /// assert_eq!(v.split_first(), (&1, &[][..]));
     /// ```
     #[must_use]
-    #[allow(clippy::missing_panics_doc)] // never fails
+    #[allow(clippy::missing_panics_doc, reason = "never fails")]
     pub fn split_first(&self) -> (&T, &[T]) {
         self.inner.split_first().unwrap()
     }
@@ -933,7 +931,7 @@ mod tests {
 
     #[test]
     fn from() {
-        let result = NEVec::from((1, vec![2, 3, 4, 5]));
+        let result = NEVec::from((1_u32, vec![2, 3, 4, 5]));
         let expected = NEVec {
             inner: vec![1, 2, 3, 4, 5],
         };
@@ -942,7 +940,7 @@ mod tests {
 
     #[test]
     fn into_iter() {
-        let nonempty = NEVec::from((0_usize, vec![1, 2, 3]));
+        let nonempty = NEVec::from((0, vec![1, 2, 3]));
         for (i, n) in nonempty.into_iter().enumerate() {
             assert_eq!(i, n);
         }
@@ -950,7 +948,7 @@ mod tests {
 
     #[test]
     fn iter_loop() {
-        let nonempty = NEVec::from((0, vec![1, 2, 3]));
+        let nonempty = NEVec::from((0_u32, vec![1, 2, 3]));
         for n in &nonempty {
             assert_eq!(*n, *n); // Prove that we're dealing with references.
         }
@@ -989,7 +987,7 @@ mod tests {
         use crate::IntoNonEmptyIterator as _;
         use crate::NonEmptyIterator as _;
 
-        let nonempty0 = nev![2, 4, 8];
+        let nonempty0 = nev![2_u32, 4, 8];
         let output0 = nonempty0
             .into_nonempty_iter()
             .map(|n| {
@@ -999,11 +997,11 @@ mod tests {
                     Err("odd number!")
                 }
             })
-            .collect::<Result<NEVec<u32>, &'static str>>();
+            .collect::<Result<NEVec<_>, &'static str>>();
 
         assert_eq!(output0, Ok(nev![2, 4, 8]));
 
-        let nonempty1 = nev![2, 1, 8];
+        let nonempty1 = nev![2_u32, 1, 8];
         let output1 = nonempty1
             .into_nonempty_iter()
             .map(|n| {
@@ -1013,14 +1011,14 @@ mod tests {
                     Err("odd number!")
                 }
             })
-            .collect::<Result<NEVec<u32>, &'static str>>();
+            .collect::<Result<NEVec<_>, &'static str>>();
 
         assert_eq!(output1, Err("odd number!"));
     }
 
     #[test]
     fn try_from_slice() {
-        let nonempty = NEVec::from((0, vec![1, 2, 3]));
+        let nonempty = NEVec::from((0_u32, vec![1, 2, 3]));
         assert_eq!(
             crate::NESlice::try_from_slice(&[0, 1, 2, 3]).unwrap(),
             nonempty.as_nonempty_slice(),
@@ -1029,18 +1027,18 @@ mod tests {
 
     #[test]
     fn sorting() {
-        let mut n = nev![1, 5, 4, 3, 2, 1];
+        let mut n = nev![1_u32, 5, 4, 3, 2, 1];
         n.sort();
         assert_eq!(nev![1, 1, 2, 3, 4, 5], n);
 
-        let mut m = nev![1];
+        let mut m = nev![1_u32];
         m.sort();
         assert_eq!(nev![1], m);
     }
 
     #[test]
     fn extend() {
-        let mut n = nev![1, 2, 3];
+        let mut n = nev![1_u32, 2, 3];
         let v = vec![4, 5, 6];
         n.extend(v);
 
@@ -1049,7 +1047,7 @@ mod tests {
 
     #[test]
     fn iter_mut() {
-        let mut v = nev![0, 1, 2, 3];
+        let mut v = nev![0_u32, 1, 2, 3];
 
         v.iter_mut().for_each(|x| {
             *x += 1;
@@ -1066,7 +1064,7 @@ mod tests {
     #[test]
     fn retain() {
         // retain all
-        let v0 = nev![0, 1, 2, 3];
+        let v0 = nev![0_u32, 1, 2, 3];
         let result0 = v0.retain(|_| true);
         assert_eq!(
             Ok(nev![0, 1, 2, 3]),
@@ -1074,7 +1072,7 @@ mod tests {
             "retaining all values should not change anything"
         );
         // retain none
-        let v1 = nev![0, 1, 2, 3];
+        let v1 = nev![0_u32, 1, 2, 3];
         let result1 = v1.retain(|_| false);
         assert_eq!(
             Err(vec![]),
@@ -1082,7 +1080,7 @@ mod tests {
             "removing all values should return a regular vec"
         );
         // retain one
-        let v2 = nev![3, 7];
+        let v2 = nev![3_u32, 7];
         let result2 = v2.retain_mut(|x| *x == 3);
         assert_eq!(Ok(nev![3]), result2, "only 3 should remain");
     }
@@ -1090,17 +1088,17 @@ mod tests {
     #[test]
     fn retain_mut() {
         // retain all
-        let v0 = nev![0, 1, 2, 3];
+        let v0 = nev![0_u32, 1, 2, 3];
         let result0 = v0.retain_mut(|x| {
             *x += 1;
             true
         });
         assert_eq!(
-            Ok(nev![1, 2, 3, 4]),
+            Ok(nev![1_u32, 2, 3, 4]),
             result0,
             "each value must be incremented by 1"
         );
-        let v1 = nev![0, 1, 2, 3];
+        let v1 = nev![0_u32, 1, 2, 3];
         // retain none
         let result1 = v1.retain_mut(|x| {
             *x += 1;
@@ -1112,7 +1110,7 @@ mod tests {
             "removing all values should return a regular vec"
         );
         // retain one
-        let v2 = nev![3, 7];
+        let v2 = nev![3_u32, 7];
         let result2 = v2.retain_mut(|x| {
             if *x == 3 {
                 *x += 1;

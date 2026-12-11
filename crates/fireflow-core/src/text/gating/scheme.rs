@@ -116,6 +116,12 @@ impl_functor!(
     )
 );
 
+type LookupGatingSchemeResult<T, I> = DeferredWarningsAndErrors<
+    Diagnosed<T, TrimmedKeywords>,
+    LookupGatingSchemeError<I, LookupRegionIndexError<I>>,
+    LookupGatingSchemeError<I, LookupRegionIndexError<I>>,
+>;
+
 impl<I> GatingScheme<I> {
     pub fn try_new(
         gating: Option<Gating<I>>,
@@ -256,15 +262,7 @@ impl<I> GatingScheme<I> {
             .flat_map(|(ri, v)| v.meas_indices().map(|mi| (*ri, mi)))
     }
 
-    #[allow(clippy::type_complexity)]
-    pub(crate) fn lookup<C>(
-        kws: &mut StdLookupTx,
-        conf: &C,
-    ) -> DeferredWarningsAndErrors<
-        Diagnosed<Self, TrimmedKeywords>,
-        LookupGatingSchemeError<I, LookupRegionIndexError<I>>,
-        LookupGatingSchemeError<I, LookupRegionIndexError<I>>,
-    >
+    pub(crate) fn lookup<C>(kws: &mut StdLookupTx, conf: &C) -> LookupGatingSchemeResult<Self, I>
     where
         I: FromStr + LinkedMeasIndex + PartialEq + Copy,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<EvaledReadStdKeywordsConfig>,

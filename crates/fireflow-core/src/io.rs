@@ -434,7 +434,6 @@ impl AnyReader {
             .and_then_commutative(|hreader| FlatTEXTOutput::read(hreader, conf))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn read_nextdata_loop<X, W, E, Wi, Ei, G, C, Fsucc, Fnext>(
         self,
         skip: Option<usize>,

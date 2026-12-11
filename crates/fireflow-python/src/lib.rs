@@ -1147,7 +1147,10 @@ impl PyAnyFCSColumn {
         (range, self.0)
     }
 
-    #[allow(clippy::needless_pass_by_value)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "false positive, owned value needed"
+    )]
     fn with_bitmask_range(
         self,
         range: data::MaybeTypedVariableBitmask,
@@ -1161,7 +1164,10 @@ impl PyAnyFCSColumn {
         }
     }
 
-    #[allow(clippy::needless_pass_by_value)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "false positive, owned value needed"
+    )]
     fn with_mixed_range(
         self,
         range: data::MaybeTypedMixedRange,

@@ -1,4 +1,3 @@
-#![allow(clippy::default_numeric_fallback)]
 //! Non-empty [`Iterator`]s.
 
 use crate::nev;
@@ -1658,13 +1657,13 @@ mod tests {
 
     #[test]
     fn into_hashset() {
-        let m = nem!['a' => 1, 'b' => 2, 'c' => 3];
+        let m = nem!['a' => 1_u32, 'b' => 2, 'c' => 3];
         let _: HashSet<_> = m.values().collect();
     }
 
     #[test]
     fn into_hashmap() {
-        let m = nem!['a' => 1, 'b' => 2, 'c' => 3];
+        let m = nem!['a' => 1_u32, 'b' => 2, 'c' => 3];
         let h: HashMap<_, _> = m.iter().map(|(k, v)| (*k, *v)).collect();
         let n = NEMap::try_from(h).unwrap();
         assert_eq!(m, n);
@@ -1672,7 +1671,7 @@ mod tests {
 
     #[test]
     fn peekable() {
-        let v = nev![0, 1, 2, 3];
+        let v = nev![0_u32, 1, 2, 3];
 
         let iter0 = v.into_nonempty_iter().peekable();
         assert_eq!(&0, iter0.peek());
@@ -1688,7 +1687,7 @@ mod tests {
         assert_eq!(7, first);
         assert_eq!(vec![1, 2, 3], rest.collect::<Vec<_>>());
 
-        let u = nev![0, 1, 2];
+        let u = nev![0_u32, 1, 2];
         let p: NEVec<_> = u
             .into_nonempty_iter()
             .map(|n| n + 1)

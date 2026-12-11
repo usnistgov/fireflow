@@ -21,14 +21,13 @@ pub struct DatePattern(String);
 impl FromStr for DatePattern {
     type Err = DatePatternError;
 
+    #[allow(non_snake_case, reason = "non-snakecase is clearer here")]
     fn from_str(s: &str) -> Result<Self, DatePatternError> {
         let count_spec = |spec: &'static str| s.match_indices(spec).count();
-        #[allow(non_snake_case)]
         let nY = count_spec("%Y");
         let ny = count_spec("%y");
         let nm = count_spec("%m");
         let nb = count_spec("%b");
-        #[allow(non_snake_case)]
         let nB = count_spec("%B");
         let nd = count_spec("%d");
         let ne = count_spec("%e");

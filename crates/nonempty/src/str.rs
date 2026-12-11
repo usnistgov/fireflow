@@ -117,19 +117,14 @@ impl NEStr {
 
     #[must_use]
     pub const fn as_str(&self) -> &str {
-        let p: *const Self = from_ref(self);
-        // SAFETY: NEStr and str have same layout
-        unsafe {
-            #[allow(clippy::as_conversions)]
-            &*(p as *const str)
-        }
+        &self.0
     }
 
     pub(crate) const fn new_unchecked(s: &str) -> &Self {
         let p: *const str = from_ref(s);
         // SAFETY: NEStr and str have same layout
         unsafe {
-            #[allow(clippy::as_conversions)]
+            #[allow(clippy::as_conversions, reason = "no alternative")]
             &*(p as *const Self)
         }
     }

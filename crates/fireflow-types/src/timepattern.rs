@@ -90,7 +90,7 @@ impl TimePattern {
 impl FromStr for TimePattern {
     type Err = TimePatternError;
 
-    #[allow(non_snake_case)]
+    #[allow(non_snake_case, reason = "non-snakecase is clearer here")]
     fn from_str(s: &str) -> Result<Self, TimePatternError> {
         let has_spec = |spec: &'static str| {
             let n = s.match_indices(spec).count();

@@ -2488,7 +2488,6 @@ pub trait LayoutDatatype: Sized {
     /// 2. names must be unique
     /// 3. length must match the data schema
     /// 4. transforms in metadata must match data schema
-    #[allow(clippy::type_complexity)]
     fn try_new_measmeta<V: VersionMeasSet>(
         &self,
         measurements: VNamedTemporalsAndOpticalsWithScale<V>,
@@ -3776,7 +3775,7 @@ impl<const ORD: bool, TotType, Dtype> DataFrameWriteOps
         };
         let mut first = true;
         for row_idx in 0..nrows {
-            for col in df.iter() {
+            for col in df {
                 // write delimiter before all but first value
                 if first {
                     first = false;
@@ -4098,7 +4097,6 @@ where
 pub(crate) type SrcIndex = usize;
 pub(crate) type DstIndex = usize;
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn read_columns<C, Rng, E, Fr, Fw, Fc, R>(
     reader: &mut AnyReader_<R>,
     offsets: &AnyNonEmptyDataOffsets,
@@ -4187,7 +4185,6 @@ where
     Ok(columns)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn read_columns_mmap<C, Rng, E, Fr, Fw, Fc>(
     bytes: &[u8],
     nrows: NonZeroUsize,
@@ -7696,7 +7693,6 @@ where
     //    performance: a) test if anything above bitmask, if yes do something,
     //    else b) test if bitmask and range are different AND anything above
     //    range, if yes do something, if not return Nothing.
-    #[allow(clippy::too_many_lines)]
     fn check_range_int_mut(
         &mut self,
         i: MeasIndex,
@@ -8489,7 +8485,6 @@ impl_endian_layout_io!(F32Range);
 impl_endian_layout_io!(F64Range);
 
 /// Read stream of bytes using buffer where each value is the same type
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn read_matrix<const LEN: usize, T, F, R>(
     reader: &mut AnyReader_<R>,
     offsets: &AnyNonEmptyDataOffsets,
@@ -8679,7 +8674,6 @@ where
 }
 
 /// Read a matrix where type is an aligned big, little, or mixed endian value.
-#[allow(clippy::needless_pass_by_value)]
 pub(crate) fn read_ordered_matrix<R, T, const LEN: usize>(
     reader: &mut AnyReader_<R>,
     offsets: &AnyNonEmptyDataOffsets,
@@ -8811,7 +8805,6 @@ where
 }
 
 /// Write a matrix where type is an aligned big, little, or mixed endian value.
-#[allow(clippy::needless_pass_by_value)]
 pub(crate) fn write_ordered_matrix<W, T, const LEN: usize>(
     h: &mut BufWriter<W>,
     cols: &[&[T]],
@@ -9370,7 +9363,6 @@ impl<C, F, I, L, M, const ORD: bool> Layout<C, F, I, L, M, ORD> {
             .sum()
     }
 
-    #[allow(clippy::trivially_copy_pass_by_ref)]
     fn compute_nrows<X>(
         &self,
         offsets: AnyNonEmptyDataOffsetsMut<'_>,
@@ -9523,7 +9515,6 @@ impl<T> AnyOrderedUintDataSchema<T> {
         ArgBytes(self.as_bytes())
     }
 
-    #[allow(clippy::too_many_lines)]
     fn try_new(
         cs: Vec<DataSchemaKeywordValues<Nothing<NumType>>>,
         bo: ByteOrd2_0,
@@ -10003,7 +9994,11 @@ impl<D> NonMixedDataSchema<D> {
 impl<Cd, Ca, Id, Ia, F, Ld, La, M, const ORD: bool>
     AnyAscii<Layout<Cd, F, Id, Ld, M, ORD>, Layout<Ca, F, Ia, La, M, ORD>>
 {
-    #[allow(clippy::type_complexity)]
+    #[allow(
+        clippy::type_complexity,
+        reason = "this is the simplest way to express this type; \
+                  it has lots of parameters"
+    )]
     pub fn byte_layout_into<Ldf, Laf, const ORD_F: bool>(
         self,
     ) -> AnyAscii<Layout<Cd, F, Id, Ldf, M, ORD_F>, Layout<Ca, F, Ia, Laf, M, ORD_F>>

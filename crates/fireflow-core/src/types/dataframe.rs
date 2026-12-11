@@ -28,7 +28,8 @@ use std::marker::PhantomData;
 use std::mem;
 use std::num::NonZeroUsize;
 use std::ops::BitAndAssign;
-use std::slice::{Iter, from_raw_parts};
+use std::slice::{Iter as SliceIter, from_raw_parts};
+use std::vec::IntoIter as VecIntoIter;
 
 #[cfg(feature = "python")]
 use {fireflow_core_proc::DisplayAsPyErr, fireflow_types::python as py};
@@ -888,8 +889,11 @@ where
 
 #[delegatable_trait]
 pub trait HasWidth {
-    #[allow(clippy::len_without_is_empty)]
     fn width(&self) -> usize;
+
+    fn is_empty(&self) -> bool {
+        self.width() == 0
+    }
 
     fn clear(&mut self);
 }
@@ -918,10 +922,13 @@ impl<T> HasWidth for DataFrame<T> {
 
 // TODO move this to a different mod, it is very general
 #[delegatable_trait]
-#[allow(clippy::len_without_is_empty)]
 pub trait HasLen {
     // this will be used for vectors, len is always constant
     fn len(&self) -> usize;
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 impl<T> HasLen for PrimitiveSeries<T> {
@@ -937,9 +944,8 @@ impl<T, R> HasLen for InternalSeries<T, R> {
 }
 
 impl<T> HasLen for Vec<T> {
-    #[allow(clippy::use_self)]
     fn len(&self) -> usize {
-        Vec::len(self)
+        Self::len(self)
     }
 }
 
@@ -1136,6 +1142,22 @@ impl<T> PrimitiveSeries<T> {
     }
 }
 
+impl<C> IntoIterator for DataFrame<C> {
+    type Item = C;
+    type IntoIter = VecIntoIter<C>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.series.into_iter()
+    }
+}
+
+impl<'a, C> IntoIterator for &'a DataFrame<C> {
+    type Item = &'a C;
+    type IntoIter = SliceIter<'a, C>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.series.iter()
+    }
+}
+
 impl<C> DataFrame<C> {
     pub fn try_new(series: impl IntoIterator<Item = C>) -> Result<Self, NewDataframeError>
     where
@@ -1180,8 +1202,7 @@ impl<C> DataFrame<C> {
         self.nrows = 0;
     }
 
-    #[allow(clippy::iter_without_into_iter)]
-    pub fn iter(&self) -> Iter<'_, C> {
+    pub fn iter(&self) -> SliceIter<'_, C> {
         self.series.iter()
     }
 
@@ -1551,7 +1572,11 @@ fn float_is_uint<F: Float + 'static, I: Bounded + AsPrimitive<F>>(x: F) -> bool 
 }
 
 #[cfg(test)]
-#[allow(clippy::float_cmp)]
+#[allow(
+    clippy::float_cmp,
+    reason = "this is normally bad practice, \
+              but here we want to test exact float values"
+)]
 mod tests {
     use core::f32;
 

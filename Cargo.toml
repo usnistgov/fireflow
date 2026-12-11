@@ -79,6 +79,13 @@ opt-level = 3
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 
+# This is annoying and tends to incentivize code golf for functions near limit
+too_many_lines = "allow"
+
+# This is annoying and arbitrary. It also fires for an struct with a ::new
+# method that has more than a few fields.
+too_many_arguments = "allow"
+
 # TODO fix these once we have the docs published
 doc_markdown = "allow"
 missing_panics_doc = "allow"
@@ -258,15 +265,16 @@ try_err = "warn"
 renamed_function_params = "warn"
 
 # Enforce arbitrary style choices
-decimal_literal_representation = "warn" # use hex for large binary numbers
-pointer_format = "warn"                 # disallow pointer address printing
-pub_without_shorthand = "warn"          # be consistent with "pub(crate)"
-semicolon_inside_block = "warn"         # be consistent with semicolons
-shadow_reuse = "warn"                   # shadowing is icky and confusing
-shadow_same = "warn"                    # ditto
-shadow_unrelated = "warn"               # ditto
-unseparated_literal_suffix = "warn"     # be consistent with typed numerals
-unused_trait_names = "warn"             # keep namespace clean
+allow_attributes_without_reason = "warn" # force clippy lints to have reasons
+decimal_literal_representation = "warn"  # use hex for large binary numbers
+pointer_format = "warn"                  # disallow pointer address printing
+pub_without_shorthand = "warn"           # be consistent with "pub(crate)"
+semicolon_inside_block = "warn"          # be consistent with semicolons
+shadow_reuse = "warn"                    # shadowing is icky and confusing
+shadow_same = "warn"                     # ditto
+shadow_unrelated = "warn"                # ditto
+unseparated_literal_suffix = "warn"      # be consistent with typed numerals
+unused_trait_names = "warn"              # keep namespace clean
 
 # TODO this produces false positives as of 1.100.x
 # absolute_paths = "warn"                 # keep all imports together at the top

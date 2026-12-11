@@ -1,5 +1,3 @@
-#![allow(clippy::default_numeric_fallback)]
-
 use crate::{
     FromNonEmptyIterator, HasNELen, IntoIteratorExt as _, IntoNonEmptyIterator, NonEmptyIterator,
     Singleton,
@@ -44,7 +42,6 @@ macro_rules! nem {
 /// let m = nem!["elves" => 3000, "orcs" => 10000];
 /// assert_eq!(2, m.len().get());
 /// ```
-#[allow(clippy::unsafe_derive_deserialize)]
 #[cfg_attr(
     feature = "serde",
     derive(Serialize),
@@ -614,14 +611,14 @@ mod test {
             user: "b".to_owned(),
         };
 
-        let map = nem![1 => a, 2 => b];
+        let map = nem![1_u32 => a, 2 => b];
         assert_eq!("a", map.get(&1).unwrap().user);
         assert_eq!("b", map.get(&2).unwrap().user);
     }
 
     #[test]
     fn macro_length() {
-        let map = nem![1 => 'a', 2 => 'b', 1 => 'c'];
+        let map = nem![1_u32 => 'a', 2 => 'b', 1 => 'c'];
         // SAFETY: 2 is not 0
         assert_eq!(unsafe { NonZeroUsize::new_unchecked(2) }, map.len());
         assert_eq!('c', *map.get(&1).unwrap());

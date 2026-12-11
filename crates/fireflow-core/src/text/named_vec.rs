@@ -355,6 +355,9 @@ enum Split3Index {
 
 // Implement methods for NamedVec
 
+type GetResult<'a, K, U, V> =
+    Result<Element<(&'a Shortname, &'a U), (&'a K, &'a V)>, ElementIndexError>;
+
 impl<K, U, V> NamedVec<K, U, V> {
     /// Build new NamedVec using either center or non-center values.
     ///
@@ -729,7 +732,7 @@ impl<K, U, V> NamedVec<K, U, V> {
     }
 
     /// Apply function over center value, possibly changing it's type
-    #[allow(clippy::type_complexity)]
+    #[allow(clippy::type_complexity, reason = "type is as simple as possible")]
     pub(crate) fn map_center_value<F, Uf, P, LWC, RWC, E, EC>(
         self,
         f: F,
@@ -753,7 +756,7 @@ impl<K, U, V> NamedVec<K, U, V> {
     }
 
     /// Apply function over non-center values, possibly changing their type
-    #[allow(clippy::type_complexity)]
+    #[allow(clippy::type_complexity, reason = "type is as simple as possible")]
     pub(crate) fn map_non_center_values<F, Vf, WC, E, EC>(
         self,
         f: F,
@@ -798,11 +801,7 @@ impl<K, U, V> NamedVec<K, U, V> {
     }
 
     /// Get reference at position.
-    #[allow(clippy::type_complexity)]
-    pub fn get(
-        &self,
-        index: MeasIndex,
-    ) -> Result<Element<(&Shortname, &U), (&K, &V)>, ElementIndexError> {
+    pub fn get(&self, index: MeasIndex) -> GetResult<'_, K, U, V> {
         self.check_element_index(index, true)?;
         let l = &self.left;
         let r = &self.center_right.as_ref();
@@ -1585,7 +1584,7 @@ impl<K, U, V> NamedVec<K, U, V> {
     /// Unwrap and rewrap the non-center names of vector.
     ///
     /// This may fail if the original wrapped name cannot be converted.
-    #[allow(clippy::type_complexity)]
+    #[allow(clippy::type_complexity, reason = "type is as simple as possible")]
     pub(crate) fn try_rewrapped<J, E, F>(self, f: F) -> ErrorsResult<NamedVec<J, U, V>, (), E>
     where
         F: Fn(MeasIndex, K) -> Result<J, E>,

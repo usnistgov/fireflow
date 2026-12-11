@@ -161,6 +161,9 @@ pub struct ParseHeaderOutput {
     pub(crate) read_end: Instant,
 }
 
+type OtherSegmentLenResult<T> =
+    Result<(Vec<OtherOffsetsToWrite<T>>, RelativeOffset), <u64 as TryInto<T>>::Error>;
+
 impl Header {
     pub fn read<C>(
         reader: &mut HeaderReader,
@@ -739,11 +742,7 @@ impl<T> HeaderKeywordsToWrite<T> {
         RelativeOffset(u64::from(HEADER_LEN).add_yolo(&o))
     }
 
-    #[allow(clippy::type_complexity)]
-    fn other_segments(
-        begin: RelativeOffset,
-        other_lens: &[NBytes],
-    ) -> Result<(Vec<OtherOffsetsToWrite<T>>, RelativeOffset), <u64 as TryInto<T>>::Error>
+    fn other_segments(begin: RelativeOffset, other_lens: &[NBytes]) -> OtherSegmentLenResult<T>
     where
         u64: TryInto<T>,
         T: Copy + Into<u64> + Zero,
@@ -842,7 +841,10 @@ const fn offset_keywords_len(k0: RootKey, k1: RootKey) -> NBytes {
 /// Compute the length of a standard key in bytes.
 ///
 /// Assume key does not have '$' on the front, so add 1 to its text length.
-#[allow(clippy::as_conversions)]
+#[allow(
+    clippy::as_conversions,
+    reason = "from/into not stable yet in const functions"
+)]
 const fn std_key_len(s: RootKey) -> NBytes {
     NBytes(s.as_ne_str().len().get().checked_add(1).unwrap() as u64)
 }

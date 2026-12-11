@@ -392,7 +392,10 @@ impl<const LEN: usize> Serialize for ArrayByteOrd<LEN> {
     }
 }
 
-#[allow(clippy::many_single_char_names)]
+#[allow(
+    clippy::many_single_char_names,
+    reason = "this is the cleanest way to write the function"
+)]
 impl TryFrom<&[NonZeroU8]> for ByteOrd2_0 {
     type Error = NewByteOrdError;
     fn try_from(xs: &[NonZeroU8]) -> Result<Self, Self::Error> {

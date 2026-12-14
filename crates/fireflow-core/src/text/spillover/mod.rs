@@ -489,6 +489,22 @@ mod tests {
     }
 
     #[test]
+    fn spillover_non_finite() {
+        let conf = EvaledReadStdKeywordsConfig::default();
+        let ns = [
+            &"X".parse::<Shortname>().unwrap(),
+            &"Y".parse::<Shortname>().unwrap(),
+        ];
+        let v = ne_str!("2,X,Y,0,0,0,NaN");
+        assert_eq!(
+            NESpillover::from_str_with(v, &ns, &conf),
+            Err(ParseNESpilloverError::Parse(ParseSpilloverError::Matrix(
+                NewSquareOverlapMatrixError::NotFinite
+            )))
+        );
+    }
+
+    #[test]
     fn spillover_values_too_few_names() {
         let conf = EvaledReadStdKeywordsConfig::default();
         let ns = [&"wormtail".parse::<Shortname>().unwrap()];

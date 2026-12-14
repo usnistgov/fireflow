@@ -20,13 +20,14 @@ use {fireflow_core_proc::DisplayAsPyErr, fireflow_types::python as py};
 ///
 /// Names do not need to be unique and could be either indices or names.
 ///
-/// The only way to make this is to parse from a string. The parser by design
-/// should validate that the measurement number matches the matrix row/col
-/// number, and that the matrix is square. This follows from the string format
-/// of $SPILLOVER which begins with a single number describing these three
-/// values.
+/// Besides this, the internal data is validated as such:
+/// 1. matrix is row-major
+/// 2. length of measurements is equal to both row/col number of matrix
+/// 3. matrix is at least 2x2
 ///
-/// Additionally, the matrix will be validated to be at least 2x2.
+/// The only way to make this is to parse from a string. The parser by design
+/// should provided 1 and 2 above. This follows from the string format of
+/// $SPILLOVER which begins with a single number describing these three values.
 pub(crate) struct StrSpillover<'a> {
     measurements: Vec<&'a str>,
     matrix: Array2<f32>,

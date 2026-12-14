@@ -109,6 +109,8 @@ pub enum ParseNESpilloverError {
 
 impl NESpillover {
     /// Make new [`Self`] and validate inputs.
+    ///
+    /// If matrix is column-major, it will be copied into a row-major layout.
     // TODO error W23
     pub fn try_new(ms: Vec<Shortname>, matrix: Array2<f32>) -> Result<Self, NewSpilloverError> {
         let n = ms.len();
@@ -121,8 +123,23 @@ impl NESpillover {
         } else if n < 2 {
             Err(SpilloverTooSmallError.into())
         } else {
-            Ok(Self::try_new_matching_square(ms, matrix)?)
+            let m = if matrix.is_standard_layout() {
+                matrix
+            } else {
+                matrix.as_standard_layout().into_owned()
+            };
+            Ok(Self::try_new_matching_square(ms, m)?)
         }
+    }
+
+    #[must_use]
+    pub fn measurements(&self) -> &[Shortname] {
+        self.measurements.as_ref()
+    }
+
+    #[must_use]
+    pub fn matrix(&self) -> &Array2<f32> {
+        &self.matrix
     }
 
     /// Return error if any names in matrix are not in measurement vector
@@ -144,6 +161,7 @@ impl NESpillover {
         assert!(r == c, "rows and columns not equal ({r} vs {c})");
         assert!(n == r, "meas len not equal to matrix size ({n} vs {c})");
         assert!(r > 1, "matrix should be 2x2 or more");
+        assert!(matrix.is_standard_layout(), "matrix is not row-major");
         if let Some(measurements) = UniqueVec::try_new(ms) {
             Ok(Self {
                 measurements,
@@ -217,10 +235,8 @@ impl<'a> ToDisplayNE<'a> for NESpillover {
         let n = NonZeroUsize::new(ms.len()).expect("matrix should be 2x2");
         let names = NESlice::try_from_slice(ms).expect("matrix should be 2x2");
         // NDArrays are row-major, no need to transpose
-        // TODO panic P8
-        let xs =
-            NEVec::try_from_slice(self.matrix.as_slice().expect("matrix should be contiguous"))
-                .expect("matrix should be 2x2");
+        let xs = NEVec::try_from_slice(self.matrix.as_slice().expect("matrix should be row-major"))
+            .expect("matrix should be 2x2");
         NEConcat::new(n, ',')
             .append(NEDelim::new(',', ToNE::on_inner_slice(names)))
             .append(',')
@@ -285,6 +301,7 @@ mod tests {
     use crate::test::*;
     use crate::text::spillover::str_spillover::MalformedIndexError;
 
+    use ndarray::Order;
     use nonempty::{DisplayableNE as _, NonEmptyStringError, ne_str};
 
     use assert_matches::assert_matches;
@@ -548,7 +565,35 @@ mod tests {
     }
 
     #[test]
-    fn spillover_non_square() {
+    fn spillover_new_row_major() {
+        let ns = vec![
+            "X".parse::<Shortname>().unwrap(),
+            "Y".parse::<Shortname>().unwrap(),
+        ];
+        let matrix = Array2::from_shape_vec((2, 2), vec![0.0; 4]).unwrap();
+        let res = NESpillover::try_new(ns.clone(), matrix.clone()).unwrap();
+        assert_eq!(res.measurements(), &ns[..]);
+        assert_eq!(res.matrix(), &matrix);
+    }
+
+    #[test]
+    fn spillover_new_col_major() {
+        let ns = vec![
+            "X".parse::<Shortname>().unwrap(),
+            "Y".parse::<Shortname>().unwrap(),
+        ];
+        let matrix = Array2::from_shape_vec((2, 2), vec![0.0; 4]).unwrap();
+        // the constructor should flip a col-major matrix to be row-major
+        let c_matrix = matrix.t().as_standard_layout().into_owned().reversed_axes();
+        assert!(!c_matrix.is_standard_layout());
+        let res = NESpillover::try_new(ns.clone(), c_matrix).unwrap();
+        assert_eq!(res.measurements(), &ns[..]);
+        assert_eq!(res.matrix(), &matrix);
+        assert!(res.matrix().is_standard_layout())
+    }
+
+    #[test]
+    fn spillover_new_non_square() {
         let ns = vec![
             "X".parse::<Shortname>().unwrap(),
             "Y".parse::<Shortname>().unwrap(),
@@ -563,7 +608,7 @@ mod tests {
     }
 
     #[test]
-    fn spillover_name_length() {
+    fn spillover_new_name_length() {
         let ns = vec![
             "X".parse::<Shortname>().unwrap(),
             "Y".parse::<Shortname>().unwrap(),

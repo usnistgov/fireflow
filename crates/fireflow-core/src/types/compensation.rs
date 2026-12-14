@@ -1,3 +1,5 @@
+use crate::types::overlap_matrix::SpectralOverlapMatrix;
+
 use fireflow_types::index::MeasIndex;
 use nonempty::NEVec;
 
@@ -13,6 +15,8 @@ use serde::Serialize;
 #[cfg(feature = "python")]
 use fireflow_core_proc::DisplayAsPyErr;
 
+use super::overlap_matrix::NewSquareOverlapMatrixError;
+
 /// A compensation matrix.
 ///
 /// This is encoded in the $DFCiTOj keywords in 2.0 and $COMP in 3.0.
@@ -24,7 +28,8 @@ pub struct Compensation {
     /// Assumed to be the same width and height as $PAR.
     ///
     /// This is validated to be row-major.
-    matrix: Array2<f32>,
+    #[as_ref(Array2<f32>)]
+    matrix: SpectralOverlapMatrix,
     /// The size of the matrix.
     ///
     /// This is validated to be >= 2.
@@ -42,21 +47,7 @@ pub enum NewCompError {
     #[error("compensation matrix must be square")]
     NotSquare,
     #[error("{0}")]
-    Square(NewSquareCompError),
-}
-
-/// Error when making new compensation matrix from a square float matrix.
-#[derive(Debug, Error, PartialEq, Eq, Clone, Copy)]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
-#[cfg_attr(
-    feature = "python",
-    pyerr(fireflow_types::python::InvalidKeywordValueError)
-)]
-pub enum NewSquareCompError {
-    #[error("compensation matrix must be 2x2 or bigger")]
-    TooSmall,
-    #[error("compensation matrix may not have Nan, +Inf, or -Inf")]
-    NotFinite,
+    Square(NewSquareOverlapMatrixError),
 }
 
 impl TryFrom<Array2<f32>> for Compensation {
@@ -74,25 +65,12 @@ impl TryFrom<Array2<f32>> for Compensation {
 impl Compensation {
     pub(crate) fn try_new_square(
         matrix: Array2<f32>,
-    ) -> Result<Self, (NewSquareCompError, Array2<f32>)> {
-        assert!(matrix.is_square(), "matrix is not square");
-        if !matrix.iter().all(|x| x.is_finite()) {
-            Err((NewSquareCompError::NotFinite, matrix))
-        } else if let Some(dim) = NonZeroUsize::new(matrix.ncols())
-            && dim.get() > 1
-        {
-            let std_matrix = if matrix.is_standard_layout() {
-                matrix
-            } else {
-                matrix.as_standard_layout().into_owned()
-            };
-            Ok(Self {
-                matrix: std_matrix,
-                dim,
-            })
-        } else {
-            Err((NewSquareCompError::TooSmall, matrix))
-        }
+    ) -> Result<Self, (NewSquareOverlapMatrixError, Array2<f32>)> {
+        let m = SpectralOverlapMatrix::try_new_square(matrix)?;
+        Ok(Self {
+            dim: m.dim(),
+            matrix: m,
+        })
     }
 
     /// Add a new row/column corresponding to an identity transform.
@@ -109,6 +87,7 @@ impl Compensation {
     pub(crate) fn insert_identity_by_index_unchecked(&mut self, index: MeasIndex) {
         let n = self
             .matrix
+            .as_ref()
             .ncols()
             .checked_add(1)
             .expect("caller should have checked that $PAR < usize::MAX");
@@ -125,7 +104,7 @@ impl Compensation {
         // row and column, which will remain all zeros except for the new cell
         // at inserted row/inserted column index which will be 1.0.
         let mut new = Array2::zeros((n, n));
-        for (rowi, row) in self.matrix.outer_iter().enumerate() {
+        for (rowi, row) in self.matrix.as_ref().outer_iter().enumerate() {
             let real_rowi = real_index(rowi);
             for (coli, x) in row.iter().enumerate() {
                 let real_coli = real_index(coli);
@@ -133,12 +112,13 @@ impl Compensation {
             }
         }
         new[(i, i)] = 1.0;
-        self.matrix = new;
+        self.matrix = SpectralOverlapMatrix::try_new_square(new)
+            .expect("matrix is square, row-major, and has finite values");
         self.dim = self.dim.saturating_add(1);
     }
 
     pub(crate) fn matrix(&self) -> &Array2<f32> {
-        &self.matrix
+        self.matrix.as_ref()
     }
 
     pub(crate) fn dim(&self) -> NonZeroUsize {
@@ -147,14 +127,12 @@ impl Compensation {
 
     // TODO panic P7
     pub(crate) fn square_view(&self, n: usize) -> Option<Self> {
-        let m = self.matrix.slice(s![..n, ..n]).into_owned();
+        let m = self.matrix.as_ref().slice(s![..n, ..n]).into_owned();
         Self::try_from(m).ok()
     }
 
     pub(crate) fn row_major_ne_vec(&self) -> NEVec<f32> {
-        // NDArrays are row-major, no need to transpose
-        NEVec::try_from_slice(self.matrix.as_slice().expect("matrix should be contiguous"))
-            .expect("matrix should be at least 2x2")
+        self.matrix.as_ne_vec()
     }
 }
 
@@ -188,7 +166,7 @@ mod tests {
             let res = Compensation::try_from(c).unwrap();
             assert_eq!(res.dim().get(), n);
             assert_eq!(res.matrix(), &m);
-            assert!(res.matrix().is_standard_layout())
+            assert!(res.matrix().is_standard_layout());
         }
     }
 
@@ -197,7 +175,7 @@ mod tests {
         let m = Array2::from_shape_vec((2, 2), vec![0.0, 0.0, 0.0, f32::NAN]).unwrap();
         assert_eq!(
             Compensation::try_new_square(m).map_err(|e| e.0),
-            Err(NewSquareCompError::NotFinite)
+            Err(NewSquareOverlapMatrixError::NotFinite)
         );
     }
 
@@ -206,7 +184,7 @@ mod tests {
         let m = Array2::from_shape_vec((2, 2), vec![0.0, 0.0, 0.0, f32::INFINITY]).unwrap();
         assert_eq!(
             Compensation::try_new_square(m).map_err(|e| e.0),
-            Err(NewSquareCompError::NotFinite)
+            Err(NewSquareOverlapMatrixError::NotFinite)
         );
     }
 
@@ -215,7 +193,7 @@ mod tests {
         let m = Array2::from_shape_vec((2, 2), vec![0.0, 0.0, 0.0, f32::NEG_INFINITY]).unwrap();
         assert_eq!(
             Compensation::try_new_square(m).map_err(|e| e.0),
-            Err(NewSquareCompError::NotFinite)
+            Err(NewSquareOverlapMatrixError::NotFinite)
         );
     }
 
@@ -233,7 +211,7 @@ mod tests {
         let m = Array2::from_shape_vec((1, 1), vec![0.0]).unwrap();
         assert_eq!(
             Compensation::try_new_square(m).map_err(|e| e.0),
-            Err(NewSquareCompError::TooSmall)
+            Err(NewSquareOverlapMatrixError::TooSmall)
         );
     }
 }
@@ -259,7 +237,7 @@ mod python {
         type Error = !;
 
         fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
-            Ok(self.matrix.into_pyarray(py))
+            Ok(self.matrix.into_array().into_pyarray(py))
         }
     }
 }

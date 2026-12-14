@@ -1,5 +1,6 @@
 use super::{NESpillover, Spillover, SpilloverNonUniqueError};
 
+use crate::types::overlap_matrix::{NewSquareOverlapMatrixError, SpectralOverlapMatrix};
 use crate::{text::relational::KeyToIndexLinkError, types::shortname::Shortname};
 
 use fireflow_types::config::{ConfigFlag as _, TrimIntraValueWhitespace};
@@ -12,9 +13,6 @@ use ndarray::Array2;
 use thiserror::Error;
 
 use std::num::{NonZeroUsize, ParseIntError};
-
-#[cfg(feature = "python")]
-use {fireflow_core_proc::DisplayAsPyErr, fireflow_types::python as py};
 
 /// An intermediate spillover matrix where the name vector is a `&str` vector.
 ///
@@ -30,7 +28,7 @@ use {fireflow_core_proc::DisplayAsPyErr, fireflow_types::python as py};
 /// $SPILLOVER which begins with a single number describing these three values.
 pub(crate) struct StrSpillover<'a> {
     measurements: Vec<&'a str>,
-    matrix: Array2<f32>,
+    matrix: SpectralOverlapMatrix,
 }
 
 /// Error when parsing [`Spillover`] from string
@@ -71,14 +69,8 @@ pub enum ParseSpilloverError {
     #[error("Could not compute n*n: {0}")]
     Overflow(OverflowMulIntegerError<usize>),
     #[error("{0}")]
-    TooSmall(SpilloverTooSmallError),
+    Matrix(NewSquareOverlapMatrixError),
 }
-
-#[derive(Debug, Error, PartialEq, Eq, Clone, Copy)]
-#[error("Spillover matrix is less than 2x2")]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
-#[cfg_attr(feature = "python", pyerr(py::InvalidKeywordValueError))]
-pub struct SpilloverTooSmallError;
 
 impl<'a> StrSpillover<'a> {
     pub(crate) fn try_into_named(self) -> Result<NESpillover, StrSpilloverToNamedError> {
@@ -142,9 +134,7 @@ impl<'a> StrSpillover<'a> {
             let nn = n.try_mul(&n).map_err(ParseSpilloverError::Overflow)?;
             let measurements: Vec<_> = xs.by_ref().take(n).collect();
             let mn = measurements.len();
-            if n < 2 {
-                Err(ParseSpilloverError::TooSmall(SpilloverTooSmallError))
-            } else if mn < n {
+            if mn < n {
                 Err(ParseSpilloverError::TooFewNames {
                     total: mn,
                     expected: n,
@@ -159,9 +149,11 @@ impl<'a> StrSpillover<'a> {
                 if let Some(remainder) = NonZeroUsize::new(xs.count()) {
                     Err(ParseSpilloverError::Extra(remainder, n))
                 } else if let Ok(matrix) = Array2::from_shape_vec((n, n), values) {
+                    let m = SpectralOverlapMatrix::try_new_square(matrix)
+                        .map_err(|(e, _)| ParseSpilloverError::Matrix(e))?;
                     Ok(Self {
                         measurements,
-                        matrix,
+                        matrix: m,
                     })
                 } else {
                     Err(ParseSpilloverError::TooFewValues {

@@ -9,6 +9,7 @@ use crate::text::named_vec::{NameMapping, NamedSet};
 use crate::text::relational::{
     ExistingNamedLinkError, HasLink, KeyToNameLinkError, RemovedNamedLink,
 };
+use crate::types::overlap_matrix::{NewSquareOverlapMatrixError, SpectralOverlapMatrix};
 use crate::types::shortname::Shortname;
 use crate::types::unique_vec::UniqueVec;
 
@@ -19,8 +20,7 @@ use nonempty::{
     NonEmptyIterator as _, ToDisplayNE, ToNE,
 };
 use str_spillover::{
-    ParseSpilloverError, SpilloverTooSmallError, StrSpillover, StrSpilloverToIndexedError,
-    StrSpilloverToNamedError,
+    ParseSpilloverError, StrSpillover, StrSpilloverToIndexedError, StrSpilloverToNamedError,
 };
 use type_families::BifunctorOnce as _;
 
@@ -58,7 +58,7 @@ pub struct SpilloverDiagnostics {
 }
 
 /// The $SPILLOVER keyword (3.1+) which has at least a 2x2 matrix.
-#[derive(Clone, AsRef, PartialEq, Debug, new)]
+#[derive(Clone, AsRef, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct NESpillover {
     /// The measurements in the spillover matrix.
@@ -68,8 +68,8 @@ pub struct NESpillover {
     measurements: UniqueVec<Shortname>,
 
     /// Numeric values in the spillover matrix in row-major order.
-    #[as_ref]
-    matrix: Array2<f32>,
+    #[as_ref(Array2<f32>)]
+    matrix: SpectralOverlapMatrix,
 }
 
 /// Error when building a new [`Spillover`] value
@@ -78,7 +78,7 @@ pub struct NESpillover {
 pub enum NewSpilloverError {
     Dimensions(SpilloverDimensionsError),
     NonUnique(SpilloverNonUniqueError),
-    TooSmall(SpilloverTooSmallError),
+    Matrix(NewSquareOverlapMatrixError),
 }
 
 /// Error when spillover dimensions are incorrect.
@@ -120,14 +120,8 @@ impl NESpillover {
             Err(SpilloverDimensionsError::NonSquare.into())
         } else if n != r {
             Err(SpilloverDimensionsError::NameLen.into())
-        } else if n < 2 {
-            Err(SpilloverTooSmallError.into())
         } else {
-            let m = if matrix.is_standard_layout() {
-                matrix
-            } else {
-                matrix.as_standard_layout().into_owned()
-            };
+            let m = SpectralOverlapMatrix::try_new_square(matrix).map_err(|(e, _)| e)?;
             Ok(Self::try_new_matching_square(ms, m)?)
         }
     }
@@ -139,7 +133,7 @@ impl NESpillover {
 
     #[must_use]
     pub fn matrix(&self) -> &Array2<f32> {
-        &self.matrix
+        self.matrix.as_ref()
     }
 
     /// Return error if any names in matrix are not in measurement vector
@@ -153,15 +147,11 @@ impl NESpillover {
     /// Make spillover matrix assuming proper dimensions.
     fn try_new_matching_square(
         ms: Vec<Shortname>,
-        matrix: Array2<f32>,
+        matrix: SpectralOverlapMatrix,
     ) -> Result<Self, SpilloverNonUniqueError> {
         let n = ms.len();
-        let c = matrix.ncols();
-        let r = matrix.nrows();
-        assert!(r == c, "rows and columns not equal ({r} vs {c})");
-        assert!(n == r, "meas len not equal to matrix size ({n} vs {c})");
-        assert!(r > 1, "matrix should be 2x2 or more");
-        assert!(matrix.is_standard_layout(), "matrix is not row-major");
+        let c = matrix.as_ref().ncols();
+        assert!(n == c, "meas len not equal to matrix size ({n} vs {c})");
         if let Some(measurements) = UniqueVec::try_new(ms) {
             Ok(Self {
                 measurements,
@@ -234,9 +224,7 @@ impl<'a> ToDisplayNE<'a> for NESpillover {
         let ms = self.measurements.as_ref();
         let n = NonZeroUsize::new(ms.len()).expect("matrix should be 2x2");
         let names = NESlice::try_from_slice(ms).expect("matrix should be 2x2");
-        // NDArrays are row-major, no need to transpose
-        let xs = NEVec::try_from_slice(self.matrix.as_slice().expect("matrix should be row-major"))
-            .expect("matrix should be 2x2");
+        let xs = self.matrix.as_ne_vec();
         NEConcat::new(n, ',')
             .append(NEDelim::new(',', ToNE::on_inner_slice(names)))
             .append(',')
@@ -494,8 +482,8 @@ mod tests {
         let v = ne_str!("1,potato,0");
         assert_eq!(
             NESpillover::from_str_with(v, &ns, &conf),
-            Err(ParseNESpilloverError::Parse(ParseSpilloverError::TooSmall(
-                SpilloverTooSmallError
+            Err(ParseNESpilloverError::Parse(ParseSpilloverError::Matrix(
+                NewSquareOverlapMatrixError::TooSmall
             )))
         );
     }
@@ -588,7 +576,7 @@ mod tests {
         let res = NESpillover::try_new(ns.clone(), c_matrix).unwrap();
         assert_eq!(res.measurements(), &ns[..]);
         assert_eq!(res.matrix(), &matrix);
-        assert!(res.matrix().is_standard_layout())
+        assert!(res.matrix().is_standard_layout());
     }
 
     #[test]
@@ -648,7 +636,7 @@ mod python {
 
         fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
             let ms = self.measurements.into_vec().into_pyobject(py)?;
-            let mx = self.matrix.into_pyarray(py);
+            let mx = self.matrix.into_array().into_pyarray(py);
             (ms, mx).into_pyobject(py)
         }
     }

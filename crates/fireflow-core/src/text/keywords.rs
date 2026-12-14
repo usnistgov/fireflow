@@ -28,8 +28,9 @@ use crate::text::timestamps::{Btim, Etim, FCSDate, FCSTime, FCSTime60, FCSTime10
 use crate::types::ascii_range::AsciiRangeValue;
 use crate::types::ascii_uint::UintZeroPad20;
 use crate::types::bitmask::BitmaskValue;
-use crate::types::compensation::{Compensation, NewSquareCompError};
+use crate::types::compensation::Compensation;
 use crate::types::finite_float::{DecimalToFloatError, FiniteFloat};
+use crate::types::overlap_matrix::NewSquareOverlapMatrixError;
 use crate::types::read_state::{HeaderReader, HeaderReaderWithDatasetLenError, TEXTReader};
 use crate::types::shortname::{NoCommaNEString, Shortname};
 use crate::types::unaligned::{U24, U40, U48, U56};
@@ -1574,7 +1575,7 @@ impl Compensation2_0 {
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum LookupComp2_0Error {
     Dfc(LookupDfcError),
-    Matrix(NewSquareCompError),
+    Matrix(NewSquareOverlapMatrixError),
 }
 
 /// The value of the $COMP keyword (3.0 only)
@@ -1693,7 +1694,7 @@ pub enum ParseCompError {
     #[error("Float could not be parsed")]
     BadFloat,
     #[error("{0}")]
-    New(#[from] NewSquareCompError),
+    New(#[from] NewSquareOverlapMatrixError),
 }
 
 /// The value of the $UNICODE key (3.0 only)
@@ -4922,7 +4923,7 @@ mod tests {
         let conf = EvaledReadStdKeywordsConfig::default();
         assert_eq!(
             NECompensation3_0::from_str_with(ne_str!("1,0"), (), &conf),
-            Err(ParseCompError::New(NewSquareCompError::TooSmall))
+            Err(ParseCompError::New(NewSquareOverlapMatrixError::TooSmall))
         );
     }
 

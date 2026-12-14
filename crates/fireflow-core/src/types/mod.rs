@@ -9,6 +9,7 @@ pub mod compensation;
 pub mod csvflags;
 pub mod dataframe;
 pub mod finite_float;
+pub(crate) mod overlap_matrix;
 pub mod read_state;
 pub mod shortname;
 pub mod string_or_bytes;

@@ -19,11 +19,44 @@ use fireflow_core_proc::DisplayAsPyErr;
 #[derive(Clone, AsRef, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Compensation {
-    /// Values in the comp matrix in row-major order. Assumed to be the
-    /// same width and height as $PAR
+    /// Values in the comp matrix in row-major order.
+    ///
+    /// Assumed to be the same width and height as $PAR.
+    ///
+    /// This is validated to be row-major.
     matrix: Array2<f32>,
-    /// The size of the matrix. This is validated to be >= 2
+    /// The size of the matrix.
+    ///
+    /// This is validated to be >= 2.
     dim: NonZeroUsize,
+}
+
+/// Error when making new compensation matrix from any float matrix.
+#[derive(Debug, Error, PartialEq, Eq, Clone, Copy)]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(
+    feature = "python",
+    pyerr(fireflow_types::python::InvalidKeywordValueError)
+)]
+pub enum NewCompError {
+    #[error("compensation matrix must be square")]
+    NotSquare,
+    #[error("{0}")]
+    Square(NewSquareCompError),
+}
+
+/// Error when making new compensation matrix from a square float matrix.
+#[derive(Debug, Error, PartialEq, Eq, Clone, Copy)]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(
+    feature = "python",
+    pyerr(fireflow_types::python::InvalidKeywordValueError)
+)]
+pub enum NewSquareCompError {
+    #[error("compensation matrix must be 2x2 or bigger")]
+    TooSmall,
+    #[error("compensation matrix may not have Nan, +Inf, or -Inf")]
+    NotFinite,
 }
 
 impl TryFrom<Array2<f32>> for Compensation {
@@ -48,7 +81,15 @@ impl Compensation {
         } else if let Some(dim) = NonZeroUsize::new(matrix.ncols())
             && dim.get() > 1
         {
-            Ok(Self { matrix, dim })
+            let std_matrix = if matrix.is_standard_layout() {
+                matrix
+            } else {
+                matrix.as_standard_layout().into_owned()
+            };
+            Ok(Self {
+                matrix: std_matrix,
+                dim,
+            })
         } else {
             Err((NewSquareCompError::TooSmall, matrix))
         }
@@ -117,34 +158,6 @@ impl Compensation {
     }
 }
 
-/// Error when making new compensation matrix from any float matrix.
-#[derive(Debug, Error, PartialEq, Eq, Clone, Copy)]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
-#[cfg_attr(
-    feature = "python",
-    pyerr(fireflow_types::python::InvalidKeywordValueError)
-)]
-pub enum NewCompError {
-    #[error("compensation matrix must be square")]
-    NotSquare,
-    #[error("{0}")]
-    Square(NewSquareCompError),
-}
-
-/// Error when making new compensation matrix from a square float matrix.
-#[derive(Debug, Error, PartialEq, Eq, Clone, Copy)]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
-#[cfg_attr(
-    feature = "python",
-    pyerr(fireflow_types::python::InvalidKeywordValueError)
-)]
-pub enum NewSquareCompError {
-    #[error("compensation matrix must be 2x2 or bigger")]
-    TooSmall,
-    #[error("compensation matrix may not have Nan, +Inf, or -Inf")]
-    NotFinite,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,10 +170,25 @@ mod tests {
 
     proptest! {
         #[test]
-        fn compensation_valid(xs in comp_vec()) {
+        fn compensation_row_major(xs in comp_vec()) {
             let n = xs.len().isqrt();
             let m = Array2::from_shape_vec((n, n), xs).unwrap();
-            assert!(Compensation::try_from(m).is_ok());
+            let res = Compensation::try_from(m.clone()).unwrap();
+            assert_eq!(res.dim().get(), n);
+            assert_eq!(res.matrix(), &m);
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn compensation_col_major(xs in comp_vec()) {
+            let n = xs.len().isqrt();
+            let m = Array2::from_shape_vec((n, n), xs).unwrap();
+            let c = m.t().as_standard_layout().into_owned().reversed_axes();
+            let res = Compensation::try_from(c).unwrap();
+            assert_eq!(res.dim().get(), n);
+            assert_eq!(res.matrix(), &m);
+            assert!(res.matrix().is_standard_layout())
         }
     }
 

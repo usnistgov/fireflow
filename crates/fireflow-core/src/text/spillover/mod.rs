@@ -301,7 +301,6 @@ mod tests {
     use crate::test::*;
     use crate::text::spillover::str_spillover::MalformedIndexError;
 
-    use ndarray::Order;
     use nonempty::{DisplayableNE as _, NonEmptyStringError, ne_str};
 
     use assert_matches::assert_matches;
@@ -570,7 +569,7 @@ mod tests {
             "X".parse::<Shortname>().unwrap(),
             "Y".parse::<Shortname>().unwrap(),
         ];
-        let matrix = Array2::from_shape_vec((2, 2), vec![0.0; 4]).unwrap();
+        let matrix = Array2::from_shape_vec((2, 2), vec![0.0, 1.0, 2.0, 3.0]).unwrap();
         let res = NESpillover::try_new(ns.clone(), matrix.clone()).unwrap();
         assert_eq!(res.measurements(), &ns[..]);
         assert_eq!(res.matrix(), &matrix);
@@ -582,7 +581,7 @@ mod tests {
             "X".parse::<Shortname>().unwrap(),
             "Y".parse::<Shortname>().unwrap(),
         ];
-        let matrix = Array2::from_shape_vec((2, 2), vec![0.0; 4]).unwrap();
+        let matrix = Array2::from_shape_vec((2, 2), vec![0.0, 1.0, 2.0, 3.0]).unwrap();
         // the constructor should flip a col-major matrix to be row-major
         let c_matrix = matrix.t().as_standard_layout().into_owned().reversed_axes();
         assert!(!c_matrix.is_standard_layout());

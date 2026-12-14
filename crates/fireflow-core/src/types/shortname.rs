@@ -2,7 +2,7 @@ use crate::text::optional::MightHave;
 use fireflow_types::config::DEDUP_PNN_SEP;
 use fireflow_types::index::MeasIndex;
 use nonempty::{
-    NEStr, NEString, NonEmptyStringError, ToDisplayNE, ambassador_impl_ToDisplayNE, ne_str,
+    DisplayNE as _, NEStr, NEString, NonEmptyStringError, ToDisplayNE, ambassador_impl_ToDisplayNE,
 };
 
 use ambassador::Delegate;
@@ -57,12 +57,19 @@ pub enum NoCommaNEStringError {
 }
 
 impl Shortname {
-    pub(crate) fn from_ne_unchecked(s: NEString) -> Self {
-        Self(NoCommaNEString::from_ne_unchecked(s))
+    #[must_use]
+    pub fn from_index(i: MeasIndex) -> Self {
+        Self(NoCommaNEString(i.to_ne().to_ne_string()))
     }
 
-    pub(crate) fn new_unchecked<T: AsRef<str>>(s: T) -> Self {
-        Self(NoCommaNEString::new_unchecked(s))
+    #[must_use]
+    pub fn prefixed_from_index(i: MeasIndex) -> Self {
+        let s = NEString::try_from(format!("P{i}")).unwrap();
+        Self(NoCommaNEString(s))
+    }
+
+    pub(crate) fn from_ne_unchecked(s: NEString) -> Self {
+        Self(NoCommaNEString::from_ne_unchecked(s))
     }
 
     pub(crate) fn increment(&self, i: usize) -> Self {
@@ -74,7 +81,7 @@ impl Shortname {
     }
 
     pub(crate) fn from_opt(opt: Option<&Self>, i: MeasIndex) -> Cow<'_, Self> {
-        opt.map_or_else(|| Cow::Owned(Self::from(i)), Cow::Borrowed)
+        opt.map_or_else(|| Cow::Owned(Self::prefixed_from_index(i)), Cow::Borrowed)
     }
 }
 
@@ -85,10 +92,6 @@ impl NoCommaNEString {
             "shortname has at least one comma"
         );
         Self(s)
-    }
-
-    fn new_unchecked<T: AsRef<str>>(s: T) -> Self {
-        Self(s.as_ref().parse().unwrap())
     }
 
     fn increment(&self, i: usize) -> Self {
@@ -111,13 +114,14 @@ impl FromStr for NoCommaNEString {
     }
 }
 
-impl From<MeasIndex> for Shortname {
-    fn from(value: MeasIndex) -> Self {
-        let mut ret = ne_str!("P").to_owned();
-        ret.push_str(&value.to_string());
-        Self(NoCommaNEString(ret))
-    }
-}
+// TODO split this into two methods, one of which prefixed and the other which doesn't
+// impl From<MeasIndex> for Shortname {
+//     fn from(value: MeasIndex) -> Self {
+//         let mut ret = ne_str!("P").to_owned();
+//         ret.push_str(&value.to_string());
+//         Self(NoCommaNEString(ret))
+//     }
+// }
 
 #[cfg(test)]
 mod tests {

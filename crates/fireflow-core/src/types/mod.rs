@@ -13,3 +13,4 @@ pub mod read_state;
 pub mod shortname;
 pub mod string_or_bytes;
 pub mod unaligned;
+pub(crate) mod unique_vec;

@@ -534,7 +534,7 @@ impl<K, U, V> NamedVec<K, U, V> {
     /// Used for checking insertion validity, since new names need to be
     /// compared to shifted default names (ie "P3" with new index inserted at 2
     /// will become "P4").
-    fn iter_all_names_shifted(&self, pos: usize) -> impl Iterator<Item = Shortname> + '_
+    fn iter_all_names_shifted(&self, pos: usize) -> impl Iterator<Item = Cow<'_, Shortname>> + '_
     where
         K: MightHave<Shortname>,
     {
@@ -544,8 +544,8 @@ impl<K, U, V> NamedVec<K, U, V> {
             .map(|((i, r), pos_)| {
                 let j = if i >= pos_ { i.add_yolo(&1) } else { i };
                 r.both(
-                    |x| x.key.clone(),
-                    |x| x.key.as_opt().cloned().unwrap_or(MeasIndex::from(j).into()),
+                    |x| Cow::Borrowed(&x.key),
+                    |x| Shortname::from_key(&x.key, j.into()),
                 )
             })
     }
@@ -1661,10 +1661,7 @@ impl<K, U, V> NamedVec<K, U, V> {
         K: MightHave<Shortname>,
     {
         let name = Shortname::from_key(key, index);
-        if self
-            .iter_all_names_shifted(index.into())
-            .any(|n| &n == name.as_ref())
-        {
+        if self.iter_all_names_shifted(index.into()).any(|n| n == name) {
             Err(NamePresentError::new(name.into_owned()))
         } else {
             Ok(name)
@@ -1693,8 +1690,8 @@ impl<K, U, V> NamedVec<K, U, V> {
                     i
                 };
                 r.both(
-                    |x| x.key.clone(),
-                    |x| x.key.as_opt().cloned().unwrap_or(MeasIndex::from(j).into()),
+                    |x| Cow::Borrowed(&x.key),
+                    |x| Shortname::from_key(&x.key, j.into()),
                 )
             });
         if all_unique(names) {

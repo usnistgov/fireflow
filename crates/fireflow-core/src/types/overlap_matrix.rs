@@ -181,4 +181,13 @@ mod tests {
             ))
         );
     }
+
+    #[test]
+    fn overlap_matrix_all_zero() {
+        let m = Array2::from_shape_vec((2, 2), vec![0.0; 4]).unwrap();
+        assert_eq!(
+            SpectralOverlapMatrix::try_new_square(m).map_err(|e| e.0),
+            Err(NewNonZeroOverlapMatrixError::AllZero),
+        );
+    }
 }

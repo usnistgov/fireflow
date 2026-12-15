@@ -18,9 +18,8 @@ use crate::text::lookup::{
 use crate::text::named_vec::{NameMapping, NamedSet, NamedSetMembership};
 use crate::text::optional::OptionalZST;
 use crate::text::relational::{
-    Comp2_0Missing, Comp3_0LinkError, ExistingIndexedLinkError, ExistingNamedLinkError, HasLink,
-    KeyToIndexLinkError, KeyToNameLinkError, LinkName, OpticalNamedLinkError, RemovedComp2_0Cell,
-    RemovedLink, RemovedNamedLink, TemporalNamedLinkError,
+    CompLinkError, ExistingNamedLinkError, HasLink, KeyToNameLinkError, LinkName,
+    OpticalNamedLinkError, RemovedLink, RemovedNamedLink, TemporalNamedLinkError,
 };
 use crate::text::spillover::Spillover;
 use crate::text::timestamps::{Btim, Etim, FCSDate, FCSTime, FCSTime60, FCSTime100};
@@ -45,7 +44,7 @@ use fireflow_types::index::{
 };
 use fireflow_types::keys::StdKey;
 use fireflow_types::keys::raw_std::{
-    CsvFlagKeyMarker, DfcKey, DfcKeyMarker, MeasKeyId, RawStdKey, RegionKeyId, RootKey, ToStd,
+    CsvFlagKeyMarker, DfcKeyMarker, MeasKeyId, RawStdKey, RegionKeyId, RootKey, ToStd,
 };
 use fireflow_types::keywords::{
     MeasKeywordClass, OpticalFeature, OpticalFeatureError, RootKeywordClass, Version,
@@ -56,9 +55,8 @@ use fireflow_types::ranged_float::{NonNegFloat, PositiveFloat, RangedFloatError}
 use fireflow_types::textdelim::{DelimCollisionError, HasDelim, TEXTDelim};
 use nonempty::{
     DisplayableNE as _, IntoIteratorExt as _, IntoNonEmptyIterator as _, NEAlt, NEConcat,
-    NEConcat3, NEConcat5, NEDelim, NEMap, NESlice, NEStr, NEString, NEVec, NonEmptyArrayExt as _,
-    NonEmptyIterator, NonEmptyStringError, ToDisplayNE, ToNE, ambassador_impl_ToDisplayNE, ne_str,
-    once,
+    NEConcat3, NEConcat5, NEDelim, NEMap, NESlice, NEStr, NEString, NEVec, NonEmptyIterator,
+    NonEmptyStringError, ToDisplayNE, ToNE, ambassador_impl_ToDisplayNE, ne_str, once,
 };
 
 use type_families::{BifunctorOnce, impl_functor, impl_kind1};
@@ -1490,7 +1488,15 @@ impl Compensation2_0 {
         res.extend_deferred_switchable_errors3(warnings)
     }
 
-    pub fn all_keywords(&self) -> impl Iterator<Item = DfcKeyword> {
+    #[must_use]
+    pub fn non_zero_keywords(&self) -> impl NonEmptyIterator<Item = DfcKeyword> {
+        self.all_keywords()
+            .filter(|k| !k.value.0.is_zero())
+            .try_into_nonempty_iter()
+            .expect("matrix should have at least one non-zero value")
+    }
+
+    pub(crate) fn all_keywords(&self) -> impl Iterator<Item = DfcKeyword> {
         let m = self.0.matrix();
         m.indexed_iter().map(|((row, col), &value)| DfcKeyword {
             col: col.into(),
@@ -1499,80 +1505,24 @@ impl Compensation2_0 {
         })
     }
 
-    pub fn non_zero_keywords(&self) -> impl NonEmptyIterator<Item = DfcKeyword> {
-        self.all_keywords()
-            .filter(|k| !k.value.0.is_zero())
-            .try_into_nonempty_iter()
-            .expect("matrix should have at least one non-zero value")
+    /// Return error if compensation matrix is is not the same size as $PAR.
+    pub(crate) fn invalid_link_error(&self, par: Par) -> Option<CompLinkError> {
+        self.0.invalid_link_error(par)
     }
 
-    pub(crate) fn invalid_link_errors(
-        &self,
-        par: &Par,
-    ) -> impl Iterator<Item = KeyToIndexLinkError<Dfc>> {
-        // If $PAR is 1 or matrix is smaller than $PAR, use a cutoff of zero
-        // since the entire matrix must be removed.
-        self.non_zero_keywords().filter_map(|kw| {
-            // TODO throw error if temporal measurement is anything other than ID
-            let n = self.0.matrix().nrows();
-            let bad_matrix = n < par.0 || par.0 < 2;
-            let cutoff = if bad_matrix { 0 } else { par.0 };
-            let k = DollarKey::new_i2(kw.col, kw.row);
-            let r = (usize::from(kw.row) >= cutoff).then_some(kw.row);
-            let c = (usize::from(kw.col) >= cutoff).then_some(kw.col);
-            [r, c]
-                .into_iter()
-                .flatten()
-                .try_into_nonempty_iter()
-                .map(|js| KeyToIndexLinkError::new(js.collect(), k))
-        })
-    }
-
-    // NOTE this shouldn't do anything for a freshly made comp matrix since
-    // the DFCmTOn lookups are bound by $PAR, so it impossible for the matrix
-    // to be greater than $PAR. This will fire whenever we assign an external
-    // matrix to the Core data struct.
+    /// Delete matrix and return its keys if its size differs from $PAR.
+    ///
+    /// This shouldn't do anything when parsing a file since the matrix in this
+    /// pathway will be defined using $PAR for the row/col number, and all Dfc*
+    /// lookups will be bounded by $PAR.
     pub(crate) fn remove_invalid_link(src: &mut Option<Self>, par: Par) -> Option<RemovedLink> {
-        // TODO throw error if temporal measurement is anything other than ID
-        let c = src.as_mut()?;
-        let n = c.0.matrix().nrows();
-        // If $PAR is 1 or matrix is smaller than $PAR, use a cutoff of zero
-        // since the entire matrix must be removed.
-        let cutoff = if n < par.0 || par.0 < 2 { 0 } else { par.0 };
-        // Scan through matrix and pull out all cells in rows/columns greater
-        // or equal to cutoff and whose value is not zero. These are the keywords
-        // to return.
-        let es = c.non_zero_keywords().filter_map(|kw| {
-            let which = match (usize::from(kw.row) >= cutoff, usize::from(kw.col) >= cutoff) {
-                (true, true) => Some(Comp2_0Missing::Both),
-                (true, false) => Some(Comp2_0Missing::Row),
-                (false, true) => Some(Comp2_0Missing::Col),
-                (false, false) => None,
-            };
-            let k = DfcKey::new(BiMeasIndex::new(kw.col, kw.row));
-            which.map(|b| RemovedComp2_0Cell::new(k, b))
-        });
-        let ret = es
-            .try_into_nonempty_iter()
-            .map(|js| RemovedLink::Comp2_0(js.collect()));
-        // Truncate the matrix down to cutoff.
-        *src = c.0.square_view(cutoff).map(Self);
-        ret
+        if src.as_mut()?.0.is_par_sized(par) {
+            None
+        } else {
+            *src = None;
+            Some(RemovedLink::Comp2_0)
+        }
     }
-
-    pub(crate) fn existing_links(
-        &self,
-    ) -> impl NonEmptyIterator<Item = ExistingIndexedLinkError<Dfc, MeasIndex>> {
-        self.non_zero_keywords().map(|kw| {
-            let xs = [kw.col, kw.row].into_nonempty_vec();
-            ExistingIndexedLinkError::new(DollarKey::new_i2(kw.col, kw.row), xs)
-        })
-    }
-
-    // pub(crate) fn loss_errors(&self) -> impl Iterator<Item = Key2LossError<Dfc>> {
-    //     self.non_zero_indices()
-    //         .map(|kw| KeyLossError(DKey2::new_i2(kw.col, kw.row)))
-    // }
 }
 
 /// Error when parsing $DFCiTOj keywords for compensation matrix (2.0)
@@ -1664,23 +1614,17 @@ impl Compensation3_0 {
     /// test is simple because we can drop the entire matrix as one unit. 2.0 is
     /// weird because the compensation matrix is actually a composite of
     /// $DFCmTOn keywords.
-    pub(crate) fn invalid_link_error(&self, par: Par) -> Option<Comp3_0LinkError> {
-        if let Some(c) = self.0.as_ref() {
-            (c.0.dim().get() != par.0).then_some(Comp3_0LinkError)
-        } else {
-            None
-        }
+    pub(crate) fn invalid_link_error(&self, par: Par) -> Option<CompLinkError> {
+        self.0.as_ref()?.0.invalid_link_error(par)
     }
 
     /// If $COMP mismatches $PAR, remove it and return `true`, otherwise `false`.
-    pub(crate) fn remove_invalid_link(&mut self, par: Par) -> bool {
-        if let Some(c) = self.0.as_ref()
-            && c.0.dim().get() != par.0
-        {
-            *self = Self::default();
-            true
+    pub(crate) fn remove_invalid_link(&mut self, par: Par) -> Option<RemovedLink> {
+        if self.0.as_mut()?.0.is_par_sized(par) {
+            None
         } else {
-            false
+            *self = Self::default();
+            Some(RemovedLink::Comp3_0)
         }
     }
 }

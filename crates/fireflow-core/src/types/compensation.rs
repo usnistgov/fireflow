@@ -1,10 +1,13 @@
-use crate::types::overlap_matrix::SpectralOverlapMatrix;
+use crate::{
+    text::{keywords::Par, relational::CompLinkError},
+    types::overlap_matrix::SpectralOverlapMatrix,
+};
 
 use fireflow_types::index::MeasIndex;
 use nonempty::NEVec;
 
 use derive_more::AsRef;
-use ndarray::{Array2, s};
+use ndarray::Array2;
 use thiserror::Error;
 
 use std::num::NonZeroUsize;
@@ -135,9 +138,13 @@ impl Compensation {
         self.dim
     }
 
-    pub(crate) fn square_view(&self, n: usize) -> Option<Self> {
-        let m = self.matrix.as_ref().slice(s![..n, ..n]).into_owned();
-        Self::try_from(m).ok()
+    pub(crate) fn is_par_sized(&self, par: Par) -> bool {
+        self.dim().get() == par.0
+    }
+
+    /// Return error if compensation matrix is not the same size as $PAR.
+    pub(crate) fn invalid_link_error(&self, par: Par) -> Option<CompLinkError> {
+        (!self.is_par_sized(par)).then_some(CompLinkError)
     }
 
     pub(crate) fn row_major_ne_vec(&self) -> NEVec<f32> {

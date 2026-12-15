@@ -33,7 +33,7 @@ use crate::macros::def_summary;
 use crate::std_index::index::StdLookupTx;
 use crate::text::keyword_enum::{DollarKey, DollarKey_};
 use crate::text::keywords::{
-    Compensation3_0, Dfc, Gating2_0, MeasOrGateIndex, Par, PrefixedMeasIndex, RegionGateIndex,
+    Compensation3_0, Gating2_0, MeasOrGateIndex, Par, PrefixedMeasIndex, RegionGateIndex,
     RegionWindow2_0, Trigger, UnstainedCenters, ValueToStdKey,
 };
 use crate::text::spillover::Spillover;
@@ -43,7 +43,7 @@ use fireflow_types::config::ProcessOptionalFailure;
 use fireflow_types::index::{MeasIndex, RegionIndex};
 use fireflow_types::keys::StdKey;
 use fireflow_types::keys::nonstd::DollarWrap;
-use fireflow_types::keys::raw_std::{DfcKey, IndexedKey, RegionKeyId, RootKey, ToStd as _};
+use fireflow_types::keys::raw_std::{IndexedKey, RegionKeyId, RootKey, ToStd as _};
 use nonempty::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 
 use derive_more::{AsRef, Display, From};
@@ -145,20 +145,16 @@ pub enum AnyExistingNamedLinkError {
 #[derive(From, Display, Debug, Error, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum AnyExistingIndexLinkError {
-    Comp2_0(ExistingIndexedLinkError<Dfc, MeasIndex>),
-    Comp3_0(ExistingComp3_0Error),
+    Comp(ExistingCompError),
     Region3_0(ExistingIndexedLinkError<RegionGateIndex<MeasOrGateIndex>, MeasIndex>),
     Region3_2(ExistingIndexedLinkError<RegionGateIndex<PrefixedMeasIndex>, MeasIndex>),
 }
 
 #[derive(Error, Clone, Debug, PartialEq)]
-#[error(
-    "{} exists and must be dropped since it refers to all measurements",
-    RootKey::Comp.as_ne_str()
-)]
+#[error("compensation matrix exists and must be dropped since it refers to all measurements")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::RelationalError))]
-pub struct ExistingComp3_0Error;
+pub struct ExistingCompError;
 
 /// Error when a named reference would be broken if a measurement is dropped
 #[derive(Error, new)]
@@ -206,30 +202,14 @@ pub type ExistingIndexedLinkError<T, J> =
 pub enum RemovedLink {
     GatingRegion(RemovedGateLink),
     Gating(NEVec<RegionIndex>),
-    Comp2_0(NEVec<RemovedComp2_0Cell>),
-    // $COMP in 3.0 is unique because while it "links" to indices, its validity
-    // is entirely determined based on if its dimensions match $PAR. Therefore
-    // we don't need to track all the individual links that "break" when $PAR
-    // does not match.
+    // The compensation matrix in 2.0 and 3.0 is unique because its dimensions
+    // must match $PAR. Therefore we don't need to track all the individual
+    // links that "break" when $PAR does not match.
+    Comp2_0,
     Comp3_0,
     Spillover(RemovedNamedLink<Spillover>),
     UnstainedCenters(RemovedNamedLink<UnstainedCenters>),
     Trigger(RemovedNamedLink<Trigger>),
-}
-
-/// An invalid $DFCmTOn keyword that was removed
-#[derive(new, Debug, PartialEq)]
-pub struct RemovedComp2_0Cell {
-    key: DfcKey,
-    missing: Comp2_0Missing,
-}
-
-/// Denotes which index from a removed $DFCmTOn keyword is invalid
-#[derive(Debug, PartialEq)]
-pub(crate) enum Comp2_0Missing {
-    Row,
-    Col,
-    Both,
 }
 
 /// A keyword which links to a non-existent $PnN which was removed.
@@ -273,8 +253,7 @@ pub enum BrokenOrDependentLinkError {
 #[derive(From, Display, Debug, Error, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum BrokenIndexedLinkError {
-    Comp2_0(KeyToIndexLinkError<Dfc>),
-    Comp3_0(Comp3_0LinkError),
+    Comp(CompLinkError),
     Region(BrokenRegionLinkError),
 }
 
@@ -304,12 +283,11 @@ pub type KeyToNameLinkError<T> = NamedLinkError_<T, <T as ValueToStdKey>::Index>
 
 #[derive(From, Error, Clone, Debug, PartialEq)]
 #[error(
-    "{} dimensions do not match {}.",
-    RootKey::Comp.as_ne_str(),
+    "compensation matrix dimensions do not match {}.",
     RootKey::Par.as_ne_str()
 )]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr), pyerr(py::RelationalError))]
-pub struct Comp3_0LinkError;
+pub struct CompLinkError;
 
 /// Error when key which references a non-existent measurement $PnN
 #[derive(Display, Error, new)]
@@ -426,11 +404,14 @@ impl RemovedLink {
                 kws.set_failure_flag(&RegionKeyId::W.to_std(&x.region_index), flag);
             }
             Self::Gating(_) => go::<Gating2_0>(kws, flag),
-            Self::Comp2_0(xs) => {
-                for k in xs {
-                    kws.set_failure_flag(&DollarWrap(k.key.into()), flag);
-                }
-            }
+            // TODO there is probably a better way to avoid this but it would
+            // involve making two types for parsing a file and building a core
+            // struct in rust.
+            Self::Comp2_0 => panic!(
+                "This should never happen because the comp matrix in 2.0 is \
+                 built using $PAR for the row/col number and the lookups for \
+                 the Dfc* keywords are bounded by $PAR."
+            ),
             Self::Comp3_0 => go::<Compensation3_0>(kws, flag),
             Self::Spillover(_) => go::<Spillover>(kws, flag),
             Self::UnstainedCenters(_) => go::<UnstainedCenters>(kws, flag),
@@ -463,32 +444,17 @@ impl RemovedLink {
                 let e = DependentKeyError::<Gating2_0>::new1(ks.collect());
                 es.push(e.into());
             }
-            Self::Comp2_0(xs) => {
-                for x in xs {
-                    es.push(BrokenIndexedLinkError::from(x.as_error()).into());
-                }
+            // Return one error for the entire comp matrix in 2.0. While this
+            // is actually a composite of DFCmTOn keywords in the file, in the
+            // fireflow API it is just one matrix like 3.0, therefore treat the
+            // two versions the same.
+            Self::Comp2_0 | Self::Comp3_0 => {
+                es.push(BrokenIndexedLinkError::from(CompLinkError).into());
             }
-            Self::Comp3_0 => es.push(BrokenIndexedLinkError::from(Comp3_0LinkError).into()),
             Self::Spillover(x) => go_named!(es, x),
             Self::UnstainedCenters(x) => go_named!(es, x),
             Self::Trigger(x) => go_named!(es, x),
         }
-    }
-}
-
-impl RemovedComp2_0Cell {
-    fn as_error(&self) -> KeyToIndexLinkError<Dfc> {
-        let i = self.key.index;
-        let xs = match self.missing {
-            Comp2_0Missing::Row => NEVec::new(i.i1),
-            Comp2_0Missing::Col => NEVec::new(i.i0),
-            Comp2_0Missing::Both => {
-                let mut xs = NEVec::new(i.i0);
-                xs.push(i.i1);
-                xs
-            }
-        };
-        KeyToIndexLinkError::new(xs, DollarKey_::new_i2(i.i0, i.i1))
     }
 }
 

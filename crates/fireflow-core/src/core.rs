@@ -100,7 +100,7 @@ use crate::text::named_vec::{
 use crate::text::optional::{Identity, MightHave, Nothing};
 use crate::text::relational::{
     AnyExistingIndexLinkError, AnyExistingNamedLinkError, BrokenIndexedLinkError,
-    BrokenNamedLinkError, BrokenOrDependentLinkError, BrokenRegionLinkError, ExistingComp3_0Error,
+    BrokenNamedLinkError, BrokenOrDependentLinkError, BrokenRegionLinkError, ExistingCompError,
     ExistingLinkError, ExistingLinkErrors, HasLink, IndicesToRemove, KeyToNameLinkError,
     RemovedLink,
 };
@@ -3027,10 +3027,10 @@ pub trait VersionedRootMeta: Sized + Versioned {
         names: &NamedSet<'_>,
     ) -> impl Iterator<Item = BrokenNamedLinkError>;
 
-    /// Return error if any indexed links are broken
+    /// Return error if any indexed links are broken.
     fn meas_invalid_indexed_links_inner(
         &self,
-        par: &Par,
+        new_par: &Par,
     ) -> impl Iterator<Item = BrokenIndexedLinkError>;
 
     /// Check that all links point to a valid name or index.
@@ -3053,7 +3053,6 @@ pub trait VersionedRootMeta: Sized + Versioned {
     /// Return error if any data in struct has index links.
     fn meas_has_existing_index_links_with_inner<C>(
         &self,
-        par: Par,
         indices: &C,
     ) -> impl Iterator<Item = AnyExistingIndexLinkError>
     where
@@ -3094,13 +3093,13 @@ impl VersionedRootMeta for InnerRootMeta2_0 {
 
     fn meas_invalid_indexed_links_inner(
         &self,
-        par: &Par,
+        new_par: &Par,
     ) -> impl Iterator<Item = BrokenIndexedLinkError> {
         self.comp
             .as_ref()
-            .into_iter()
-            .flat_map(|comp| comp.invalid_link_errors(par))
+            .and_then(|comp| comp.invalid_link_error(*new_par))
             .map(BrokenIndexedLinkError::from)
+            .into_iter()
     }
 
     fn remove_invalid_links(
@@ -3123,19 +3122,17 @@ impl VersionedRootMeta for InnerRootMeta2_0 {
 
     fn meas_has_existing_index_links_with_inner<C>(
         &self,
-        _: Par,
         _: &C,
     ) -> impl Iterator<Item = AnyExistingIndexLinkError>
     where
         C: HasLink<Inner = MeasIndex>,
     {
-        // don't check specific indices for $COMP since this keyword links
-        // all indices
-        self.comp.as_ref().into_iter().flat_map(|comp| {
-            comp.existing_links()
-                .into_iter()
-                .map(AnyExistingIndexLinkError::Comp2_0)
-        })
+        // Return unconditional error for $COMP since it refers to all
+        // measurements.
+        self.comp
+            .as_ref()
+            .map(|_| ExistingCompError.into())
+            .into_iter()
     }
 
     fn rename_meas_links_inner(&mut self, _: &NameMapping) {}
@@ -3187,14 +3184,14 @@ impl VersionedRootMeta for InnerRootMeta3_0 {
 
     fn meas_invalid_indexed_links_inner(
         &self,
-        par: &Par,
+        new_par: &Par,
     ) -> impl Iterator<Item = BrokenIndexedLinkError> {
         let comp = self
             .comp
-            .invalid_link_error(*par)
+            .invalid_link_error(*new_par)
             .map(BrokenIndexedLinkError::from);
         self.applied_gates
-            .invalid_link_errors(par)
+            .invalid_link_errors(new_par)
             .map(BrokenIndexedLinkError::from)
             .chain(comp)
     }
@@ -3204,8 +3201,8 @@ impl VersionedRootMeta for InnerRootMeta3_0 {
         par: Par,
         _: &NamedSet<'_>,
     ) -> impl Iterator<Item = RemovedLink> {
-        let comp = Compensation3_0::remove_invalid_link(&mut self.comp, par)
-            .then_some(RemovedLink::Comp3_0);
+        let comp =
+            Compensation3_0::remove_invalid_link(&mut self.comp, par).map(|_| RemovedLink::Comp3_0);
         let ag = self.applied_gates.remove_invalid_links(par);
         comp.into_iter().chain(ag)
     }
@@ -3222,15 +3219,14 @@ impl VersionedRootMeta for InnerRootMeta3_0 {
 
     fn meas_has_existing_index_links_with_inner<C>(
         &self,
-        _: Par,
         indices: &C,
     ) -> impl Iterator<Item = AnyExistingIndexLinkError>
     where
         C: HasLink<Inner = MeasIndex>,
     {
-        // don't check specific indices for $COMP since this keyword links
-        // all indices
-        let comp = self.comp.0.as_ref().map(|_| ExistingComp3_0Error.into());
+        // Return unconditional error for $COMP since it refers to all
+        // measurements.
+        let comp = self.comp.0.as_ref().map(|_| ExistingCompError.into());
         let ag = self
             .applied_gates
             .existing_link_errors(indices)
@@ -3292,10 +3288,10 @@ impl VersionedRootMeta for InnerRootMeta3_1 {
 
     fn meas_invalid_indexed_links_inner(
         &self,
-        par: &Par,
+        new_par: &Par,
     ) -> impl Iterator<Item = BrokenIndexedLinkError> {
         self.applied_gates
-            .invalid_link_errors(par)
+            .invalid_link_errors(new_par)
             .map(BrokenIndexedLinkError::from)
     }
 
@@ -3326,7 +3322,6 @@ impl VersionedRootMeta for InnerRootMeta3_1 {
 
     fn meas_has_existing_index_links_with_inner<C>(
         &self,
-        _: Par,
         indices: &C,
     ) -> impl Iterator<Item = AnyExistingIndexLinkError>
     where
@@ -3393,10 +3388,10 @@ impl VersionedRootMeta for InnerRootMeta3_2 {
 
     fn meas_invalid_indexed_links_inner(
         &self,
-        par: &Par,
+        new_par: &Par,
     ) -> impl Iterator<Item = BrokenIndexedLinkError> {
         self.applied_gates
-            .invalid_link_errors(par)
+            .invalid_link_errors(new_par)
             .map(BrokenIndexedLinkError::from)
     }
 
@@ -3436,7 +3431,6 @@ impl VersionedRootMeta for InnerRootMeta3_2 {
 
     fn meas_has_existing_index_links_with_inner<C>(
         &self,
-        _: Par,
         indices: &C,
     ) -> impl Iterator<Item = AnyExistingIndexLinkError>
     where
@@ -3603,7 +3597,6 @@ impl<M: VersionedRootMeta> RootMeta<M> {
 
     fn meas_has_existing_links_with<Cn, Ci>(
         &self,
-        par: Par,
         names: &Cn,
         indices: &Ci,
     ) -> impl Iterator<Item = ExistingLinkError>
@@ -3615,7 +3608,7 @@ impl<M: VersionedRootMeta> RootMeta<M> {
             .meas_has_existing_named_links_with(names)
             .map(ExistingLinkError::from);
         self.specific
-            .meas_has_existing_index_links_with_inner(par, indices)
+            .meas_has_existing_index_links_with_inner(indices)
             .map(ExistingLinkError::from)
             .chain(es)
     }
@@ -3676,11 +3669,6 @@ impl<M: VersionedRootMeta> RootMeta<M> {
     where
         N: MightHave<Shortname>,
     {
-        let n = cur_meas.len();
-        // TODO panic P4
-        assert_eq_msg!(n, new_meas.len(), "current measurement", "new measurements");
-        let ns = cur_meas.all_names_to_remove();
-        let s = &self.specific;
         let named_errs: Vec<_> = if allow_shared_names {
             // If name sharing is allowed, treat this as if keywords that have
             // references ($SPILLOVER, etc) are being added to the new
@@ -3695,17 +3683,20 @@ impl<M: VersionedRootMeta> RootMeta<M> {
             // unset and replaced in two discrete steps, and any existing links
             // will be broken after the unset step. This effectively means we
             // can't have any links.
+            let ns = cur_meas.all_names_to_remove();
             self.meas_has_existing_named_links_with(&ns)
                 .map(SetMeasurementLinkError::from)
                 .collect()
         };
-        let par = n.into();
+        let s = &self.specific;
         let index_errs: Vec<_> = if skip_index_check {
-            s.meas_invalid_indexed_links_inner(&par)
+            let new_par = new_meas.len().into();
+            s.meas_invalid_indexed_links_inner(&new_par)
                 .map(SetMeasurementLinkError::from)
                 .collect()
         } else {
-            s.meas_has_existing_index_links_with_inner(par, &IndicesToRemove(par))
+            let cur_par = cur_meas.len().into();
+            s.meas_has_existing_index_links_with_inner(&IndicesToRemove(cur_par))
                 .map(SetMeasurementLinkError::from)
                 .collect()
         };
@@ -5337,28 +5328,32 @@ where
         Ok(ret)
     }
 
+    /// Check if measurement at name has keywords pointing to it.
+    ///
+    /// This is used when deciding if it is safe to remove a measurement or
+    /// convert it to something that can't have links.
     fn name_has_existing_links(&self, name: &Shortname) -> Result<(), ExistingLinkErrors> {
         if let Some(&index) = self.meas.meta().named_indices().get(name) {
             // NOTE if the meas to be removed is temporal, this name shouldn't
             // trigger a link error because $SPILLOVER, $UNSTAINEDCENTERS, and
             // $TR should never link to a temporal measurement
-            let es = self
-                .rootmeta
-                .meas_has_existing_links_with(self.par(), name, &index);
+            let es = self.rootmeta.meas_has_existing_links_with(name, &index);
             ExistingLinkErrors::try_new(es)
         } else {
             Ok(())
         }
     }
 
+    /// Check if measurement at index has keywords pointing to it.
+    ///
+    /// This is used when deciding if it is safe to remove a measurement or
+    /// convert it to something that can't have links.
     fn index_has_existing_links(&self, index: MeasIndex) -> Result<(), ExistingLinkErrors> {
         // NOTE if the meas to be removed is temporal, this name shouldn't
         // trigger a link error because $SPILLOVER, $UNSTAINEDCENTERS, and
         // $TR should never link to a temporal measurement
         let name = self.meas.meta().indexed_name_map().get(&index).copied();
-        let es = self
-            .rootmeta
-            .meas_has_existing_links_with(self.par(), &name, &index);
+        let es = self.rootmeta.meas_has_existing_links_with(&name, &index);
         ExistingLinkErrors::try_new(es)
     }
 
@@ -5455,10 +5450,9 @@ where
     where
         L: LayoutWidth,
     {
-        let p = self.par();
-        let js = IndicesToRemove(p);
+        let js = IndicesToRemove(self.par());
         let ns = self.meas.meta().all_names_to_remove();
-        let es = self.rootmeta.meas_has_existing_links_with(p, &ns, &js);
+        let es = self.rootmeta.meas_has_existing_links_with(&ns, &js);
         ExistingLinkErrors::try_new(es)?;
         self.meas.clear();
         Ok(())

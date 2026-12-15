@@ -19,7 +19,6 @@ use derive_more::{AsRef, Display, From, FromStr, FromStrError, Into};
 use derive_new::new;
 use itertools::Itertools as _;
 use num_enum::{IntoPrimitive, TryFromPrimitive};
-use num_traits::One as _;
 use regex::Regex;
 use thiserror::Error;
 

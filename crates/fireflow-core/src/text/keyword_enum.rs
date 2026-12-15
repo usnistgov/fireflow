@@ -26,7 +26,6 @@ use derive_more::{Display, From};
 use derive_new::new;
 use derive_where::derive_where;
 use memchr::memchr_iter;
-use num_traits::One as _;
 use thiserror::Error;
 
 use std::fmt::{self, Write as _};

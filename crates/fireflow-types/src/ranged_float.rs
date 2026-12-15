@@ -1,8 +1,7 @@
 use nonempty::{ToDisplayNE, ambassador_impl_ToDisplayNE};
 
 use ambassador::Delegate;
-use derive_more::{Add, Into, Mul};
-use num_derive::{One, Zero};
+use derive_more::Into;
 use thiserror::Error;
 
 use std::{fmt, num::ParseFloatError, str::FromStr};
@@ -22,23 +21,35 @@ use {
 /// A non-negative [`f32`]
 ///
 /// `NaN` and `-inf` are also forbidden.
-// TODO error W26
-#[derive(Clone, Copy, PartialEq, Into, Add, Mul, One, Zero, Debug, Delegate)]
+#[derive(Clone, Copy, PartialEq, Into, Debug, Delegate)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(feature = "python", derive(IntoPyObject, TryFromPyObject))]
-#[mul(forward)]
 #[delegate(ToDisplayNE<'a>, generics = "'a")]
 pub struct NonNegFloat(f32);
 
 /// A positive [`f32`]
 ///
 /// `NaN` and `-inf` are also forbidden.
-#[derive(Clone, Copy, PartialEq, Into, Mul, One, Debug, Delegate)]
+#[derive(Clone, Copy, PartialEq, Into, Debug, Delegate)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(feature = "python", derive(IntoPyObject, TryFromPyObject))]
-#[mul(forward)]
 #[delegate(ToDisplayNE<'a>, generics = "'a")]
 pub struct PositiveFloat(f32);
+
+// Manually implement methods for "one" that already exist in num_traits; the
+// problem with num_traits is that its One trait also requires Mul, which will
+// break the validation of the type (by default) and is not necessary.
+impl PositiveFloat {
+    #[must_use]
+    pub fn one() -> Self {
+        Self::try_from(1.0).unwrap()
+    }
+
+    #[must_use]
+    pub fn is_one(&self) -> bool {
+        self == &Self::one()
+    }
+}
 
 macro_rules! impl_ranged_float {
     ($type:ident, $op:tt, $zero:expr) => {

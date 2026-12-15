@@ -25,7 +25,6 @@ use nonempty::{NEStr, NEString, NEVec};
 use derive_more::{Display, From};
 use derive_new::new;
 use itertools::Itertools as _;
-use num_traits::One as _;
 use thiserror::Error;
 
 use std::fmt;

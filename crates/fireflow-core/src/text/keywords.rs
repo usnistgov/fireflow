@@ -73,7 +73,7 @@ use derive_where::derive_where;
 use hashbrown::HashMap;
 use itertools::Itertools as _;
 use ndarray::Array2;
-use num_traits::{Bounded, One as _, ToPrimitive as _, Zero as _};
+use num_traits::{Bounded, ToPrimitive as _, Zero as _};
 use thiserror::Error;
 
 use std::collections::HashSet;

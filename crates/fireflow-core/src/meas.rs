@@ -65,7 +65,6 @@ use type_families::BifunctorOnce as _;
 
 use derive_more::{AsMut, AsRef, Display, From};
 use derive_new::new;
-use num_traits::One as _;
 use regex::Regex;
 use thiserror::Error;
 

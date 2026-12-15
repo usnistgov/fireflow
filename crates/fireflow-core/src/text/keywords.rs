@@ -57,8 +57,8 @@ use fireflow_types::textdelim::{DelimCollisionError, HasDelim, TEXTDelim};
 use nonempty::{
     DisplayableNE as _, IntoIteratorExt as _, IntoNonEmptyIterator as _, NEAlt, NEConcat,
     NEConcat3, NEConcat5, NEDelim, NEMap, NESlice, NEStr, NEString, NEVec, NonEmptyArrayExt as _,
-    NonEmptyIterator as _, NonEmptyStringError, ToDisplayNE, ToNE, ambassador_impl_ToDisplayNE,
-    ne_str, once,
+    NonEmptyIterator, NonEmptyStringError, ToDisplayNE, ToNE, ambassador_impl_ToDisplayNE, ne_str,
+    once,
 };
 
 use type_families::{BifunctorOnce, impl_functor, impl_kind1};
@@ -1499,8 +1499,11 @@ impl Compensation2_0 {
         })
     }
 
-    pub fn non_zero_keywords(&self) -> impl Iterator<Item = DfcKeyword> {
-        self.all_keywords().filter(|k| !k.value.0.is_zero())
+    pub fn non_zero_keywords(&self) -> impl NonEmptyIterator<Item = DfcKeyword> {
+        self.all_keywords()
+            .filter(|k| !k.value.0.is_zero())
+            .try_into_nonempty_iter()
+            .expect("matrix should have at least one non-zero value")
     }
 
     pub(crate) fn invalid_link_errors(
@@ -1559,7 +1562,7 @@ impl Compensation2_0 {
 
     pub(crate) fn existing_links(
         &self,
-    ) -> impl Iterator<Item = ExistingIndexedLinkError<Dfc, MeasIndex>> {
+    ) -> impl NonEmptyIterator<Item = ExistingIndexedLinkError<Dfc, MeasIndex>> {
         self.non_zero_keywords().map(|kw| {
             let xs = [kw.col, kw.row].into_nonempty_vec();
             ExistingIndexedLinkError::new(DollarKey::new_i2(kw.col, kw.row), xs)

@@ -3133,6 +3133,7 @@ impl VersionedRootMeta for InnerRootMeta2_0 {
         // all indices
         self.comp.as_ref().into_iter().flat_map(|comp| {
             comp.existing_links()
+                .into_iter()
                 .map(AnyExistingIndexLinkError::Comp2_0)
         })
     }

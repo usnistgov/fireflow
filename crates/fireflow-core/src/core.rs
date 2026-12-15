@@ -100,9 +100,9 @@ use crate::text::named_vec::{
 use crate::text::optional::{Identity, MightHave, Nothing};
 use crate::text::relational::{
     AnyExistingIndexLinkError, AnyExistingNamedLinkError, BrokenIndexedLinkError,
-    BrokenNamedLinkError, BrokenOrDependentLinkError, BrokenRegionLinkError,
-    ExistingIndexedLinkError, ExistingLinkError, ExistingLinkErrors, HasLink, IndicesToRemove,
-    KeyToNameLinkError, RemovedLink,
+    BrokenNamedLinkError, BrokenOrDependentLinkError, BrokenRegionLinkError, ExistingComp3_0Error,
+    ExistingLinkError, ExistingLinkErrors, HasLink, IndicesToRemove, KeyToNameLinkError,
+    RemovedLink,
 };
 use crate::text::spillover::{NESpillover, Spillover, SpilloverDiagnostics};
 use crate::text::timestamps::{
@@ -139,7 +139,7 @@ use fireflow_types::offset::{
 use fireflow_types::segment::{AnalysisSegmentId, DataSegmentId};
 use fireflow_types::textdelim::TEXTDelim;
 use fireflow_types::timepattern::TimePattern;
-use nonempty::{IntoIteratorExt as _, NESlice, NEStr, NEString, NEVec, NonEmptyIterator as _};
+use nonempty::{NESlice, NEStr, NEString, NEVec};
 
 use type_families::{BifunctorOnce as _, Functor as _, FunctorOnce as _, Pointed};
 
@@ -171,7 +171,7 @@ use {
     crate::text::keywords as kws,
     fireflow_types::keys::raw_std::{BlankKeyword as _, MeasKeyId},
     ndarray::Array2,
-    nonempty::ne_str,
+    nonempty::{IntoIteratorExt as _, ne_str},
     serde::Serialize,
     std::string::ToString as _,
 };
@@ -3223,7 +3223,7 @@ impl VersionedRootMeta for InnerRootMeta3_0 {
 
     fn meas_has_existing_index_links_with_inner<C>(
         &self,
-        par: Par,
+        _: Par,
         indices: &C,
     ) -> impl Iterator<Item = AnyExistingIndexLinkError>
     where
@@ -3231,14 +3231,7 @@ impl VersionedRootMeta for InnerRootMeta3_0 {
     {
         // don't check specific indices for $COMP since this keyword links
         // all indices
-        let k = DollarKey::<Compensation3_0>::default();
-        let comp = self.comp.0.as_ref().and_then(|_| {
-            (0..par.0)
-                .map(MeasIndex::from)
-                .try_into_nonempty_iter()
-                .map(|js| ExistingIndexedLinkError::new(k, js.collect()))
-                .map(AnyExistingIndexLinkError::from)
-        });
+        let comp = self.comp.0.as_ref().map(|_| ExistingComp3_0Error.into());
         let ag = self
             .applied_gates
             .existing_link_errors(indices)

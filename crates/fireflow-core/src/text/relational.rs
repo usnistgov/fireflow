@@ -146,11 +146,19 @@ pub enum AnyExistingNamedLinkError {
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum AnyExistingIndexLinkError {
     Comp2_0(ExistingIndexedLinkError<Dfc, MeasIndex>),
-    // TODO this only tracks $PAR so we don't need to explicitly mention each index.
-    Comp3_0(ExistingIndexedLinkError<Compensation3_0, MeasIndex>),
+    Comp3_0(ExistingComp3_0Error),
     Region3_0(ExistingIndexedLinkError<RegionGateIndex<MeasOrGateIndex>, MeasIndex>),
     Region3_2(ExistingIndexedLinkError<RegionGateIndex<PrefixedMeasIndex>, MeasIndex>),
 }
+
+#[derive(Error, Clone, Debug, PartialEq)]
+#[error(
+    "{} exists and must be dropped since it refers to all measurements",
+    RootKey::Comp.as_ne_str()
+)]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(feature = "python", pyerr(py::RelationalError))]
+pub struct ExistingComp3_0Error;
 
 /// Error when a named reference would be broken if a measurement is dropped
 #[derive(Error, new)]

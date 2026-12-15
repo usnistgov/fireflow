@@ -1,6 +1,6 @@
 use super::{NESpillover, Spillover, SpilloverNonUniqueError};
 
-use crate::types::overlap_matrix::{NewSquareOverlapMatrixError, SpectralOverlapMatrix};
+use crate::types::overlap_matrix::{NewNonZeroOverlapMatrixError, SpectralOverlapMatrix};
 use crate::{text::relational::KeyToIndexLinkError, types::shortname::Shortname};
 
 use fireflow_types::config::{ConfigFlag as _, TrimIntraValueWhitespace};
@@ -69,7 +69,7 @@ pub enum ParseSpilloverError {
     #[error("Could not compute n*n: {0}")]
     Overflow(OverflowMulIntegerError<usize>),
     #[error("{0}")]
-    Matrix(NewSquareOverlapMatrixError),
+    Matrix(NewNonZeroOverlapMatrixError),
 }
 
 impl<'a> StrSpillover<'a> {

@@ -3121,8 +3121,6 @@ impl VersionedRootMeta for InnerRootMeta2_0 {
         empty()
     }
 
-    // TODO panic P5: includes meas_has_existing_index_links_with_inner,
-    // rename_meas_links_inner, insert_meas_index_inner, remove_meas_index_inner
     fn meas_has_existing_index_links_with_inner<C>(
         &self,
         _: Par,

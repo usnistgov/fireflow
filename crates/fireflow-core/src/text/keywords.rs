@@ -29,7 +29,7 @@ use crate::types::ascii_uint::UintZeroPad20;
 use crate::types::bitmask::BitmaskValue;
 use crate::types::compensation::Compensation;
 use crate::types::finite_float::{DecimalToFloatError, FiniteFloat};
-use crate::types::overlap_matrix::NewSquareOverlapMatrixError;
+use crate::types::overlap_matrix::{NewNonZeroOverlapMatrixError, NewSquareOverlapMatrixError};
 use crate::types::read_state::{HeaderReader, HeaderReaderWithDatasetLenError, TEXTReader};
 use crate::types::shortname::{NoCommaNEString, Shortname};
 use crate::types::unaligned::{U24, U40, U48, U56};
@@ -1464,7 +1464,10 @@ impl Compensation2_0 {
             }
             // Use restricted try_new method here since we know that the matrix
             // is already a square.
-            Compensation::try_new_square(matrix)
+            //
+            // NOTE: use method that doesn't throw error for all zero matrices
+            // since this condition was filtered out above.
+            Compensation::try_new_square_nonzero(matrix)
                 .map(|x| Some(Self(x)))
                 .map_err(|(e, m)| {
                     // Return non-zero keywords to non-standard list on failure
@@ -1638,8 +1641,7 @@ impl FromStrDelim for NECompensation3_0 {
             if let Some(remainder) = NonZeroUsize::new(iter.by_ref().count()) {
                 Err(ParseCompError::Extra(remainder, n))
             } else if let Ok(matrix) = Array2::from_shape_vec((n, n), values) {
-                // Use restricted try_new method since we know the matrix is
-                // already square
+                // We can safely assume the matrix is square here
                 Ok(Compensation::try_new_square(matrix)
                     .map(Self)
                     .map_err(|(e, _)| e)?)
@@ -1694,7 +1696,7 @@ pub enum ParseCompError {
     #[error("Float could not be parsed")]
     BadFloat,
     #[error("{0}")]
-    New(#[from] NewSquareOverlapMatrixError),
+    New(#[from] NewNonZeroOverlapMatrixError),
 }
 
 /// The value of the $UNICODE key (3.0 only)
@@ -4904,8 +4906,8 @@ mod tests {
     #[test]
     fn str_compensation() {
         let conf = EvaledReadStdKeywordsConfig::default();
-        assert_from_to_str_with::<NECompensation3_0>(ne_str!("2,0,0,0,0"), (), &conf);
-        assert_from_to_str_with::<NECompensation3_0>(ne_str!("3,0,0,0,0,0,0,0,0,0"), (), &conf);
+        assert_from_to_str_with::<NECompensation3_0>(ne_str!("2,0,1,0,0"), (), &conf);
+        assert_from_to_str_with::<NECompensation3_0>(ne_str!("3,0,1,0,0,0,0,0,0,0"), (), &conf);
         assert_from_to_str_with::<NECompensation3_0>(ne_str!("2,1.1,1,0,-1.5"), (), &conf);
     }
 
@@ -4922,8 +4924,10 @@ mod tests {
     fn str_compensation_too_small() {
         let conf = EvaledReadStdKeywordsConfig::default();
         assert_eq!(
-            NECompensation3_0::from_str_with(ne_str!("1,0"), (), &conf),
-            Err(ParseCompError::New(NewSquareOverlapMatrixError::TooSmall))
+            NECompensation3_0::from_str_with(ne_str!("1,1"), (), &conf),
+            Err(ParseCompError::New(
+                NewNonZeroOverlapMatrixError::NonSquare(NewSquareOverlapMatrixError::TooSmall)
+            ))
         );
     }
 
@@ -4959,14 +4963,14 @@ mod tests {
 
     #[test]
     fn str_compensation_commas() {
-        let v = ne_str!("2, 0, 0, 0, 0");
+        let v = ne_str!("2, 0, 1, 0, 0");
         let mut conf = EvaledReadStdKeywordsConfig::default();
         assert_eq!(
             NECompensation3_0::from_str_with(v, (), &conf),
             Err(ParseCompError::BadFloat)
         );
         conf.trim_intra_value_whitespace = true.into();
-        assert_from_to_str_almost_with::<NECompensation3_0>(v, "2,0,0,0,0", (), &conf);
+        assert_from_to_str_almost_with::<NECompensation3_0>(v, "2,0,1,0,0", (), &conf);
     }
 
     #[test]

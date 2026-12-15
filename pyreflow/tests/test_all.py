@@ -5768,9 +5768,9 @@ class TestConfig:
     @pytest.mark.parametrize(
         "p1n, p2n, spillover, named_error, indexed_error",
         [
-            ("x", "y", "2,x,y,0,0,0,0", False, True),
-            ("x", "y", "2,1,2,0,0,0,0", True, False),
-            ("1", "2", "2,1,2,0,0,0,0", False, False),
+            ("x", "y", "2,x,y,1,0,0,1", False, True),
+            ("x", "y", "2,1,2,1,0,0,1", True, False),
+            ("1", "2", "2,1,2,1,0,0,1", False, False),
         ],
     )
     def test_spillover_meas_mode(

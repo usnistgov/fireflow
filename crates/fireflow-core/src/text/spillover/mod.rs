@@ -9,7 +9,7 @@ use crate::text::named_vec::{NameMapping, NamedSet};
 use crate::text::relational::{
     ExistingNamedLinkError, HasLink, KeyToNameLinkError, RemovedNamedLink,
 };
-use crate::types::overlap_matrix::{NewSquareOverlapMatrixError, SpectralOverlapMatrix};
+use crate::types::overlap_matrix::{NewNonZeroOverlapMatrixError, SpectralOverlapMatrix};
 use crate::types::shortname::Shortname;
 use crate::types::unique_vec::UniqueVec;
 
@@ -78,7 +78,7 @@ pub struct NESpillover {
 pub enum NewSpilloverError {
     Dimensions(SpilloverDimensionsError),
     NonUnique(SpilloverNonUniqueError),
-    Matrix(NewSquareOverlapMatrixError),
+    Matrix(NewNonZeroOverlapMatrixError),
 }
 
 /// Error when spillover dimensions are incorrect.
@@ -286,8 +286,8 @@ impl FromStrWith for Spillover {
 mod tests {
     use super::*;
 
-    use crate::test::*;
     use crate::text::spillover::str_spillover::MalformedIndexError;
+    use crate::{test::*, types::overlap_matrix::NewSquareOverlapMatrixError};
 
     use nonempty::{DisplayableNE as _, NonEmptyStringError, ne_str};
 
@@ -309,8 +309,8 @@ mod tests {
             &"X".parse::<Shortname>().unwrap(),
             &"Y".parse::<Shortname>().unwrap(),
         ];
-        let v0 = ne_str!("2,X,Y,0,0,0,0");
-        let v1 = ne_str!("3,X,Y,Z,0,0,0,0,0,0,0,0,0");
+        let v0 = ne_str!("2,X,Y,0,1,0,0");
+        let v1 = ne_str!("3,X,Y,Z,0,0,1,0,0,0,0,0,0");
         let v2 = ne_str!("2,X,Y,1.1,1,0,-1.5");
         assert_from_to_str_with::<NESpillover>(v0, &ns, &conf);
         assert_from_to_str_with::<NESpillover>(v1, &ns, &conf);
@@ -327,10 +327,10 @@ mod tests {
             &"X".parse::<Shortname>().unwrap(),
             &"Y".parse::<Shortname>().unwrap(),
         ];
-        let v = ne_str!("2,1,2,0,0,0,0");
+        let v = ne_str!("2,1,2,0,1,0,0");
         let res = NESpillover::from_str_with(v, &ns, &conf);
         let spill = res.unwrap().inner.as_string();
-        assert_eq!(spill.as_str(), "2,X,Y,0,0,0,0");
+        assert_eq!(spill.as_str(), "2,X,Y,0,1,0,0");
     }
 
     #[test]
@@ -345,7 +345,7 @@ mod tests {
         ];
         // these numbers should parse as the same thing even though they are
         // different strings
-        let v = ne_str!("2,1,01,0,0,0,0");
+        let v = ne_str!("2,1,01,0,1,0,0");
         assert_eq!(
             NESpillover::from_str_with(v, &ns, &conf),
             Err(ParseNESpilloverError::Indexed(
@@ -364,10 +364,10 @@ mod tests {
             &"X".parse::<Shortname>().unwrap(),
             &"Y".parse::<Shortname>().unwrap(),
         ];
-        let v = ne_str!("2,1,2,0,0,0,0");
+        let v = ne_str!("2,1,2,0,1,0,0");
         let res = NESpillover::from_str_with(v, &ns, &conf);
         let spill = res.unwrap().inner.as_string();
-        assert_eq!(spill.as_str(), "2,X,Y,0,0,0,0");
+        assert_eq!(spill.as_str(), "2,X,Y,0,1,0,0");
     }
 
     #[test]
@@ -380,7 +380,7 @@ mod tests {
             &"X".parse::<Shortname>().unwrap(),
             &"Y".parse::<Shortname>().unwrap(),
         ];
-        let v = ne_str!("2,X,Y,0,0,0,0");
+        let v = ne_str!("2,X,Y,0,1,0,0");
         assert_from_to_str_with::<NESpillover>(v, &ns, &conf);
     }
 
@@ -394,10 +394,10 @@ mod tests {
             &"X".parse::<Shortname>().unwrap(),
             &"Y".parse::<Shortname>().unwrap(),
         ];
-        let v = ne_str!("2, X,  Y , 0, 0,    0, 0");
+        let v = ne_str!("2, X,  Y , 0, 1,    0, 0");
         let res = NESpillover::from_str_with(v, &ns, &conf);
         let spill = res.unwrap().inner.as_string();
-        assert_eq!(spill.as_str(), "2,X,Y,0,0,0,0");
+        assert_eq!(spill.as_str(), "2,X,Y,0,1,0,0");
     }
 
     #[test]
@@ -410,12 +410,7 @@ mod tests {
             &"X".parse::<Shortname>().unwrap(),
             &"Y".parse::<Shortname>().unwrap(),
         ];
-        let v = ne_str!("2,one,2,0,0,0,0");
-        // let res = Spillover::from_str_with(v, &ns, &conf);
-        // let spill = res.unwrap().native.as_string();
-        // assert_eq!(spill.as_str(), "2,X,Y,0,0,0,0");
-
-        // let v = ne_str!("3,Y,Y,Z,0,0,0,0,0,0,0,0,0");
+        let v = ne_str!("2,one,2,0,3.0,0,1.0");
         assert_matches!(
             NESpillover::from_str_with(v, &ns, &conf),
             Err(ParseNESpilloverError::Indexed(
@@ -434,7 +429,7 @@ mod tests {
             &"X".parse::<Shortname>().unwrap(),
             &"Y".parse::<Shortname>().unwrap(),
         ];
-        let v = ne_str!("2,3,2,0,0,0,0");
+        let v = ne_str!("2,3,2,0,4.0,0,3.0");
         assert_matches!(
             NESpillover::from_str_with(v, &ns, &conf),
             Err(ParseNESpilloverError::Indexed(
@@ -450,7 +445,7 @@ mod tests {
             &"Khn".parse::<Shortname>().unwrap(),
             &"Klek".parse::<Shortname>().unwrap(),
         ];
-        let v = ne_str!("3,Khn,,Klek,0,0,0,0,0,0,0,0,0");
+        let v = ne_str!("3,Khn,,Klek,0,1.0,0,0,0,0,0,0,3.0");
         assert_eq!(
             NESpillover::from_str_with(v, &ns, &conf),
             Err(ParseNESpilloverError::Named(
@@ -466,7 +461,7 @@ mod tests {
             &"X".parse::<Shortname>().unwrap(),
             &"Y".parse::<Shortname>().unwrap(),
         ];
-        let v = ne_str!("3,Y,Y,Z,0,0,0,0,0,0,0,0,0");
+        let v = ne_str!("3,Y,Y,Z,1.0,0,0,0,2.0,0,0,0,0");
         assert_eq!(
             NESpillover::from_str_with(v, &ns, &conf),
             Err(ParseNESpilloverError::Named(
@@ -479,11 +474,11 @@ mod tests {
     fn spillover_toosmall() {
         let conf = EvaledReadStdKeywordsConfig::default();
         let ns = [&"potato".parse::<Shortname>().unwrap()];
-        let v = ne_str!("1,potato,0");
+        let v = ne_str!("1,potato,1.0");
         assert_eq!(
             NESpillover::from_str_with(v, &ns, &conf),
             Err(ParseNESpilloverError::Parse(ParseSpilloverError::Matrix(
-                NewSquareOverlapMatrixError::TooSmall
+                NewNonZeroOverlapMatrixError::NonSquare(NewSquareOverlapMatrixError::TooSmall)
             )))
         );
     }
@@ -495,11 +490,11 @@ mod tests {
             &"X".parse::<Shortname>().unwrap(),
             &"Y".parse::<Shortname>().unwrap(),
         ];
-        let v = ne_str!("2,X,Y,0,0,0,NaN");
+        let v = ne_str!("2,X,Y,1.0,2.0,3.0,NaN");
         assert_eq!(
             NESpillover::from_str_with(v, &ns, &conf),
             Err(ParseNESpilloverError::Parse(ParseSpilloverError::Matrix(
-                NewSquareOverlapMatrixError::NotFinite
+                NewNonZeroOverlapMatrixError::NonSquare(NewSquareOverlapMatrixError::NotFinite)
             )))
         );
     }
@@ -527,7 +522,7 @@ mod tests {
             &"moody".parse::<Shortname>().unwrap(),
             &"padfoot".parse::<Shortname>().unwrap(),
         ];
-        let v = ne_str!("2,moody,padfoot,0,0,0");
+        let v = ne_str!("2,moody,padfoot,1.0,1.0,1.0");
         assert_eq!(
             NESpillover::from_str_with(v, &ns, &conf),
             Err(ParseNESpilloverError::Parse(
@@ -601,7 +596,7 @@ mod tests {
             "X".parse::<Shortname>().unwrap(),
             "Y".parse::<Shortname>().unwrap(),
         ];
-        let matrix = Array2::from_shape_vec((2, 3), vec![0.0; 6]).unwrap();
+        let matrix = Array2::from_shape_vec((2, 3), vec![1.0; 6]).unwrap();
         assert_eq!(
             NESpillover::try_new(ns, matrix),
             Err(NewSpilloverError::Dimensions(
@@ -617,7 +612,7 @@ mod tests {
             "Y".parse::<Shortname>().unwrap(),
             "Z".parse::<Shortname>().unwrap(),
         ];
-        let matrix = Array2::from_shape_vec((2, 2), vec![0.0; 4]).unwrap();
+        let matrix = Array2::from_shape_vec((2, 2), vec![1.0; 4]).unwrap();
         assert_eq!(
             NESpillover::try_new(ns, matrix),
             Err(NewSpilloverError::Dimensions(

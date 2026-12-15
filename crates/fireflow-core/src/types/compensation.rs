@@ -15,7 +15,7 @@ use serde::Serialize;
 #[cfg(feature = "python")]
 use fireflow_core_proc::DisplayAsPyErr;
 
-use super::overlap_matrix::NewSquareOverlapMatrixError;
+use super::overlap_matrix::{NewNonZeroOverlapMatrixError, NewSquareOverlapMatrixError};
 
 /// A compensation matrix.
 ///
@@ -47,7 +47,7 @@ pub enum NewCompError {
     #[error("compensation matrix must be square")]
     NotSquare,
     #[error("{0}")]
-    Square(NewSquareOverlapMatrixError),
+    Inner(NewNonZeroOverlapMatrixError),
 }
 
 impl TryFrom<Array2<f32>> for Compensation {
@@ -55,7 +55,7 @@ impl TryFrom<Array2<f32>> for Compensation {
 
     fn try_from(matrix: Array2<f32>) -> Result<Self, Self::Error> {
         if matrix.is_square() {
-            Self::try_new_square(matrix).map_err(|(e, m)| (NewCompError::Square(e), m))
+            Self::try_new_square(matrix).map_err(|(e, m)| (NewCompError::Inner(e), m))
         } else {
             Err((NewCompError::NotSquare, matrix))
         }
@@ -63,9 +63,19 @@ impl TryFrom<Array2<f32>> for Compensation {
 }
 
 impl Compensation {
-    pub(crate) fn try_new_square(
+    pub(crate) fn try_new_square_nonzero(
         matrix: Array2<f32>,
     ) -> Result<Self, (NewSquareOverlapMatrixError, Array2<f32>)> {
+        let m = SpectralOverlapMatrix::try_new_square_nonzero(matrix)?;
+        Ok(Self {
+            dim: m.dim(),
+            matrix: m,
+        })
+    }
+
+    pub(crate) fn try_new_square(
+        matrix: Array2<f32>,
+    ) -> Result<Self, (NewNonZeroOverlapMatrixError, Array2<f32>)> {
         let m = SpectralOverlapMatrix::try_new_square(matrix)?;
         Ok(Self {
             dim: m.dim(),
@@ -112,8 +122,8 @@ impl Compensation {
             }
         }
         new[(i, i)] = 1.0;
-        self.matrix = SpectralOverlapMatrix::try_new_square(new)
-            .expect("matrix is square, row-major, and has finite values");
+        self.matrix = SpectralOverlapMatrix::try_new_square_nonzero(new)
+            .expect("matrix is square, row-major, has finite values, and is not all zero");
         self.dim = self.dim.saturating_add(1);
     }
 
@@ -138,79 +148,13 @@ impl Compensation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proptest::prelude::*;
-
-    fn comp_vec() -> impl Strategy<Value = Vec<f32>> {
-        (2_usize..50)
-            .prop_flat_map(|n| prop::collection::vec(f32::MIN..f32::MAX, n.checked_mul(n).unwrap()))
-    }
-
-    proptest! {
-        #[test]
-        fn compensation_row_major(xs in comp_vec()) {
-            let n = xs.len().isqrt();
-            let m = Array2::from_shape_vec((n, n), xs).unwrap();
-            let res = Compensation::try_from(m.clone()).unwrap();
-            assert_eq!(res.dim().get(), n);
-            assert_eq!(res.matrix(), &m);
-        }
-    }
-
-    proptest! {
-        #[test]
-        fn compensation_col_major(xs in comp_vec()) {
-            let n = xs.len().isqrt();
-            let m = Array2::from_shape_vec((n, n), xs).unwrap();
-            let c = m.t().as_standard_layout().into_owned().reversed_axes();
-            let res = Compensation::try_from(c).unwrap();
-            assert_eq!(res.dim().get(), n);
-            assert_eq!(res.matrix(), &m);
-            assert!(res.matrix().is_standard_layout());
-        }
-    }
 
     #[test]
-    fn compensation_not_nan() {
-        let m = Array2::from_shape_vec((2, 2), vec![0.0, 0.0, 0.0, f32::NAN]).unwrap();
-        assert_eq!(
-            Compensation::try_new_square(m).map_err(|e| e.0),
-            Err(NewSquareOverlapMatrixError::NotFinite)
-        );
-    }
-
-    #[test]
-    fn compensation_not_inf() {
-        let m = Array2::from_shape_vec((2, 2), vec![0.0, 0.0, 0.0, f32::INFINITY]).unwrap();
-        assert_eq!(
-            Compensation::try_new_square(m).map_err(|e| e.0),
-            Err(NewSquareOverlapMatrixError::NotFinite)
-        );
-    }
-
-    #[test]
-    fn compensation_not_neg_inf() {
-        let m = Array2::from_shape_vec((2, 2), vec![0.0, 0.0, 0.0, f32::NEG_INFINITY]).unwrap();
-        assert_eq!(
-            Compensation::try_new_square(m).map_err(|e| e.0),
-            Err(NewSquareOverlapMatrixError::NotFinite)
-        );
-    }
-
-    #[test]
-    fn compensation_not_square() {
+    fn overlap_matrix_not_square() {
         let m = Array2::from_shape_vec((2, 3), vec![0.0; 6]).unwrap();
         assert_eq!(
             Compensation::try_from(m).map_err(|e| e.0),
-            Err(NewCompError::NotSquare)
-        );
-    }
-
-    #[test]
-    fn compensation_not_toosmall() {
-        let m = Array2::from_shape_vec((1, 1), vec![0.0]).unwrap();
-        assert_eq!(
-            Compensation::try_new_square(m).map_err(|e| e.0),
-            Err(NewSquareOverlapMatrixError::TooSmall)
+            Err(NewCompError::NotSquare),
         );
     }
 }

@@ -43,7 +43,7 @@ use fireflow_types::config::ProcessOptionalFailure;
 use fireflow_types::index::{MeasIndex, RegionIndex};
 use fireflow_types::keys::StdKey;
 use fireflow_types::keys::nonstd::DollarWrap;
-use fireflow_types::keys::raw_std::{DfcKey, IndexedKey, RegionKeyId, ToStd as _};
+use fireflow_types::keys::raw_std::{DfcKey, IndexedKey, RegionKeyId, RootKey, ToStd as _};
 use nonempty::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 
 use derive_more::{AsRef, Display, From};
@@ -146,6 +146,7 @@ pub enum AnyExistingNamedLinkError {
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum AnyExistingIndexLinkError {
     Comp2_0(ExistingIndexedLinkError<Dfc, MeasIndex>),
+    // TODO this only tracks $PAR so we don't need to explicitly mention each index.
     Comp3_0(ExistingIndexedLinkError<Compensation3_0, MeasIndex>),
     Region3_0(ExistingIndexedLinkError<RegionGateIndex<MeasOrGateIndex>, MeasIndex>),
     Region3_2(ExistingIndexedLinkError<RegionGateIndex<PrefixedMeasIndex>, MeasIndex>),
@@ -198,7 +199,11 @@ pub enum RemovedLink {
     GatingRegion(RemovedGateLink),
     Gating(NEVec<RegionIndex>),
     Comp2_0(NEVec<RemovedComp2_0Cell>),
-    Comp3_0(RemovedIndexLink<Compensation3_0>),
+    // $COMP in 3.0 is unique because while it "links" to indices, its validity
+    // is entirely determined based on if its dimensions match $PAR. Therefore
+    // we don't need to track all the individual links that "break" when $PAR
+    // does not match.
+    Comp3_0,
     Spillover(RemovedNamedLink<Spillover>),
     UnstainedCenters(RemovedNamedLink<UnstainedCenters>),
     Trigger(RemovedNamedLink<Trigger>),
@@ -261,7 +266,7 @@ pub enum BrokenOrDependentLinkError {
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum BrokenIndexedLinkError {
     Comp2_0(KeyToIndexLinkError<Dfc>),
-    Comp3_0(KeyToIndexLinkError<Compensation3_0>),
+    Comp3_0(Comp3_0LinkError),
     Region(BrokenRegionLinkError),
 }
 
@@ -288,6 +293,15 @@ pub enum NamedLinkError_<T, I> {
 }
 
 pub type KeyToNameLinkError<T> = NamedLinkError_<T, <T as ValueToStdKey>::Index>;
+
+#[derive(From, Error, Clone, Debug, PartialEq)]
+#[error(
+    "{} dimensions do not match {}.",
+    RootKey::Comp.as_ne_str(),
+    RootKey::Par.as_ne_str()
+)]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr), pyerr(py::RelationalError))]
+pub struct Comp3_0LinkError;
 
 /// Error when key which references a non-existent measurement $PnN
 #[derive(Display, Error, new)]
@@ -409,7 +423,7 @@ impl RemovedLink {
                     kws.set_failure_flag(&DollarWrap(k.key.into()), flag);
                 }
             }
-            Self::Comp3_0(_) => go::<Compensation3_0>(kws, flag),
+            Self::Comp3_0 => go::<Compensation3_0>(kws, flag),
             Self::Spillover(_) => go::<Spillover>(kws, flag),
             Self::UnstainedCenters(_) => go::<UnstainedCenters>(kws, flag),
             Self::Trigger(_) => go::<Trigger>(kws, flag),
@@ -446,7 +460,7 @@ impl RemovedLink {
                     es.push(BrokenIndexedLinkError::from(x.as_error()).into());
                 }
             }
-            Self::Comp3_0(x) => es.push(BrokenIndexedLinkError::from(x.into_error()).into()),
+            Self::Comp3_0 => es.push(BrokenIndexedLinkError::from(Comp3_0LinkError).into()),
             Self::Spillover(x) => go_named!(es, x),
             Self::UnstainedCenters(x) => go_named!(es, x),
             Self::Trigger(x) => go_named!(es, x),
@@ -503,14 +517,14 @@ impl<T: ValueToStdKey> RemovedNamedLink<T> {
     }
 }
 
-impl<T: ValueToStdKey> RemovedIndexLink<T> {
-    fn into_error(self) -> KeyToIndexLinkError<T>
-    where
-        T: ValueToStdKey<Index = ()>,
-    {
-        KeyToIndexLinkError::new_i0(self.indices)
-    }
-}
+// impl<T: ValueToStdKey> RemovedIndexLink<T> {
+//     fn into_error(self) -> KeyToIndexLinkError<T>
+//     where
+//         T: ValueToStdKey<Index = ()>,
+//     {
+//         KeyToIndexLinkError::new_i0(self.indices)
+//     }
+// }
 
 impl RemovedGateLink {
     fn into_errors(self) -> impl Iterator<Item = BrokenOrDependentLinkError>

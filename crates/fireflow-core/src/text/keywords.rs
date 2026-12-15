@@ -17,10 +17,9 @@ use crate::text::lookup::{
 };
 use crate::text::named_vec::{NameMapping, NamedSet, NamedSetMembership};
 use crate::text::optional::OptionalZST;
-use crate::text::relational::HasLink;
 use crate::text::relational::{
-    Comp2_0Missing, ExistingIndexedLinkError, ExistingNamedLinkError, KeyToIndexLinkError,
-    KeyToNameLinkError, LinkName, OpticalNamedLinkError, RemovedComp2_0Cell, RemovedIndexLink,
+    Comp2_0Missing, Comp3_0LinkError, ExistingIndexedLinkError, ExistingNamedLinkError, HasLink,
+    KeyToIndexLinkError, KeyToNameLinkError, LinkName, OpticalNamedLinkError, RemovedComp2_0Cell,
     RemovedLink, RemovedNamedLink, TemporalNamedLinkError,
 };
 use crate::text::spillover::Spillover;
@@ -1654,29 +1653,30 @@ impl FromStrDelim for NECompensation3_0 {
 }
 
 impl Compensation3_0 {
-    // TODO panic P6
-    pub(crate) fn invalid_link_errors(&self, par: Par) -> Option<KeyToIndexLinkError<Self>> {
+    /// Return error if $COMP is not the same size as $PAR.
+    ///
+    /// Unlike 2.0, the compensation matrix in 3.0 maps to one keyword. Here the
+    /// test is simple because we can drop the entire matrix as one unit. 2.0 is
+    /// weird because the compensation matrix is actually a composite of
+    /// $DFCmTOn keywords.
+    pub(crate) fn invalid_link_error(&self, par: Par) -> Option<Comp3_0LinkError> {
         if let Some(c) = self.0.as_ref() {
-            let m: &Array2<_> = c.as_ref();
-            (par.0..m.nrows())
-                .map(MeasIndex::from)
-                .try_into_nonempty_iter()
-                .map(|js| KeyToIndexLinkError::new_i0(js.collect()))
+            (c.0.dim().get() != par.0).then_some(Comp3_0LinkError)
         } else {
             None
         }
     }
 
-    pub(crate) fn remove_invalid_link(&mut self, par: Par) -> Option<RemovedIndexLink<Self>> {
-        let go = |c: &NECompensation3_0| {
-            let m: &Array2<_> = c.as_ref();
-            NEVec::try_from_vec((par.0..m.nrows()).map(MeasIndex::from).collect())
-        };
-        let ln = self.0.as_ref().and_then(go);
-        ln.map(|x| {
-            let _ = take(self);
-            RemovedIndexLink::new(x)
-        })
+    /// If $COMP mismatches $PAR, remove it and return `true`, otherwise `false`.
+    pub(crate) fn remove_invalid_link(&mut self, par: Par) -> bool {
+        if let Some(c) = self.0.as_ref()
+            && c.0.dim().get() != par.0
+        {
+            *self = Self::default();
+            true
+        } else {
+            false
+        }
     }
 }
 

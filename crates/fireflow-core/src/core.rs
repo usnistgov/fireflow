@@ -3192,7 +3192,7 @@ impl VersionedRootMeta for InnerRootMeta3_0 {
     ) -> impl Iterator<Item = BrokenIndexedLinkError> {
         let comp = self
             .comp
-            .invalid_link_errors(*par)
+            .invalid_link_error(*par)
             .map(BrokenIndexedLinkError::from);
         self.applied_gates
             .invalid_link_errors(par)
@@ -3205,7 +3205,8 @@ impl VersionedRootMeta for InnerRootMeta3_0 {
         par: Par,
         _: &NamedSet<'_>,
     ) -> impl Iterator<Item = RemovedLink> {
-        let comp = Compensation3_0::remove_invalid_link(&mut self.comp, par).map(RemovedLink::from);
+        let comp = Compensation3_0::remove_invalid_link(&mut self.comp, par)
+            .then_some(RemovedLink::Comp3_0);
         let ag = self.applied_gates.remove_invalid_links(par);
         comp.into_iter().chain(ag)
     }

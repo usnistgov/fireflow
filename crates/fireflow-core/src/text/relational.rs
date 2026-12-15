@@ -193,7 +193,7 @@ pub type ExistingIndexedLinkError<T, J> =
 //
 
 /// A relational keyword that has been removed due having a broken reference.
-#[derive(From)]
+#[derive(From, Debug, PartialEq)]
 pub enum RemovedLink {
     GatingRegion(RemovedGateLink),
     Gating(NEVec<RegionIndex>),
@@ -205,13 +205,14 @@ pub enum RemovedLink {
 }
 
 /// An invalid $DFCmTOn keyword that was removed
-#[derive(new)]
+#[derive(new, Debug, PartialEq)]
 pub struct RemovedComp2_0Cell {
     key: DfcKey,
     missing: Comp2_0Missing,
 }
 
 /// Denotes which index from a removed $DFCmTOn keyword is invalid
+#[derive(Debug, PartialEq)]
 pub(crate) enum Comp2_0Missing {
     Row,
     Col,
@@ -219,26 +220,27 @@ pub(crate) enum Comp2_0Missing {
 }
 
 /// A keyword which links to a non-existent $PnN which was removed.
-#[derive(new)]
+#[derive(new, Debug, PartialEq)]
 pub struct RemovedNamedLink<T> {
     names: LinkName,
     _key: PhantomData<T>,
 }
 
+#[derive(Debug, PartialEq)]
 pub(crate) enum LinkName {
     Both(NEVec<Shortname>, Option<Shortname>),
     Temporal(Shortname),
 }
 
 /// A keyword which links to a non-existent measurement index which was removed.
-#[derive(new)]
+#[derive(new, Debug, PartialEq)]
 pub struct RemovedIndexLink<T> {
     indices: NEVec<MeasIndex>,
     _key: PhantomData<T>,
 }
 
 /// A $RnI/$RnW pair which refers to a non-existent measurement index which was removed.
-#[derive(new)]
+#[derive(new, Debug, PartialEq)]
 pub struct RemovedGateLink {
     pub(crate) region_index: RegionIndex,
     pub(crate) meas_indices: OneOrTwo<MeasIndex>,

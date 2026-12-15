@@ -1406,7 +1406,7 @@ impl_str_enum_kw!(
 );
 
 /// The aggregated values of the $DFCiTOj keywords (2.0 only)
-#[derive(Clone, From, Into, AsRef, PartialEq)]
+#[derive(Clone, From, Into, AsRef, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(feature = "python", derive(FromInnerPyObject))]
 #[as_ref(Array2<f32>, Compensation)]
@@ -1550,8 +1550,8 @@ impl Compensation2_0 {
         let ret = es
             .try_into_nonempty_iter()
             .map(|js| RemovedLink::Comp2_0(js.collect()));
-        // Truncate the matrix down to $PAR.
-        *src = c.0.square_view(par.0).map(Self);
+        // Truncate the matrix down to cutoff.
+        *src = c.0.square_view(cutoff).map(Self);
         ret
     }
 
@@ -5172,6 +5172,40 @@ mod tests {
         );
         conf.trim_intra_value_whitespace = true.into();
         assert_from_to_str_almost_with::<GateScale>(v, "0,0", (), &conf);
+    }
+
+    // Compensation 2.0 link tests
+
+    fn remove_links_comp2_2x2(par: Par) -> (Option<RemovedLink>, Option<Compensation2_0>) {
+        let m = Array2::from_shape_vec((2, 2), vec![1.0, 0.5, 1.5, 2.0]).unwrap();
+        let c = Compensation::try_from(m).unwrap();
+        let mut src = Some(Compensation2_0(c));
+        let res = Compensation2_0::remove_invalid_link(&mut src, par);
+        (res, src)
+    }
+
+    /// If $PAR is same size as comp matrix, do nothing.
+    #[test]
+    fn compensation_remove_link_equal_par() {
+        let (res, src) = remove_links_comp2_2x2(Par(2));
+        assert_eq!(res, None);
+        assert!(src.is_some());
+    }
+
+    /// If $PAR is larger than comp matrix, remove entire matrix
+    #[test]
+    fn compensation_remove_link_larger_par() {
+        let (res, src) = remove_links_comp2_2x2(Par(3));
+        assert!(res.is_some());
+        assert_eq!(src, None);
+    }
+
+    /// If $PAR is smaller than comp matrix, remove entire matrix
+    #[test]
+    fn compensation_remove_link_smaller_par() {
+        let (res, src) = remove_links_comp2_2x2(Par(1));
+        assert!(res.is_some());
+        assert_eq!(src, None);
     }
 }
 

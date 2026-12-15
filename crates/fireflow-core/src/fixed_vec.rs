@@ -4,6 +4,7 @@ use type_families::{impl_functor, impl_kind1};
 use std::iter::{self, once};
 
 /// A stack allocated container that holds one or two things.
+#[derive(Debug, PartialEq)]
 pub enum OneOrTwo<X> {
     One(X),
     Two(X, X),

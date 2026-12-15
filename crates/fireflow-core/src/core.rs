@@ -3690,11 +3690,17 @@ impl<M: VersionedRootMeta> RootMeta<M> {
         };
         let s = &self.specific;
         let index_errs: Vec<_> = if skip_index_check {
+            // If we want to skip the index check, the only thing we need to
+            // verify is that the existing indices are valid given the new $PAR
+            // of the new measurement vector.
             let new_par = new_meas.len().into();
             s.meas_invalid_indexed_links_inner(&new_par)
                 .map(SetMeasurementLinkError::from)
                 .collect()
         } else {
+            // If we are not skipping the index check, simply throw an error if
+            // anything exists which refers to a measurement by index. This is
+            // analogous to the existing name check above.
             let cur_par = cur_meas.len().into();
             s.meas_has_existing_index_links_with_inner(&IndicesToRemove(cur_par))
                 .map(SetMeasurementLinkError::from)

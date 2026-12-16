@@ -2635,7 +2635,7 @@ macro_rules! try_from_range_int {
                     error_kind,
                 };
                 if let Some(y) = x.$to().and_then(|y| y.try_into().ok()) {
-                    if x.fractional_digit_count() <= 0 {
+                    if x.is_integer() {
                         Ok(y)
                     } else {
                         Err(err(RangeToIntErrorKind::PrecisionLoss(y)))
@@ -2665,14 +2665,14 @@ try_from_range_int!(u64, to_u64, B8);
 ///
 /// This is a helper type to make more specific errors and not meant for
 /// external use.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct RangeToIntError<T> {
     pub(crate) dest_type: NumericByteWidth,
     pub(crate) src_value: BigDecimal,
     pub(crate) error_kind: RangeToIntErrorKind<T>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub(crate) enum RangeToIntErrorKind<T> {
     Overrange,
     Underrange,
@@ -5165,6 +5165,62 @@ mod tests {
         let (res, src) = remove_links_comp2_2x2(Par(1));
         assert!(res.is_some());
         assert_eq!(src, None);
+    }
+
+    // $PnR conversion checks
+    //
+    // assume this is the same across all types, just use u8 to simplify
+
+    #[test]
+    fn textrange_int_to_u8() {
+        let r = TextRange(BigDecimal::from_bigint(1_i32.into(), 0));
+        assert_eq!(u8::try_from(r), Ok(1_u8));
+    }
+
+    #[test]
+    fn textrange_int_decimal_to_u8() {
+        // "1.00" should map to "1" with no error
+        let r = TextRange(BigDecimal::from_bigint(100_i32.into(), 2));
+        assert_eq!(u8::try_from(r), Ok(1_u8));
+    }
+
+    #[test]
+    fn textrange_float_decimal_to_u8() {
+        // "1.01" should map to "1" with precision loss
+        let r = TextRange(BigDecimal::from_bigint(101_i32.into(), 2));
+        let res = u8::try_from(r.clone());
+        let err = RangeToIntError {
+            dest_type: NumericByteWidth::B1,
+            src_value: r.0,
+            error_kind: RangeToIntErrorKind::PrecisionLoss(1_u8),
+        };
+        assert_eq!(res, Err(err));
+    }
+
+    #[test]
+    fn textrange_overrange_int_to_u8() {
+        // "256" should be overrange (u8::MAX == 255)
+        let r = TextRange(BigDecimal::from_bigint(256_i32.into(), 0));
+        let res = u8::try_from(r.clone());
+        let err = RangeToIntError {
+            dest_type: NumericByteWidth::B1,
+            src_value: r.0,
+            error_kind: RangeToIntErrorKind::Overrange,
+        };
+        assert_eq!(res, Err(err));
+    }
+
+    #[test]
+    fn textrange_underrange_int_to_u8() {
+        // "-1" should be underrange since target is unsigned
+        let r = TextRange(BigDecimal::from_bigint((-1_i32).into(), 0));
+        let res = u8::try_from(r.clone());
+        let err = RangeToIntError {
+            dest_type: NumericByteWidth::B1,
+            src_value: r.0,
+            error_kind: RangeToIntErrorKind::Underrange,
+        };
+        assert_eq!(res, Err(err));
     }
 }
 

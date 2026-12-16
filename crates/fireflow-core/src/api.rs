@@ -1152,6 +1152,7 @@ pub enum ParseKeywordsIssue {
     NonUniqueStd(StdPresent),
     NonUniquePstd(PseudoStdPresent),
     NonUniqueNonStd(NonStdPresent),
+    NonUniquePNonStd(PseudoNonStdPresent),
     Key(NonAsciiKeyError),
     Value(NonUtf8ValueError),
     Both(NonAsciiOrUtf8KeywordError),
@@ -1276,6 +1277,7 @@ pub struct KeyPresent<T> {
 pub type StdPresent = KeyPresent<StdKey>;
 pub type PseudoStdPresent = KeyPresent<PseudoStdKey>;
 pub type NonStdPresent = KeyPresent<NonStdKey>;
+pub type PseudoNonStdPresent = KeyPresent<PseudoNonStdKey>;
 
 /// Error when key or value with invalid UTF-8 characters is encountered
 #[derive(new, Debug, Error, PartialEq, Clone)]
@@ -2017,7 +2019,8 @@ impl SplitTEXTDiagnostics {
             .non_unique_std_keywords
             .len()
             .saturating_add(self.non_unique_pstd_keywords.len())
-            .saturating_add(self.non_unique_nonstd_keywords.len());
+            .saturating_add(self.non_unique_nonstd_keywords.len())
+            .saturating_add(self.non_unique_pnonstd_keywords.len());
 
         let blank_pairs_error =
             NonZeroUsize::new(self.empty_pairs).map(|n| BlankPairError::new(tk, n));
@@ -2082,6 +2085,9 @@ impl SplitTEXTDiagnostics {
         });
         extend_if!(non_unique_flag, non_unique_nonstd_keywords, |(k, v)| {
             KeyPresent::new(tk, k.clone(), v.clone())
+        });
+        extend_if!(non_unique_flag, non_unique_pnonstd_keywords, |(k, v)| {
+            KeyPresent::new(tk, *k, v.clone())
         });
         extend_if!(bad_key_flag, values_with_non_ascii_keys, |(k, v)| {
             NonAsciiKeyError::new(tk, k.clone(), v.clone())

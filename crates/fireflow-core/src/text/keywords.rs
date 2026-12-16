@@ -898,8 +898,13 @@ impl ByteOrd2_0 {
         }
     }
 
-    fn is_endian(&self) -> bool {
-        Endian::try_from(*self).is_ok()
+    /// Return `true` if byte order is `1,2,3,4` or `4,3,2,1`.
+    ///
+    /// This is intended to screen for byte orders that are valid only in 3.1+.
+    /// Therefore, it will reject valid 2.0/3.0 "endian" byte orders such as
+    /// `1,2`.
+    fn is_endian31(&self) -> bool {
+        Endian::try_from(*self).is_ok() && matches!(self, Self::O4(_))
     }
 }
 
@@ -3711,7 +3716,7 @@ pub(crate) struct KeywordOptimizer {
     found_endstext: bool,
 
     /// If $BYTEORD is not either '1,2,3,4' or '4,3,2,1'
-    non_endian_byteord: bool,
+    non_endian_31_byteord: bool,
 
     /// Value (or not) of $MODE
     mode_value: ModeValue,
@@ -3867,8 +3872,8 @@ impl KeywordOptimizer {
         go_opt_offsets(&mut score, self.found_endanalysis);
         go_opt_offsets(&mut score, self.found_endstext);
 
-        // $BYTEORD must only be big or little endian in 3.1+
-        if version >= Version::FCS3_1 && self.non_endian_byteord {
+        // $BYTEORD must only be "1,2,3,4" or "4,3,2,1" in 3.1+
+        if version >= Version::FCS3_1 && self.non_endian_31_byteord {
             score.missing_req.sat_inc();
         } else {
             score.good_req.sat_inc();
@@ -3926,7 +3931,7 @@ impl KeywordOptimizer {
                 }
                 RootKeywordClass::Byteord => {
                     if let Ok(res) = value.parse::<ByteOrd2_0>() {
-                        self.non_endian_byteord = !res.is_endian();
+                        self.non_endian_31_byteord = !res.is_endian31();
                     }
                 }
                 RootKeywordClass::Timestep => {

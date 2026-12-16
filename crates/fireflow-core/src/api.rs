@@ -53,10 +53,10 @@ use crate::types::read_state::{
 use crate::types::string_or_bytes::{NEStringOrBytes, StringOrBytes};
 
 use fireflow_types::config::{
-    AppendFlag, AppendableFlag, ConfigFlag as _, DelimEscapeMode, Encoding, OverlapCorrectionLimit,
-    ProcessSuppText, ReadDataKeywordsConfig, ReadDatasetConfig, ReadFlatTEXTInnerConfig,
-    ReadHeaderInnerConfig, ReadOffsetConfig, TriErrorFlag as _, VersionOverride,
-    WriteDatasetInnerConfig, WriteMultiConfig,
+    AllowNonunique, AppendFlag, AppendableFlag, ConfigFlag as _, DelimEscapeMode, Encoding,
+    OverlapCorrectionLimit, ProcessSuppText, ReadDataKeywordsConfig, ReadDatasetConfig,
+    ReadFlatTEXTInnerConfig, ReadHeaderInnerConfig, ReadOffsetConfig, TriErrorFlag as _,
+    VersionOverride, WriteDatasetInnerConfig, WriteMultiConfig,
 };
 use fireflow_types::keys::nonstd::{DollarWrap, NonStdKey};
 use fireflow_types::keys::raw_std::{RootKey, ToStd as _};
@@ -1153,6 +1153,7 @@ pub enum ParseKeywordsIssue {
     NonUniquePstd(PseudoStdPresent),
     NonUniqueNonStd(NonStdPresent),
     NonUniquePNonStd(PseudoNonStdPresent),
+    CrossTEXT(KeyPresentCrossTEXTError),
     Key(NonAsciiKeyError),
     Value(NonUtf8ValueError),
     Both(NonAsciiOrUtf8KeywordError),
@@ -1278,6 +1279,32 @@ pub type StdPresent = KeyPresent<StdKey>;
 pub type PseudoStdPresent = KeyPresent<PseudoStdKey>;
 pub type NonStdPresent = KeyPresent<NonStdKey>;
 pub type PseudoNonStdPresent = KeyPresent<PseudoNonStdKey>;
+
+/// Error when extracting keywords from TEXT segment (primary or supplemental)
+#[derive(Display, From, Debug, Error, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
+pub enum KeyPresentCrossTEXTError {
+    NonUniqueStd(StdPresentCrossTEXT),
+    NonUniquePNonStd(PseudoNonStdPresentCrossTEXT),
+}
+
+/// Error when supp text key is already present in primary text.
+#[derive(Debug, PartialEq, Error, new, Clone)]
+#[error(
+    "key '{key}' in {} already present in primary {}, has value '{value}'",
+    TEXTKind::Primary,
+    TEXTKind::Supplemental
+)]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(feature = "python", pyerr(py::ParseKeyError))]
+#[cfg_attr(feature = "python", bound(T: fmt::Display))]
+pub struct KeyPresentCrossTEXT<T> {
+    key: T,
+    value: TruncatedNEString,
+}
+
+pub type StdPresentCrossTEXT = KeyPresentCrossTEXT<StdKey>;
+pub type PseudoNonStdPresentCrossTEXT = KeyPresentCrossTEXT<PseudoNonStdKey>;
 
 /// Error when key or value with invalid UTF-8 characters is encountered
 #[derive(new, Debug, Error, PartialEq, Clone)]
@@ -1699,7 +1726,7 @@ impl FlatTEXTOutput {
                                 supp_out.as_offset_pair().and_then(|p| p.as_nonempty());
                             if let Some(ne) = ne_offsets {
                                 let c = conf.as_ref();
-                                SplitTEXTDiagnostics::h_read_supp(
+                                SplitTEXTDiagnostics::read_supp(
                                     treader.inner_mut(),
                                     delim,
                                     &ne,
@@ -1708,15 +1735,23 @@ impl FlatTEXTOutput {
                                 )
                                 .map_commutative_warnings(ParseFlatTEXTWarning::from)
                                 .map_pure_errors(ParseFlatTEXTError::from)
-                                .map_ok_value(
+                                .and_then_commutative(
                                     |(supp_index, mut supp_diag)| {
-                                        // TODO error W8
+                                        // Concat primary and supp, throw
+                                        // warnings or errors if any non-unique
+                                        // std/pnonstd keys are detected between
+                                        // them
                                         let out = prim_idx.concat(supp_index);
-                                        supp_diag.non_unique_std_keywords.extend(out.std_dups);
                                         supp_diag
-                                            .non_unique_pnonstd_keywords
-                                            .extend(out.pnonstd_dups);
-                                        (out.inner, supp_out, Some(supp_diag))
+                                            .concat_nonunique(out, c.allow_nonunique)
+                                            .map_ok_value(|inner| {
+                                                (inner, supp_out, Some(supp_diag))
+                                            })
+                                            .map_warnings_and_errors(ParseKeywordsIssue::from)
+                                            .map_commutative_warnings(ParseFlatTEXTWarning::from)
+                                            .map_errors(ParseFlatTEXTError::from)
+                                            .group()
+                                            .map_error(IOErrorGroup::Pure)
                                     },
                                 )
                             } else {
@@ -1864,7 +1899,7 @@ impl SplitTEXTDiagnostics {
     }
 
     /// Read supp TEXT from file handle and store keywords in hash table.
-    fn h_read_supp(
+    fn read_supp(
         reader: &mut AnyReader,
         delim: u8,
         offsets: &NonEmptyOffsets<SupplementalTextSegmentId, OffsetsFromTEXT>,
@@ -2014,7 +2049,6 @@ impl SplitTEXTDiagnostics {
         let even_delim_flag = conf.allow_even_delims.is_error();
         let extra_delim_flag = delim_bound_flag; // TODO is this right?
 
-        // TODO error W7
         let n_non_unique = self
             .non_unique_std_keywords
             .len()
@@ -2109,6 +2143,35 @@ impl SplitTEXTDiagnostics {
             return LogResult::new_from_ne_err_iter(ne, ()).set_commutative_warnings(warnings);
         }
         LogResult::new_ok(()).set_commutative_warnings(warnings)
+    }
+
+    fn concat_nonunique<T>(
+        &mut self,
+        res: ConcatStdKeywordsResult<T>,
+        flag: AllowNonunique,
+    ) -> WarningsAndErrorsResult<T, (), KeyPresentCrossTEXTError, KeyPresentCrossTEXTError> {
+        let mut errors = vec![];
+
+        macro_rules! extend_if {
+            ($field:ident) => {
+                let it = res
+                    .$field
+                    .iter()
+                    .map(|(k, v)| KeyPresentCrossTEXT::new(*k, v.clone()))
+                    .map(KeyPresentCrossTEXTError::from);
+                if flag.is_error().is_some() {
+                    errors.extend(it)
+                }
+            };
+        }
+
+        extend_if!(std_dups);
+        extend_if!(pnonstd_dups);
+
+        self.non_unique_std_keywords.extend(res.std_dups);
+        self.non_unique_pnonstd_keywords.extend(res.pnonstd_dups);
+
+        LogResult::new_switchable_iter3(res.inner, (), errors, flag).switchable_into_commutative()
     }
 
     fn parse_escaped(

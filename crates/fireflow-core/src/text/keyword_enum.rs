@@ -400,7 +400,7 @@ pub enum OptMeasTemporalKeyword<'a> {
 #[delegate(HasMembership)]
 #[cfg_attr(feature = "serde", delegate(AsHeader))]
 pub enum OptPeakKeyword {
-    PeakBin(SplitKeyword<kws::PeakBin>),
+    PeakBin(SplitKeyword<kws::PeakCount>),
     PeakIndex(SplitKeyword<kws::PeakIndex>),
 }
 
@@ -625,7 +625,7 @@ pub enum AnyTemporalToOpticalKeyLossError {
 #[derive(From, Display, Debug, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum PeakLossError {
-    Bin(KeyLossError<kws::PeakBin>),
+    Bin(KeyLossError<kws::PeakCount>),
     Number(KeyLossError<kws::PeakIndex>),
 }
 

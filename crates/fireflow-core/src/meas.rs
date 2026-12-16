@@ -31,7 +31,7 @@ use crate::text::keyword_enum::{
 use crate::text::keywords::{
     AlphaNumType, Analyte, Calibration3_1, Calibration3_2, CalibrationLossError, DetectorName,
     DetectorType, DetectorVoltage, Display, Feature, Filter, Gain, LogScale, Longname,
-    LookupTemporalGainError, OpticalScaleFix, OpticalType, PeakBin, PeakIndex, PercentEmitted,
+    LookupTemporalGainError, OpticalScaleFix, OpticalType, PeakCount, PeakIndex, PercentEmitted,
     Power, Scale, Tag, TemporalGainError, TemporalScale2_0, TemporalScale3_0, TemporalScaleFix,
     TemporalType, Timestep, TimestepAdded, Wavelength, Wavelengths, WavelengthsLossError,
 };
@@ -252,9 +252,9 @@ pub struct Optical<O> {
 #[cfg_attr(test, derive(Arbitrary))]
 pub struct InnerTemporal2_0 {
     /// Values of $Pkn/$PKNn
-    #[as_ref(Option<PeakBin>)]
+    #[as_ref(Option<PeakCount>)]
     #[as_ref(Option<PeakIndex>)]
-    #[as_mut(Option<PeakBin>)]
+    #[as_mut(Option<PeakCount>)]
     #[as_mut(Option<PeakIndex>)]
     pub peak: PeakData,
 }
@@ -273,9 +273,9 @@ pub struct InnerTemporal3_0 {
     pub timestep: Timestep,
 
     /// Values of $Pkn/$PKNn
-    #[as_ref(Option<PeakBin>)]
+    #[as_ref(Option<PeakCount>)]
     #[as_ref(Option<PeakIndex>)]
-    #[as_mut(Option<PeakBin>)]
+    #[as_mut(Option<PeakCount>)]
     #[as_mut(Option<PeakIndex>)]
     pub peak: PeakData,
 }
@@ -300,9 +300,9 @@ pub struct InnerTemporal3_1 {
     pub display: Option<Display>,
 
     /// Values of $Pkn/$PKNn
-    #[as_ref(Option<PeakBin>)]
+    #[as_ref(Option<PeakCount>)]
     #[as_ref(Option<PeakIndex>)]
-    #[as_mut(Option<PeakBin>)]
+    #[as_mut(Option<PeakCount>)]
     #[as_mut(Option<PeakIndex>)]
     pub peak: PeakData,
 }
@@ -346,9 +346,9 @@ pub struct InnerOptical2_0 {
     pub wavelength: Option<Wavelength>,
 
     /// Values of $Pkn/$PKNn
-    #[as_ref(Option<PeakBin>)]
+    #[as_ref(Option<PeakCount>)]
     #[as_ref(Option<PeakIndex>)]
-    #[as_mut(Option<PeakBin>)]
+    #[as_mut(Option<PeakCount>)]
     #[as_mut(Option<PeakIndex>)]
     pub peak: PeakData,
 }
@@ -366,9 +366,9 @@ pub struct InnerOptical3_0 {
     pub wavelength: Option<Wavelength>,
 
     /// Values of $Pkn/$PKNn
-    #[as_ref(Option<PeakBin>)]
+    #[as_ref(Option<PeakCount>)]
     #[as_ref(Option<PeakIndex>)]
-    #[as_mut(Option<PeakBin>)]
+    #[as_mut(Option<PeakCount>)]
     #[as_mut(Option<PeakIndex>)]
     pub peak: PeakData,
 }
@@ -398,9 +398,9 @@ pub struct InnerOptical3_1 {
     pub display: Option<Display>,
 
     /// Values of $Pkn/$PKNn
-    #[as_ref(Option<PeakBin>)]
+    #[as_ref(Option<PeakCount>)]
     #[as_ref(Option<PeakIndex>)]
-    #[as_mut(Option<PeakBin>)]
+    #[as_mut(Option<PeakCount>)]
     #[as_mut(Option<PeakIndex>)]
     pub peak: PeakData,
 }
@@ -506,17 +506,17 @@ impl Default for OpticalScale3_0 {
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(test, derive(Arbitrary))]
 pub struct PeakData {
-    /// Value of $Pkn
-    #[as_ref(Option<PeakBin>)]
-    #[as_mut(Option<PeakBin>)]
-    #[new(into)]
-    pub bin: Option<PeakBin>,
-
-    /// Value of $PkNn
+    /// Value of $PKn
     #[as_ref(Option<PeakIndex>)]
     #[as_mut(Option<PeakIndex>)]
     #[new(into)]
-    pub size: Option<PeakIndex>,
+    pub index: Option<PeakIndex>,
+
+    /// Value of $PKNn
+    #[as_ref(Option<PeakCount>)]
+    #[as_mut(Option<PeakCount>)]
+    #[new(into)]
+    pub count: Option<PeakCount>,
 }
 
 #[derive(new)]
@@ -680,7 +680,7 @@ pub enum LookupTemporalWarning {
 #[derive(From, Display, Debug, Error, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum LookupPeakWarning {
-    Bin(OptKeyError<PeakBin>),
+    Bin(OptKeyError<PeakCount>),
     Index(OptKeyError<PeakIndex>),
 }
 
@@ -1153,7 +1153,7 @@ impl_ref_specific_rw!(
     Optical,
     InnerOptical2_0,
     Option<Wavelength>,
-    Option<PeakBin>,
+    Option<PeakCount>,
     Option<PeakIndex>
 );
 
@@ -1161,7 +1161,7 @@ impl_ref_specific_rw!(
     Optical,
     InnerOptical3_0,
     Option<Wavelength>,
-    Option<PeakBin>,
+    Option<PeakCount>,
     Option<PeakIndex>
 );
 
@@ -1169,7 +1169,7 @@ impl_ref_specific_rw!(
     Optical,
     InnerOptical3_1,
     Wavelengths,
-    Option<PeakBin>,
+    Option<PeakCount>,
     Option<PeakIndex>,
     Option<Calibration3_1>,
     Option<Display>
@@ -1191,7 +1191,7 @@ impl_ref_specific_rw!(
 impl_ref_specific_rw!(
     Temporal,
     InnerTemporal2_0,
-    Option<PeakBin>,
+    Option<PeakCount>,
     Option<PeakIndex>
 );
 
@@ -1199,7 +1199,7 @@ impl_ref_specific_rw!(
     Temporal,
     InnerTemporal3_0,
     Timestep,
-    Option<PeakBin>,
+    Option<PeakCount>,
     Option<PeakIndex>
 );
 
@@ -1208,7 +1208,7 @@ impl_ref_specific_rw!(
     InnerTemporal3_1,
     Timestep,
     Option<Display>,
-    Option<PeakBin>,
+    Option<PeakCount>,
     Option<PeakIndex>
 );
 
@@ -2715,8 +2715,8 @@ impl Optical2_0 {
     #[must_use]
     pub fn new_2_0(
         wavelength: Option<Wavelength>,
-        bin: Option<PeakBin>,
-        size: Option<PeakIndex>,
+        pi: Option<PeakIndex>,
+        pc: Option<PeakCount>,
         filter: Filter,
         power: Option<Power>,
         detector_type: DetectorType,
@@ -2725,7 +2725,7 @@ impl Optical2_0 {
         longname: Longname,
     ) -> Self {
         let common = CommonMeasurement::new(longname);
-        let specific = InnerOptical2_0::new(wavelength, PeakData::new(bin, size));
+        let specific = InnerOptical2_0::new(wavelength, PeakData::new(pi, pc));
         Self::new(
             common,
             filter,
@@ -2742,8 +2742,8 @@ impl Optical3_0 {
     #[must_use]
     pub fn new_3_0(
         wavelength: Option<Wavelength>,
-        bin: Option<PeakBin>,
-        size: Option<PeakIndex>,
+        pi: Option<PeakIndex>,
+        pc: Option<PeakCount>,
         filter: Filter,
         power: Option<Power>,
         detector_type: DetectorType,
@@ -2752,7 +2752,7 @@ impl Optical3_0 {
         longname: Longname,
     ) -> Self {
         let common = CommonMeasurement::new(longname);
-        let specific = InnerOptical3_0::new(wavelength, PeakData::new(bin, size));
+        let specific = InnerOptical3_0::new(wavelength, PeakData::new(pi, pc));
         Self::new(
             common,
             filter,
@@ -2771,8 +2771,8 @@ impl Optical3_1 {
         wavelengths: Wavelengths,
         calibration: Option<Calibration3_1>,
         display: Option<Display>,
-        bin: Option<PeakBin>,
-        size: Option<PeakIndex>,
+        pi: Option<PeakIndex>,
+        pc: Option<PeakCount>,
         filter: Filter,
         power: Option<Power>,
         detector_type: DetectorType,
@@ -2782,7 +2782,7 @@ impl Optical3_1 {
     ) -> Self {
         let common = CommonMeasurement::new(longname);
         let specific =
-            InnerOptical3_1::new(wavelengths, calibration, display, PeakData::new(bin, size));
+            InnerOptical3_1::new(wavelengths, calibration, display, PeakData::new(pi, pc));
         Self::new(
             common,
             filter,
@@ -2929,9 +2929,9 @@ type TryConvertResult<Lf, Vf> =
 
 impl Temporal2_0 {
     #[must_use]
-    pub fn new_2_0(bin: Option<PeakBin>, size: Option<PeakIndex>, longname: Longname) -> Self {
+    pub fn new_2_0(pi: Option<PeakIndex>, pc: Option<PeakCount>, longname: Longname) -> Self {
         let common = CommonMeasurement::new(longname);
-        let specific = InnerTemporal2_0::new(PeakData::new(bin, size));
+        let specific = InnerTemporal2_0::new(PeakData::new(pi, pc));
         Self::new(common, specific)
     }
 }
@@ -2940,12 +2940,12 @@ impl Temporal3_0 {
     #[must_use]
     pub fn new_3_0(
         timestep: Timestep,
-        bin: Option<PeakBin>,
-        size: Option<PeakIndex>,
+        pi: Option<PeakIndex>,
+        pc: Option<PeakCount>,
         longname: Longname,
     ) -> Self {
         let common = CommonMeasurement::new(longname);
-        let specific = InnerTemporal3_0::new(timestep, PeakData::new(bin, size));
+        let specific = InnerTemporal3_0::new(timestep, PeakData::new(pi, pc));
         Self::new(common, specific)
     }
 }
@@ -2955,12 +2955,12 @@ impl Temporal3_1 {
     pub fn new_3_1(
         timestep: Timestep,
         display: Option<Display>,
-        bin: Option<PeakBin>,
-        size: Option<PeakIndex>,
+        pi: Option<PeakIndex>,
+        pc: Option<PeakCount>,
         longname: Longname,
     ) -> Self {
         let common = CommonMeasurement::new(longname);
-        let specific = InnerTemporal3_1::new(timestep, display, PeakData::new(bin, size));
+        let specific = InnerTemporal3_1::new(timestep, display, PeakData::new(pi, pc));
         Self::new(common, specific)
     }
 }
@@ -4147,13 +4147,13 @@ impl LookupTemporalErrorTable {
 
 #[derive(new, Default)]
 pub(crate) struct PeakDataWarningTable {
-    bin: Option<OptKeyError<PeakBin>>,
     index: Option<OptKeyError<PeakIndex>>,
+    count: Option<OptKeyError<PeakCount>>,
 }
 
 impl PeakDataWarningTable {
     fn into_warnings(self) -> impl Iterator<Item = LookupPeakWarning> {
-        let bin = self.bin.into_iter().map(LookupPeakWarning::from);
+        let bin = self.count.into_iter().map(LookupPeakWarning::from);
         let index = self.index.into_iter().map(LookupPeakWarning::from);
         bin.chain(index)
     }
@@ -4167,14 +4167,14 @@ impl PeakData {
         i: MeasIndex,
         conf: &ReadDataKeywordsConfig,
     ) -> (Self, PeakDataWarningTable) {
-        let (b, be) = PeakBin::remove_or_drop_meas_opt(kws, i, conf);
-        let (n, ne) = PeakIndex::remove_or_drop_meas_opt(kws, i, conf);
-        (Self::new(b, n), PeakDataWarningTable::new(be, ne))
+        let (pi, pie) = PeakIndex::remove_or_drop_meas_opt(kws, i, conf);
+        let (pc, pce) = PeakCount::remove_or_drop_meas_opt(kws, i, conf);
+        (Self::new(pi, pc), PeakDataWarningTable::new(pie, pce))
     }
 
     pub(crate) fn opt_keywords(&self, i: MeasIndex) -> impl Iterator<Item = OptPeakKeyword> {
-        let x = self.bin.map(|v| OptPeakKeyword::from_value(v, i));
-        let y = self.size.map(|v| OptPeakKeyword::from_value(v, i));
+        let x = self.index.map(|v| OptPeakKeyword::from_value(v, i));
+        let y = self.count.map(|v| OptPeakKeyword::from_value(v, i));
         [x, y].into_iter().flatten()
     }
 }

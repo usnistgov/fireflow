@@ -75,8 +75,8 @@ class CoreTEXT2_0:
     all_detector_voltages: list[float | tuple[()] | None]
     all_filters: list[str | tuple[()]]
     all_longnames: list[str]
-    all_peak_bins: list[int | None]
-    all_peak_sizes: list[int | None]
+    all_peak_indices: list[int | None]
+    all_peak_counts: list[int | None]
     all_percents_emitted: list[float | tuple[()] | None]
     all_powers: list[float | tuple[()] | None]
     all_scales: list[pft.OpticalScale2_0 | None]
@@ -318,8 +318,8 @@ class CoreTEXT3_0:
     all_detector_voltages: list[float | tuple[()] | None]
     all_filters: list[str | tuple[()]]
     all_longnames: list[str]
-    all_peak_bins: list[int | None]
-    all_peak_sizes: list[int | None]
+    all_peak_indices: list[int | None]
+    all_peak_counts: list[int | None]
     all_percents_emitted: list[float | tuple[()] | None]
     all_powers: list[float | tuple[()] | None]
     all_scales: list[pft.OpticalScale3_0]
@@ -593,8 +593,8 @@ class CoreTEXT3_1:
     all_displays: list[pft.Display | None]
     all_filters: list[str | tuple[()]]
     all_longnames: list[str]
-    all_peak_bins: list[int | None]
-    all_peak_sizes: list[int | None]
+    all_peak_indices: list[int | None]
+    all_peak_counts: list[int | None]
     all_percents_emitted: list[float | tuple[()] | None]
     all_powers: list[float | tuple[()] | None]
     all_scales: list[pft.OpticalScale3_0]
@@ -1159,8 +1159,8 @@ class CoreDataset2_0:
     all_detector_voltages: list[float | tuple[()] | None]
     all_filters: list[str | tuple[()]]
     all_longnames: list[str]
-    all_peak_bins: list[int | None]
-    all_peak_sizes: list[int | None]
+    all_peak_indices: list[int | None]
+    all_peak_counts: list[int | None]
     all_percents_emitted: list[float | tuple[()] | None]
     all_powers: list[float | tuple[()] | None]
     all_scales: list[pft.OpticalScale2_0 | None]
@@ -1451,8 +1451,8 @@ class CoreDataset3_0:
     all_detector_voltages: list[float | tuple[()] | None]
     all_filters: list[str | tuple[()]]
     all_longnames: list[str]
-    all_peak_bins: list[int | None]
-    all_peak_sizes: list[int | None]
+    all_peak_indices: list[int | None]
+    all_peak_counts: list[int | None]
     all_percents_emitted: list[float | tuple[()] | None]
     all_powers: list[float | tuple[()] | None]
     all_scales: list[pft.OpticalScale3_0]
@@ -1781,8 +1781,8 @@ class CoreDataset3_1:
     all_displays: list[pft.Display | None]
     all_filters: list[str | tuple[()]]
     all_longnames: list[str]
-    all_peak_bins: list[int | None]
-    all_peak_sizes: list[int | None]
+    all_peak_indices: list[int | None]
+    all_peak_counts: list[int | None]
     all_percents_emitted: list[float | tuple[()] | None]
     all_powers: list[float | tuple[()] | None]
     all_scales: list[pft.OpticalScale3_0]
@@ -2385,8 +2385,8 @@ class Optical2_0:
     def __new__(
         cls,
         wavelength: float | None = None,
-        bin: int | None = None,
-        size: int | None = None,
+        peak_index: int | None = None,
+        peak_count: int | None = None,
         filter: str = "",
         power: float | None = None,
         detector_type: str = "",
@@ -2396,8 +2396,8 @@ class Optical2_0:
     ) -> Self: ...
     def __deepcopy__(self, memo: Any) -> Self: ...
     wavelength: float | None
-    bin: int | None
-    size: int | None
+    peak_index: int | None
+    peak_count: int | None
     filter: str
     power: float | None
     detector_type: str
@@ -2410,8 +2410,8 @@ class Optical3_0:
     def __new__(
         cls,
         wavelength: float | None = None,
-        bin: int | None = None,
-        size: int | None = None,
+        peak_index: int | None = None,
+        peak_count: int | None = None,
         filter: str = "",
         power: float | None = None,
         detector_type: str = "",
@@ -2421,8 +2421,8 @@ class Optical3_0:
     ) -> Self: ...
     def __deepcopy__(self, memo: Any) -> Self: ...
     wavelength: float | None
-    bin: int | None
-    size: int | None
+    peak_index: int | None
+    peak_count: int | None
     filter: str
     power: float | None
     detector_type: str
@@ -2437,8 +2437,8 @@ class Optical3_1:
         wavelengths: list[float] = [],
         calibration: pft.Calibration3_1 | None = None,
         display: pft.Display | None = None,
-        bin: int | None = None,
-        size: int | None = None,
+        peak_index: int | None = None,
+        peak_count: int | None = None,
         filter: str = "",
         power: float | None = None,
         detector_type: str = "",
@@ -2450,8 +2450,8 @@ class Optical3_1:
     wavelengths: list[float]
     calibration: pft.Calibration3_1 | None
     display: pft.Display | None
-    bin: int | None
-    size: int | None
+    peak_index: int | None
+    peak_count: int | None
     filter: str
     power: float | None
     detector_type: str
@@ -2498,11 +2498,14 @@ class Optical3_2:
 @final
 class Temporal2_0:
     def __new__(
-        cls, bin: int | None = None, size: int | None = None, longname: str = ""
+        cls,
+        peak_index: int | None = None,
+        peak_count: int | None = None,
+        longname: str = "",
     ) -> Self: ...
     def __deepcopy__(self, memo: Any) -> Self: ...
-    bin: int | None
-    size: int | None
+    peak_index: int | None
+    peak_count: int | None
     longname: str
 
 @final
@@ -2510,14 +2513,14 @@ class Temporal3_0:
     def __new__(
         cls,
         timestep: pft.Timestep,
-        bin: int | None = None,
-        size: int | None = None,
+        peak_index: int | None = None,
+        peak_count: int | None = None,
         longname: str = "",
     ) -> Self: ...
     def __deepcopy__(self, memo: Any) -> Self: ...
     timestep: pft.Timestep
-    bin: int | None
-    size: int | None
+    peak_index: int | None
+    peak_count: int | None
     longname: str
 
 @final
@@ -2526,15 +2529,15 @@ class Temporal3_1:
         cls,
         timestep: pft.Timestep,
         display: pft.Display | None = None,
-        bin: int | None = None,
-        size: int | None = None,
+        peak_index: int | None = None,
+        peak_count: int | None = None,
         longname: str = "",
     ) -> Self: ...
     def __deepcopy__(self, memo: Any) -> Self: ...
     timestep: pft.Timestep
     display: pft.Display | None
-    bin: int | None
-    size: int | None
+    peak_index: int | None
+    peak_count: int | None
     longname: str
 
 @final

@@ -3488,13 +3488,13 @@ impl ValueToStdKey for CSVFlag {
 }
 
 // $PKn (2.0-3.1)
-// TODO error W21
-newtype_int!(PeakBin, u32);
-kw_opt_meas!(PeakBin, Pk, Option<Self>);
+newtype_int!(PeakIndex, MeasIndex);
+kw_opt_meas!(PeakIndex, Pk, Option<Self>);
 
 // $PKNn (2.0-3.1)
-newtype_int!(PeakIndex, MeasIndex);
-kw_opt_meas!(PeakIndex, Pkn, Option<Self>);
+// TODO error W21
+newtype_int!(PeakCount, u32);
+kw_opt_meas!(PeakCount, Pkn, Option<Self>);
 
 // 2.0-3.1 gating parameters
 kw_opt_root_int!(Gate, usize, Gate);
@@ -4697,6 +4697,14 @@ mod tests {
             assert_from_to_str_almost::<Gating2_0>(s.as_str(), "(R1 AND (R2 OR R3))");
         }
     }
+
+    // TODO fixme
+    // proptest! {
+    //     #[test]
+    //     fn gating_unnested_and(s in "[. ]*R1[. ]+AND[. ]+[. ]*R2[. ]+OR[. ]+R3[. ]*[. ]*") {
+    //         assert_from_to_str_almost::<Gating2_0>(s.as_str(), "((R1 AND R2) OR R3)");
+    //     }
+    // }
 
     proptest! {
         #[test]

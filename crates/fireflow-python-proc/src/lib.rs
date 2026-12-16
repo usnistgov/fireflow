@@ -5660,10 +5660,10 @@ pub fn impl_new_meas(input: TokenStream) -> TokenStream {
         DocArg::new_meas_kw_ivar1(MeasKw::PnL3_1)
     };
 
-    let bin = DocArg::new_meas_kw_ivar1(MeasKw::PKn);
-    let size = DocArg::new_meas_kw_ivar1(MeasKw::PKNn);
+    let peak_index = DocArg::new_meas_kw_ivar1(MeasKw::PKn);
+    let peak_count = DocArg::new_meas_kw_ivar1(MeasKw::PKNn);
 
-    let all_peak = [bin, size];
+    let all_peak = [peak_index, peak_count];
 
     let filter = DocArg::new_meas_kw_ivar1(MeasKw::PnF);
     let power = DocArg::new_meas_kw_ivar1(MeasKw::PnO);
@@ -13107,8 +13107,8 @@ impl MeasKw {
             Self::PnTYPEOptical => "OpticalType",
             Self::PnFEATURE => "Feature",
             Self::PnANALYTE => "Analyte",
-            Self::PKn => "PeakBin",
-            Self::PKNn => "PeakIndex",
+            Self::PKn => "PeakIndex",
+            Self::PKNn => "PeakCount",
         };
         keyword_path(n)
     }
@@ -13132,8 +13132,8 @@ impl MeasKw {
             Self::PnTYPEOptical => "measurement_type",
             Self::PnFEATURE => "feature",
             Self::PnANALYTE => "analyte",
-            Self::PKn => "bin",
-            Self::PKNn => "size",
+            Self::PKn => "peak_index",
+            Self::PKNn => "peak_count",
         }
     }
 
@@ -13174,8 +13174,8 @@ impl MeasKw {
             Self::PnTAG => "tags",
             Self::PnFEATURE => "features",
             Self::PnANALYTE => "analytes",
-            Self::PKn => "peak_bins",
-            Self::PKNn => "peak_sizes",
+            Self::PKn => "peak_indices",
+            Self::PKNn => "peak_counts",
             _ => panic!("plural names should not be used for this"),
         }
     }

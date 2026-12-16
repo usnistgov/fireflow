@@ -671,7 +671,7 @@ class TestCore:
             core.all_shortnames = ["____", ""]
 
     @parameterize_versions("core", ["2_0", "3_0", "3_1"], ["text2", "dataset2"])
-    @pytest.mark.parametrize("attr", ["all_peak_bins", "all_peak_sizes"])
+    @pytest.mark.parametrize("attr", ["all_peak_indices", "all_peak_counts"])
     def test_peak(
         self,
         core: pf.CoreTEXT2_0
@@ -7489,7 +7489,7 @@ class TestReadWrite:
         self._test_attr_roundtrip(tmp_path, mmap, core, attr, test)
 
     @pytest.mark.parametrize("mmap", [False, True])
-    @pytest.mark.parametrize("attr", ["all_peak_bins", "all_peak_sizes"])
+    @pytest.mark.parametrize("attr", ["all_peak_indices", "all_peak_counts"])
     @parameterize_versions("core", ["2_0", "3_0", "3_1"], ["text"])
     def test_rw_meas_peak(
         self, tmp_path: Path, mmap: bool, core: AnyCoreTEXT, attr: str

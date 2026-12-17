@@ -4318,7 +4318,11 @@ fn trunc_str(s: &str) -> String {
     };
     let n = s.chars().count();
     if n > TRUNCATED_STR_LIMIT {
-        let t: String = s.chars().take(n).flat_map(escape).collect();
+        let t: String = s
+            .chars()
+            .take(TRUNCATED_STR_LIMIT)
+            .flat_map(escape)
+            .collect();
         format!("{t}…(more)")
     } else {
         s.chars().flat_map(escape).collect()

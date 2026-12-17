@@ -195,11 +195,17 @@ impl_file_bytes!(f64, f64, B8, B8, 8);
 
 macro_rules! impl_unaligned {
     ($inner:ident, $outer:ident, $n:expr) => {
+        impl $outer {
+            pub const MIN: Self = Self(0);
+            pub const MAX: Self = Self((1 << Self::BITS) - 1);
+            pub const BITS: u32 = $n;
+        }
+
         impl TryFrom<$inner> for $outer {
             type Error = TryFromUnalignedIntError;
 
             fn try_from(value: $inner) -> Result<Self, Self::Error> {
-                if value > $inner::from($outer::max_value()) {
+                if value > $inner::from(Self::MAX) {
                     Err(TryFromUnalignedIntError)
                 } else {
                     Ok(Self(value))
@@ -209,11 +215,11 @@ macro_rules! impl_unaligned {
 
         impl Bounded for $outer {
             fn min_value() -> Self {
-                Self(0)
+                Self::MIN
             }
 
             fn max_value() -> Self {
-                Self((1 << $n) - 1)
+                Self::MAX
             }
         }
 

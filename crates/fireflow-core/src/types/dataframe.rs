@@ -216,15 +216,17 @@ impl<T> CastValueResult<T> {
 }
 
 impl<F> CastValueResult<F> {
-    // TODO error W18
     fn int_to_float<I>(x: I) -> Self
     where
-        I: PartialEq + AsPrimitive<F>,
+        I: PartialEq + AsPrimitive<F> + Bounded,
         F: Float + AsPrimitive<I>,
     {
+        // Check for loss using a round-trip test. If the float converts back to
+        // the same value as the input, there was no loss. The only exception is
+        // when the int is at its max which will saturate on the way back.
         let new_value: F = x.as_();
         let old_value: I = new_value.as_();
-        Self::new(new_value, x != old_value)
+        Self::new(new_value, x == I::max_value() || x != old_value)
     }
 }
 
@@ -386,7 +388,7 @@ macro_rules! impl_from_val_int_to_float {
         impl FromValue<$from> for $to {
             const LOSSLESS: bool = false;
             fn from_value(value: &$from) -> CastValueResult<Self> {
-                CastValueResult::int_to_float($inter::from(*value))
+                CastValueResult::int_to_float(*value)
             }
         }
     };
@@ -1906,6 +1908,15 @@ mod tests {
         assert_int_to_f32_borderline!(u32);
     }
 
+    #[test]
+    fn u32_to_f32_lossy_max() {
+        let x = u32::MAX;
+        assert_eq!(
+            f32::from_value(&x),
+            CastValueResult::new(4294967300.0, true)
+        );
+    }
+
     proptest! {
         #[test]
         fn u32_to_f64(x in any::<u32>()) {
@@ -1964,6 +1975,15 @@ mod tests {
         assert_int_to_f32_borderline!(U40);
     }
 
+    #[test]
+    fn u40_to_f32_lossy_max() {
+        let x = U40::MAX; // 1099511627775
+        assert_eq!(
+            f32::from_value(&x),
+            CastValueResult::new(1099511600000.0, true)
+        );
+    }
+
     proptest! {
         #[test]
         fn u40_to_f64(x in any::<U40>()) {
@@ -2016,6 +2036,15 @@ mod tests {
         assert_int_to_f32_borderline!(U48);
     }
 
+    #[test]
+    fn u48_to_f32_lossy_max() {
+        let x = U48::MAX; // 281474976710655
+        assert_eq!(
+            f32::from_value(&x),
+            CastValueResult::new(281474980000000.0, true)
+        );
+    }
+
     proptest! {
         #[test]
         fn u48_to_f64(x in any::<U48>()) {
@@ -2055,6 +2084,15 @@ mod tests {
         assert_int_to_f32_borderline!(U48);
     }
 
+    #[test]
+    fn u56_to_f32_lossy_max() {
+        let x = U56::MAX; // 72057594037927935
+        assert_eq!(
+            f32::from_value(&x),
+            CastValueResult::new(7.2057594e16, true)
+        );
+    }
+
     proptest! {
         #[test]
         fn u56_to_f64_lossless(x in (0_u64..0x0020_0000_0000_0000).prop_map(|x| U56::try_from(x).unwrap())) {
@@ -2065,6 +2103,15 @@ mod tests {
     #[test]
     fn u56_to_f64_lossy() {
         assert_int_to_f64_borderline!(U56);
+    }
+
+    #[test]
+    fn u56_to_f64_lossy_max() {
+        let x = U56::MAX; // 72057594037927935
+        assert_eq!(
+            f64::from_value(&x),
+            CastValueResult::new(7.205759403792794e16, true)
+        );
     }
 
     //
@@ -2100,6 +2147,15 @@ mod tests {
         assert_int_to_f32_borderline!(u64);
     }
 
+    #[test]
+    fn u64_to_f32_lossy_max() {
+        let x = u64::MAX; // 18446744073709551615
+        assert_eq!(
+            f32::from_value(&x),
+            CastValueResult::new(1.8446744e19, true)
+        );
+    }
+
     // uint should map exactly to f64 if less than 2^53, above this it will
     // start rounding to nearest even number (and beyond as we get higher)
 
@@ -2113,6 +2169,15 @@ mod tests {
     #[test]
     fn u64_to_f64_lossy() {
         assert_int_to_f64_borderline!(u64);
+    }
+
+    #[test]
+    fn u64_to_f64_lossy_max() {
+        let x = u64::MAX;
+        assert_eq!(
+            f64::from_value(&x),
+            CastValueResult::new(1.8446744073709552e19, true)
+        );
     }
 
     //

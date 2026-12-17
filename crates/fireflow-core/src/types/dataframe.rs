@@ -384,7 +384,7 @@ macro_rules! impl_from_val_try_into {
 }
 
 macro_rules! impl_from_val_int_to_float {
-    ($from:ident, $inter:ident, $to:ident) => {
+    ($from:ident, $to:ident) => {
         impl FromValue<$from> for $to {
             const LOSSLESS: bool = false;
             fn from_value(value: &$from) -> CastValueResult<Self> {
@@ -444,7 +444,7 @@ impl_from_val_into!(U24, U48);
 impl_from_val_into!(U24, U56);
 impl_from_val_into!(U24, u64);
 impl_from_val_into!(U24, f32);
-impl_from_val_int_to_float!(U24, u32, f64);
+impl_from_val_into!(U24, f64);
 
 // U32; requires the following special conversion logic:
 //
@@ -462,7 +462,7 @@ impl_from_val_into!(u32, U40);
 impl_from_val_into!(u32, U48);
 impl_from_val_into!(u32, U56);
 impl_from_val_into!(u32, u64);
-impl_from_val_int_to_float!(u32, u32, f32);
+impl_from_val_int_to_float!(u32, f32);
 impl_from_val_into!(u32, f64);
 
 // U40; in general this is treated as a u64 when going to smaller types.
@@ -481,7 +481,7 @@ impl_from_val_into!(U40, U40);
 impl_from_val_into!(U40, U48); // target is larger
 impl_from_val_into!(U40, U56); // target is larger
 impl_from_val_into!(U40, u64); // target is larger
-impl_from_val_int_to_float!(U40, u64, f32);
+impl_from_val_int_to_float!(U40, f32);
 impl_from_val_into!(U40, f64);
 
 // U48; This is the same as u40 except that u48 -> u40 is an in-place truncation
@@ -495,7 +495,7 @@ impl_from_val_try_into!(U48, U40);
 impl_from_val_into!(U48, U48);
 impl_from_val_into!(U48, U56); // target is larger
 impl_from_val_into!(U48, u64); // target is larger
-impl_from_val_int_to_float!(U48, u64, f32);
+impl_from_val_int_to_float!(U48, f32);
 impl_from_val_into!(U48, f64);
 
 // U56; This is the same as u48 and u40, continuing the same pattern.
@@ -510,8 +510,8 @@ impl_from_val_try_into!(U56, U40);
 impl_from_val_try_into!(U56, U48);
 impl_from_val_into!(U56, U56);
 impl_from_val_into!(U56, u64);
-impl_from_val_int_to_float!(U56, u64, f32);
-impl_from_val_int_to_float!(U56, u64, f64);
+impl_from_val_int_to_float!(U56, f32);
+impl_from_val_int_to_float!(U56, f64);
 
 // U64; Generally the same as u56, continuing the same pattern
 impl_from_val_try_into!(u64, u8);
@@ -522,8 +522,8 @@ impl_from_val_try_into!(u64, U40);
 impl_from_val_try_into!(u64, U48);
 impl_from_val_try_into!(u64, U56);
 impl_from_val_into!(u64, u64);
-impl_from_val_int_to_float!(u64, u64, f32);
-impl_from_val_int_to_float!(u64, u64, f64);
+impl_from_val_int_to_float!(u64, f32);
+impl_from_val_int_to_float!(u64, f64);
 
 // F32; When converting to a primitive integer, this conversion requires a
 // loss of precision check. When converting to an unaligned integer (u24, etc)
@@ -1913,7 +1913,7 @@ mod tests {
         let x = u32::MAX;
         assert_eq!(
             f32::from_value(&x),
-            CastValueResult::new(4294967300.0, true)
+            CastValueResult::new(4_294_967_300.0_f32, true)
         );
     }
 
@@ -1980,7 +1980,7 @@ mod tests {
         let x = U40::MAX; // 1099511627775
         assert_eq!(
             f32::from_value(&x),
-            CastValueResult::new(1099511600000.0, true)
+            CastValueResult::new(1_099_511_600_000.0_f32, true)
         );
     }
 
@@ -2041,7 +2041,7 @@ mod tests {
         let x = U48::MAX; // 281474976710655
         assert_eq!(
             f32::from_value(&x),
-            CastValueResult::new(281474980000000.0, true)
+            CastValueResult::new(281_474_980_000_000.0_f32, true)
         );
     }
 
@@ -2089,7 +2089,7 @@ mod tests {
         let x = U56::MAX; // 72057594037927935
         assert_eq!(
             f32::from_value(&x),
-            CastValueResult::new(7.2057594e16, true)
+            CastValueResult::new(7.205_759_4e16_f32, true)
         );
     }
 
@@ -2110,7 +2110,7 @@ mod tests {
         let x = U56::MAX; // 72057594037927935
         assert_eq!(
             f64::from_value(&x),
-            CastValueResult::new(7.205759403792794e16, true)
+            CastValueResult::new(7.205_759_403_792_794e16_f64, true)
         );
     }
 
@@ -2152,7 +2152,7 @@ mod tests {
         let x = u64::MAX; // 18446744073709551615
         assert_eq!(
             f32::from_value(&x),
-            CastValueResult::new(1.8446744e19, true)
+            CastValueResult::new(1.844_674_4e19_f32, true)
         );
     }
 
@@ -2176,7 +2176,7 @@ mod tests {
         let x = u64::MAX;
         assert_eq!(
             f64::from_value(&x),
-            CastValueResult::new(1.8446744073709552e19, true)
+            CastValueResult::new(1.844_674_407_370_955_2e19_f64, true)
         );
     }
 

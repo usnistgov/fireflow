@@ -2820,18 +2820,15 @@ class TestCore:
             # F32
             (pl.UInt8, "F32", False),
             (pl.UInt16, "F32", False),
-            # this is a lucky fluke; u32::MAX just happens to be an exact f32
-            (pl.UInt32, "F32", False),
-            # this is a lucky fluke; u64::MAX just happens to be an exact f32
-            (pl.UInt64, "F32", False),
+            (pl.UInt32, "F32", True),
+            (pl.UInt64, "F32", True),
             (pl.Float32, "F32", False),
             (pl.Float64, "F32", True),
             # F64
             (pl.UInt8, "F64", False),
             (pl.UInt16, "F64", False),
             (pl.UInt32, "F64", False),
-            # this is a lucky fluke; u64::MAX just happens to be an exact f64
-            (pl.UInt64, "F64", False),
+            (pl.UInt64, "F64", True),
             (pl.Float32, "F64", False),
             (pl.Float64, "F64", False),
         ],

@@ -191,7 +191,7 @@ use std::iter;
 use std::marker::PhantomData;
 use std::mem;
 use std::num::{NonZeroU8, NonZeroUsize};
-use std::ops::{BitAndAssign, Shr};
+use std::ops::{BitAnd, BitAndAssign, Shr};
 use std::time::{Duration, Instant};
 
 #[cfg(feature = "serde")]
@@ -7701,7 +7701,7 @@ where
     ) -> TruncateRangeResult
     where
         T: Copy + Into<T::Prim> + Into<u64>,
-        T::Prim: Copy + PartialOrd + Bounded + BitAndAssign,
+        T::Prim: Copy + PartialOrd + Bounded + BitAndAssign + BitAnd<Output = T::Prim>,
         Bitmask<T>: Into<TextRange>,
     {
         let bitmask = self.column_schema.bitmask().into();
@@ -7778,15 +7778,20 @@ where
                             } else if range_is_error {
                                 // Value is above bitmask but range is different
                                 // from bitmask and range violation is hard
-                                // error. Mask all values and return first that
-                                // is above the range after applying the mask
-                                // (if any).
-                                self.series
-                                    .mask_and_cmp_error(bitmask, int_upper)
-                                    .map(|bitmask_pos| {
-                                        eb.into_warn_or_diag(bitmask_pos, i, true, bitmask_is_warn)
-                                    })
-                                    .map_err(|range_pos| er.into_overrange_error(range_pos, i))
+                                // error. Check if any masked values also exceed
+                                // range before doing anything. This is
+                                // necessary because the alternative is
+                                // truncating in place, which will leave the
+                                // vector in a half-truncated state if an error
+                                // is found.
+                                if self.series.any_masked_gt(bitmask, &int_upper) {
+                                    let range_pos =
+                                        self.find_masked_overrange_unchecked(bitmask, int_upper);
+                                    Err(er.into_overrange_error(range_pos, i))
+                                } else {
+                                    let mask_pos = self.series.mask(&bitmask);
+                                    Ok(eb.into_warn_or_diag(mask_pos, i, true, bitmask_is_warn))
+                                }
                             } else {
                                 // Same as previous block except that range
                                 // check is a warning. This is complicated
@@ -8297,6 +8302,24 @@ where
             .enumerate()
             .find_map(|(rowi, x)| (x > limit).then_some((rowi, x)))
             .expect("limit was checked using vectorized code before calling this")
+    }
+
+    // ditto above
+    fn find_masked_overrange_unchecked(
+        &self,
+        mask: <C::Native as FCSRepr>::Prim,
+        limit: <C::Native as FCSRepr>::Prim,
+    ) -> usize
+    where
+        <C::Native as FCSRepr>::Prim:
+            PartialOrd + BitAnd<Output = <C::Native as FCSRepr>::Prim> + Copy,
+    {
+        self.series
+            .as_ref()
+            .iter()
+            .enumerate()
+            .find_map(|(rowi, &x)| ((x & mask) > limit).then_some(rowi))
+            .expect("mask and limit was checked using vectorized code before calling this")
     }
 
     fn find_overrange_result_unchecked(
@@ -11035,9 +11058,11 @@ mod tests {
         let rng = Bitmask16::try_from(bitmask).unwrap();
         let iser = InternalSeries::<u16, u16>::from(xs.into_iter().collect::<Vec<_>>());
         let mut ser = Series::new(rng, iser);
+        let ser_orig = ser.clone();
         let i = 0;
         let res = check_range_mut_int_(&mut ser, i, bitmask_flag, range_flag);
         assert_eq!(res, Err(f(i.into(), rng)));
+        assert_eq!(ser_orig, ser);
     }
 
     fn check_int_range_mut_overrange_ok_<F>(

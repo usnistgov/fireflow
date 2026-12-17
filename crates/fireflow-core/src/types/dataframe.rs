@@ -27,7 +27,7 @@ use std::cmp::Ordering;
 use std::marker::PhantomData;
 use std::mem;
 use std::num::NonZeroUsize;
-use std::ops::BitAndAssign;
+use std::ops::{BitAnd, BitAndAssign};
 use std::slice::{Iter as SliceIter, from_raw_parts};
 use std::vec::IntoIter as VecIntoIter;
 
@@ -1412,6 +1412,22 @@ impl<Prim, Wrapped> InternalSeries<Prim, Wrapped> {
         self.as_ref().iter().fold(false, |hit, x| hit | (x > limit))
     }
 
+    /// Return true if any value exceeds `limit` when masked with `mask`.
+    pub(crate) fn any_masked_gt(&self, mask: Prim, limit: &Prim) -> bool
+    where
+        Prim: Copy + PartialOrd + BitAnd<Output = Prim>,
+    {
+        // TODO does this actually vectorize? This function is used rarely so
+        // it doesn't matter much how fast it is.
+        #[allow(
+            clippy::needless_bitwise_bool,
+            reason = "this is needed for vectorization"
+        )]
+        self.as_ref()
+            .iter()
+            .fold(false, |hit, &x| hit | (&(x & mask) > limit))
+    }
+
     /// Truncate all values and return position of first truncated value.
     ///
     /// This assumes there is at least one value to truncate.
@@ -1514,47 +1530,6 @@ impl<Prim, Wrapped> InternalSeries<Prim, Wrapped> {
         } else {
             MaskedRangeResult::RangeOnly(range_pos)
         }
-    }
-
-    /// Mask integers above `mask` and return first position exceeding 'range'.
-    ///
-    /// ASSUME at least one value is above `mask`; the returned value is
-    /// meaningless otherwise. Also ASSUME that `range` is expressible within
-    /// the bits in `mask` and is also less than `mask`. If the latter is not
-    /// true this function is unnecessarily complex.
-    pub(crate) fn mask_and_cmp_error(&mut self, mask: Prim, range: Prim) -> Result<usize, usize>
-    where
-        Prim: Copy + PartialOrd + BitAndAssign,
-    {
-        // TODO error W2
-        let mut xs = mem::take(&mut self.inner)
-            .into_mut()
-            .right_or_else(Buffer::to_vec);
-        let mut found_mask = false;
-        let mut mask_pos = 0;
-        for (rowi, x) in xs.iter_mut().enumerate() {
-            if *x <= range {
-                continue;
-            }
-            if *x > mask {
-                *x &= mask;
-                // Store position of first masked value
-                if !found_mask {
-                    mask_pos = rowi;
-                    found_mask = true;
-                }
-                // If value is masked, test again to see if it is over the other
-                // limit. Note that masking is different from truncation;
-                // masking 10000001 with 01111111 results in 00000001.
-                if *x > range {
-                    return Err(rowi);
-                }
-            } else {
-                return Err(rowi);
-            }
-        }
-        self.inner = Buffer::from(xs);
-        Ok(mask_pos)
     }
 
     fn truncate_from_samesize_int(buf: Buffer<Prim>) -> CastSeriesResult<Self>

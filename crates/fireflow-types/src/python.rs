@@ -243,6 +243,7 @@ impl_str_enum!(
 
 pub const SUPP_OFFSET_ORIGIN_EMPTY_LEVEL: &NEStr = ne_str!("empty");
 pub const SUPP_OFFSET_ORIGIN_UNPARSED_LEVEL: &NEStr = ne_str!("unparsed");
+pub const SUPP_OFFSET_ORIGIN_HALF_PARSED_LEVEL: &NEStr = ne_str!("half_parsed");
 pub const SUPP_OFFSET_ORIGIN_MALFORMED_LEVEL: &NEStr = ne_str!("malformed");
 pub const SUPP_OFFSET_ORIGIN_DUP_PTEXT_LEVEL: &NEStr = ne_str!("dup_ptext");
 pub const SUPP_OFFSET_ORIGIN_DUP_ANALYSIS_LEVEL: &NEStr = ne_str!("dup_analysis");
@@ -262,6 +263,7 @@ impl_str_enum!(
     pub SuppTEXTOffsetOriginLevelError,
     Empty                 => SUPP_OFFSET_ORIGIN_EMPTY_LEVEL,
     Unparsed              => SUPP_OFFSET_ORIGIN_UNPARSED_LEVEL,
+    HalfParsed            => SUPP_OFFSET_ORIGIN_HALF_PARSED_LEVEL,
     Malformed             => SUPP_OFFSET_ORIGIN_MALFORMED_LEVEL,
     DuplicatesPrimaryTEXT => SUPP_OFFSET_ORIGIN_DUP_PTEXT_LEVEL,
     DuplicatesAnalysis    => SUPP_OFFSET_ORIGIN_DUP_ANALYSIS_LEVEL,
@@ -276,6 +278,7 @@ impl_str_enum!(
 pub const TEXT_OFFSET_ORIGIN_EMPTY_TEXT_LEVEL: &NEStr = ne_str!("empty_text");
 pub const TEXT_OFFSET_ORIGIN_IGNORED_LEVEL: &NEStr = ne_str!("ignored");
 pub const TEXT_OFFSET_ORIGIN_UNPARSED_LEVEL: &NEStr = ne_str!("unparsed");
+pub const TEXT_OFFSET_ORIGIN_HALF_PARSED_LEVEL: &NEStr = ne_str!("half_parsed");
 pub const TEXT_OFFSET_ORIGIN_MALFORMED_LEVEL: &NEStr = ne_str!("malformed");
 pub const TEXT_OFFSET_ORIGIN_MATCH_LEVEL: &NEStr = ne_str!("match");
 pub const TEXT_OFFSET_ORIGIN_MISMATCH_HEADER_LEVEL: &NEStr = ne_str!("mismatch_header");
@@ -294,6 +297,7 @@ impl_str_enum!(
     EmptyTEXT      => TEXT_OFFSET_ORIGIN_EMPTY_TEXT_LEVEL,
     Ignored        => TEXT_OFFSET_ORIGIN_IGNORED_LEVEL,
     Unparsed       => TEXT_OFFSET_ORIGIN_UNPARSED_LEVEL,
+    HalfParsed     => TEXT_OFFSET_ORIGIN_HALF_PARSED_LEVEL,
     Malformed      => TEXT_OFFSET_ORIGIN_MALFORMED_LEVEL,
     Match          => TEXT_OFFSET_ORIGIN_MATCH_LEVEL,
     MismatchHeader => TEXT_OFFSET_ORIGIN_MISMATCH_HEADER_LEVEL,

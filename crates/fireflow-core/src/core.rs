@@ -54,7 +54,7 @@ use crate::meas::{
     VersionMeasSet, impl_ref_specific_ro, impl_ref_specific_rw,
 };
 use crate::segment::read::{
-    AnyAnalysisOffsets, AnyDataOffsets, HeaderOrTextOffsets, IndexedOtherOffsets,
+    AnyAnalysisOffsets, AnyDataOffsets, HalfParsedOffset, HeaderOrTextOffsets, IndexedOtherOffsets,
     IsAbsoluteOffsetPair as _, IsOffsetPair as _, KeyedOptSegmentWithDefault as _,
     KeyedReqSegmentWithDefault as _, OffsetPairsOverlapError, OffsetsMismatchError,
     OptOffsetsWithDefaultWarning, OriginalOffsets, PrimaryTextOffsets, ReqOffsetsWithDefaultError,
@@ -964,6 +964,10 @@ pub enum TEXTOffsetsOrigin {
     // TODO this could either mean the offsets were entirely missing or that
     // they were present but could not be parsed into numbers.
     Unparsed,
+    /// TEXT offsets are required but only one was present.
+    ///
+    /// This only applies to ANALYSIS offsets in FCS 3.2.
+    HalfParsed(HalfParsedOffset),
     /// TEXT offsets are required but were numerically malformed.
     Malformed(OriginalOffsets),
     /// TEXT offsets present and match HEADER exactly.
@@ -7439,21 +7443,25 @@ impl TEXTOffsetsOrigin {
         uncorr: Option<OriginalOffsets>,
         overlaps: Vec<TextToHeaderOrSuppOffsetsOverlap>,
         overflow: Option<TextOffsetsOverflow>,
+        half_offsets: Option<(i128, bool)>,
     ) -> PyResult<Self> {
-        let ret = match (level, uncorr, &overlaps[..], overflow) {
-            (py::TEXTOffsetOriginType::EmptyTEXT, None, [], None) => Self::EmptyTEXT,
-            (py::TEXTOffsetOriginType::Ignored, u, [], None) => Self::Ignored(u),
-            (py::TEXTOffsetOriginType::Unparsed, None, [], None) => Self::Unparsed,
-            (py::TEXTOffsetOriginType::Malformed, Some(u), [], None) => Self::Malformed(u),
-            (py::TEXTOffsetOriginType::Match, None, [], None) => Self::Match,
-            (py::TEXTOffsetOriginType::MismatchHeader, Some(u), [], None) => {
+        let ret = match (level, uncorr, &overlaps[..], overflow, half_offsets) {
+            (py::TEXTOffsetOriginType::EmptyTEXT, None, [], None, None) => Self::EmptyTEXT,
+            (py::TEXTOffsetOriginType::Ignored, u, [], None, None) => Self::Ignored(u),
+            (py::TEXTOffsetOriginType::Unparsed, None, [], None, None) => Self::Unparsed,
+            (py::TEXTOffsetOriginType::Malformed, Some(u), [], None, None) => Self::Malformed(u),
+            (py::TEXTOffsetOriginType::Match, None, [], None, None) => Self::Match,
+            (py::TEXTOffsetOriginType::MismatchHeader, Some(u), [], None, None) => {
                 Self::MismatchHeader(u)
             }
-            (py::TEXTOffsetOriginType::MismatchTEXT, Some(u), _, _) => Self::MismatchTEXT(
+            (py::TEXTOffsetOriginType::MismatchTEXT, Some(u), _, _, None) => Self::MismatchTEXT(
                 MismatchedTEXTOffsetOrigin::new(false, u, overlaps, overflow),
             ),
-            (py::TEXTOffsetOriginType::EmptyHeader, Some(u), _, _) => {
+            (py::TEXTOffsetOriginType::EmptyHeader, Some(u), _, _, None) => {
                 Self::MismatchTEXT(MismatchedTEXTOffsetOrigin::new(true, u, overlaps, overflow))
+            }
+            (py::TEXTOffsetOriginType::HalfParsed, _, _, _, Some((o, b))) => {
+                Self::HalfParsed(HalfParsedOffset::new(o, b))
             }
             _ => {
                 return Err(PyValueError::new_err(
@@ -7471,6 +7479,7 @@ impl TEXTOffsetsOrigin {
             Self::EmptyTEXT => py::TEXTOffsetOriginType::EmptyTEXT,
             Self::Ignored(_) => py::TEXTOffsetOriginType::Ignored,
             Self::Unparsed => py::TEXTOffsetOriginType::Unparsed,
+            Self::HalfParsed(_) => py::TEXTOffsetOriginType::HalfParsed,
             Self::Malformed(_) => py::TEXTOffsetOriginType::Malformed,
             Self::Match => py::TEXTOffsetOriginType::Match,
             Self::MismatchHeader(_) => py::TEXTOffsetOriginType::MismatchHeader,
@@ -7486,9 +7495,19 @@ impl TEXTOffsetsOrigin {
 
     #[cfg(feature = "python")]
     #[must_use]
+    pub fn py_half_offsets(&self) -> Option<(i128, bool)> {
+        if let Self::HalfParsed(h) = self {
+            Some((h.offset, h.is_begin))
+        } else {
+            None
+        }
+    }
+
+    #[cfg(feature = "python")]
+    #[must_use]
     pub fn py_original_offsets(&self) -> Option<OriginalOffsets> {
         match self {
-            Self::EmptyTEXT | Self::Unparsed | Self::Match => None,
+            Self::EmptyTEXT | Self::Unparsed | Self::Match | Self::HalfParsed(_) => None,
             Self::MismatchHeader(u) | Self::Malformed(u) => Some(*u),
             Self::Ignored(u) => *u,
             Self::MismatchTEXT(x) => Some(x.uncorr),

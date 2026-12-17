@@ -1325,6 +1325,7 @@ pub fn impl_py_supp_text_offsets_origin(input: TokenStream) -> TokenStream {
     const OTHER_INDEX: &str = "other_index";
     const OVERLAPS: &str = "overlaps";
     const OVERFLOW: &str = "overflow";
+    const HALF_OFFSETS: &str = "half_offsets";
 
     let path = parse_macro_input!(input as Path);
     let name = path.segments.last().unwrap().ident.clone();
@@ -1390,6 +1391,16 @@ pub fn impl_py_supp_text_offsets_origin(input: TokenStream) -> TokenStream {
     )
     .into_ro(|_, _| quote!(self.0.py_overflow().map(Into::into)));
 
+    let half_offsets = DocArg::new_param(
+        HALF_OFFSETS,
+        PyOpt::new1(PyTuple::new1(RsInt::I128).add(PyBool::default())),
+        format!(
+            "A single supp {TEXT} offset if only one was present. \
+             Second element will be {TRUE} if the offset was the beginning offset."
+        ),
+    )
+    .into_ro(|_, _| quote!(self.0.py_half_offsets()));
+
     let args = [
         origin_type,
         final_offsets,
@@ -1397,6 +1408,7 @@ pub fn impl_py_supp_text_offsets_origin(input: TokenStream) -> TokenStream {
         other_index,
         overlaps,
         overflow,
+        half_offsets,
     ];
 
     let doc = DocString::new_class(format!(
@@ -1419,6 +1431,12 @@ pub fn impl_py_supp_text_offsets_origin(input: TokenStream) -> TokenStream {
          either because they were missing entirely or the keywords were not \
          valid numbers. All other attributes are null.",
         code_str(tp::SUPP_OFFSET_ORIGIN_UNPARSED_LEVEL)
+    ))
+    .para(format!(
+        "* {}: offsets were optional based on version and only one was parsed. \
+         The single offset will be encoded in {HALF_OFFSETS}. \
+         All other attributes are null.",
+        code_str(tp::SUPP_OFFSET_ORIGIN_HALF_PARSED_LEVEL)
     ))
     .para(format!(
         "* {}: offsets were required based on version, were parsed to digits, \
@@ -1479,7 +1497,8 @@ pub fn impl_py_supp_text_offsets_origin(input: TokenStream) -> TokenStream {
                     original_offsets,
                     other_index,
                     overlaps.into_iter().map(Into::into).collect(),
-                    overflow.map(Into::into)
+                    overflow.map(Into::into),
+                    half_offsets
                 )?;
                 Ok(ret.into())
             }
@@ -1507,6 +1526,7 @@ pub fn impl_py_text_offsets_origin(input: TokenStream) -> TokenStream {
     const ORIGINAL_OFFSETS: &str = "original_offsets";
     const OVERLAPS: &str = "overlaps";
     const OVERFLOW: &str = "overflow";
+    const HALF_OFFSETS: &str = "half_offsets";
 
     let path = parse_macro_input!(input as Path);
     let name = path.segments.last().unwrap().ident.clone();
@@ -1553,7 +1573,23 @@ pub fn impl_py_text_offsets_origin(input: TokenStream) -> TokenStream {
     )
     .into_ro(|_, _| quote!(self.0.py_overflow().map(Into::into)));
 
-    let args = [origin_type, original_offsets, overlaps, overflow];
+    let half_offsets = DocArg::new_param(
+        HALF_OFFSETS,
+        PyOpt::new1(PyTuple::new1(RsInt::I128).add(PyBool::default())),
+        format!(
+            "A single supp {TEXT} offset if only one was present. \
+             Second element will be {TRUE} if the offset was the beginning offset."
+        ),
+    )
+    .into_ro(|_, _| quote!(self.0.py_half_offsets()));
+
+    let args = [
+        origin_type,
+        original_offsets,
+        overlaps,
+        overflow,
+        half_offsets,
+    ];
     let doc = DocString::new_class(format!(
         "Output from reading {DATA} or {ANALYSIS} offsets from {TEXT} in file."
     ))
@@ -1580,6 +1616,12 @@ pub fn impl_py_text_offsets_origin(input: TokenStream) -> TokenStream {
          either because they were missing entirely or the keywords were not \
          valid numbers. All other attributes are null.",
         code_str(tp::TEXT_OFFSET_ORIGIN_UNPARSED_LEVEL)
+    ))
+    .para(format!(
+        "* {}: offsets were optional based on version and only one was parsed. \
+         The single offset will be encoded in {HALF_OFFSETS}. \
+         All other attributes are null.",
+        code_str(tp::TEXT_OFFSET_ORIGIN_HALF_PARSED_LEVEL)
     ))
     .para(format!(
         "* {}: offsets were required based on version, were parsed to digits, \
@@ -1624,7 +1666,8 @@ pub fn impl_py_text_offsets_origin(input: TokenStream) -> TokenStream {
                     origin_type,
                     original_offsets,
                     overlaps.into_iter().map(Into::into).collect(),
-                    overflow.map(Into::into)
+                    overflow.map(Into::into),
+                    half_offsets
                 )?;
                 Ok(ret.into())
             }
@@ -7333,6 +7376,7 @@ enum RsInt {
     U64,
     U128,
     I32,
+    I128,
     Usize,
     NonZeroU8,
     NonZeroU64,
@@ -7683,6 +7727,7 @@ impl HasRustPath for RsInt {
             Self::U32 => parse_quote!(u32),
             Self::U64 => parse_quote!(u64),
             Self::U128 => parse_quote!(u128),
+            Self::I128 => parse_quote!(i128),
             Self::Usize => parse_quote!(usize),
             Self::NonZeroU8 => parse_quote!(std::num::NonZeroU8),
             Self::NonZeroU64 => parse_quote!(std::num::NonZeroU64),

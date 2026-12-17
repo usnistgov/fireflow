@@ -32,13 +32,14 @@ use crate::logging::{
 };
 use crate::macros::def_summary;
 use crate::segment::read::{
-    AnyRegion, AreNamedOffsets, DatasetOverflowError, GuessOtherWidthError, HasOneName as _,
-    HasRegion, HeaderOffsetsName, HeaderOffsetsOverflow, IsAbsoluteOffsetPair as _,
-    IsDataOrAnalysis, IsOffsetPair as _, KeyedOptSegment as _, KeyedReqSegment as _,
-    NonEmptyOffsets, OffsetPairsOverlapError, OffsetsOverlap, OptOffsetsError, OptSegmentKeyError,
-    OriginalOffsets, PairResult, PrimaryTextOffsets, ReqOffsetsError, ReqSegmentKeyError,
-    SuppOffsetsOverflow, SuppTextOffsetsName, SuppToHeaderOffsetsOverlap, SupplementalTextOffsets,
-    TEXTOffsets, TextOffsetsName, TextToHeaderOrSuppOffsetsOverlap,
+    AnyRegion, AreNamedOffsets, DatasetOverflowError, GuessOtherWidthError, HalfParsedOffset,
+    HasOneName as _, HasRegion, HeaderOffsetsName, HeaderOffsetsOverflow,
+    IsAbsoluteOffsetPair as _, IsDataOrAnalysis, IsOffsetPair as _, KeyedOptSegment as _,
+    KeyedReqSegment as _, NonEmptyOffsets, OffsetPairsOverlapError, OffsetsOverlap,
+    OptOffsetsError, OptPairResult, OptSegmentKeyError, OriginalOffsets, PairResult,
+    PrimaryTextOffsets, ReqOffsetsError, ReqSegmentKeyError, SuppOffsetsOverflow,
+    SuppTextOffsetsName, SuppToHeaderOffsetsOverlap, SupplementalTextOffsets, TEXTOffsets,
+    TextOffsetsName, TextToHeaderOrSuppOffsetsOverlap,
 };
 use crate::std_index::index::{RawStdKeyIndex, StdLookupTx};
 use crate::text::keywords::{
@@ -582,6 +583,10 @@ pub enum SuppTEXTOffsetsOutput {
     Empty,
     /// Offsets required but could not be parsed.
     Unparsed,
+    /// Offsets required but only one was present.
+    ///
+    /// This can only happen in FCS 3.2.
+    HalfParsed(HalfParsedOffset),
     /// Offsets required but were numerically malformed.
     Malformed(OriginalOffsets),
     /// Offsets present but perfectly duplicated primary TEXT and thus were ignored.
@@ -593,6 +598,7 @@ pub enum SuppTEXTOffsetsOutput {
     /// This will only happen if the user configuration regards supp TEXT as
     /// another OTHER segment.
     DuplicatesOther(usize),
+    // TODO if only one offset was parsed this will be none
     /// Offsets present but ignored by user configuration.
     Ignored(Option<OriginalOffsets>),
     /// Offsets present and valid but converted to OTHER by user configuration.
@@ -2622,6 +2628,7 @@ impl SuppTEXTOffsetsOutput {
         enum OffsetResult {
             Empty,
             Missing,
+            HalfParsed(HalfParsedOffset),
             Malformed(OriginalOffsets),
             Valid(SupplementalTextOffsets, OriginalOffsets),
         }
@@ -2763,24 +2770,30 @@ impl SuppTEXTOffsetsOutput {
                 }
             }
             Version::FCS3_2 => {
-                // TODO error W9
                 let x0 = get_opt::<Beginstext>(index).map_err(OptSegmentKeyError::Begin);
                 let x1 = get_opt::<Endstext>(index).map_err(OptSegmentKeyError::End);
-                let pair = OneOrTwo::from_results(x0, x1).map(|(x, y)| x.zip(y));
+                let pair = OneOrTwo::from_results(x0, x1);
                 let res =
                     match SupplementalTextSegmentId::with_opt_pair(pair, config_corr, reader, conf)
                     {
                         None => Ok(OffsetResult::Empty),
-                        Some(PairResult::Valid(final_, orig)) => {
-                            Ok(OffsetResult::Valid(final_, orig))
-                        }
-                        Some(PairResult::Malformed(orig, e)) => {
-                            let r = OffsetResult::Malformed(orig);
-                            Err((r, OneOrTwo::One(OptOffsetsError::Segment(e))))
-                        }
-                        Some(PairResult::Unparsed(es)) => {
-                            Err((OffsetResult::Missing, es.fmap(OptOffsetsError::Key)))
-                        }
+                        Some(e) => match e {
+                            OptPairResult::Inner(ee) => match ee {
+                                PairResult::Valid(final_, orig) => {
+                                    Ok(OffsetResult::Valid(final_, orig))
+                                }
+                                PairResult::Malformed(orig, eee) => {
+                                    let r = OffsetResult::Malformed(orig);
+                                    Err((r, OneOrTwo::One(OptOffsetsError::Segment(eee))))
+                                }
+                                PairResult::Unparsed(es) => {
+                                    Err((OffsetResult::Missing, es.fmap(OptOffsetsError::Key)))
+                                }
+                            },
+                            OptPairResult::HalfParsed(half_parsed) => {
+                                Ok(OffsetResult::HalfParsed(half_parsed))
+                            }
+                        },
                     };
                 match res {
                     Ok(x) => LogResult::new_ok(x),
@@ -2805,6 +2818,14 @@ impl SuppTEXTOffsetsOutput {
                         Self::Ignored(Some(uncorr))
                     } else {
                         Self::Malformed(uncorr)
+                    };
+                    LogResult::new_ok(out)
+                }
+                OffsetResult::HalfParsed(half_parsed) => {
+                    let out = if hconf.process_supp_text.is_ignore() {
+                        Self::Ignored(None)
+                    } else {
+                        Self::HalfParsed(half_parsed)
                     };
                     LogResult::new_ok(out)
                 }
@@ -2917,36 +2938,74 @@ impl SuppTEXTOffsetsOutput {
         other_index: Option<usize>,
         overlaps: Vec<SuppToHeaderOffsetsOverlap>,
         overflow: Option<SuppOffsetsOverflow>,
+        half_offsets: Option<(i128, bool)>,
     ) -> PyResult<Self> {
-        match (level, seg, uncorr, other_index, &overlaps[..], overflow) {
-            (py::SuppTEXTOffsetOriginType::Empty, None, None, None, [], None) => Ok(Self::Empty),
-            (py::SuppTEXTOffsetOriginType::Unparsed, None, None, None, [], None) => {
+        match (
+            level,
+            seg,
+            uncorr,
+            other_index,
+            &overlaps[..],
+            overflow,
+            half_offsets,
+        ) {
+            (py::SuppTEXTOffsetOriginType::Empty, None, None, None, [], None, None) => {
+                Ok(Self::Empty)
+            }
+            (py::SuppTEXTOffsetOriginType::Unparsed, None, None, None, [], None, None) => {
                 Ok(Self::Unparsed)
             }
-            (py::SuppTEXTOffsetOriginType::Malformed, None, Some(u), None, [], None) => {
+            (py::SuppTEXTOffsetOriginType::Malformed, None, Some(u), None, [], None, None) => {
                 Ok(Self::Malformed(u))
             }
-            (py::SuppTEXTOffsetOriginType::DuplicatesPrimaryTEXT, None, None, None, [], None) => {
-                Ok(Self::DuplicatesPrimaryTEXT)
-            }
-            (py::SuppTEXTOffsetOriginType::DuplicatesAnalysis, None, None, None, [], None) => {
-                Ok(Self::DuplicatesAnalysis)
-            }
-            (py::SuppTEXTOffsetOriginType::Ignored, None, u, None, [], None) => {
+            (
+                py::SuppTEXTOffsetOriginType::DuplicatesPrimaryTEXT,
+                None,
+                None,
+                None,
+                [],
+                None,
+                None,
+            ) => Ok(Self::DuplicatesPrimaryTEXT),
+            (
+                py::SuppTEXTOffsetOriginType::DuplicatesAnalysis,
+                None,
+                None,
+                None,
+                [],
+                None,
+                None,
+            ) => Ok(Self::DuplicatesAnalysis),
+            (py::SuppTEXTOffsetOriginType::Ignored, None, u, None, [], None, None) => {
                 Ok(Self::Ignored(u))
             }
-            (py::SuppTEXTOffsetOriginType::DuplicatesOther, None, None, Some(i), _, _) => {
+            (py::SuppTEXTOffsetOriginType::DuplicatesOther, None, None, Some(i), _, _, None) => {
                 Ok(Self::DuplicatesOther(i))
             }
-            (py::SuppTEXTOffsetOriginType::DuplicatesOther, Some(s), Some(u), Some(i), _, _) => Ok(
-                Self::Valid(ValidSuppTEXTOffsets::new(s, u, Some(i), overlaps, overflow)),
-            ),
-            (py::SuppTEXTOffsetOriginType::Other, Some(s), Some(u), Some(i), _, _) => Ok(
+            (
+                py::SuppTEXTOffsetOriginType::DuplicatesOther,
+                Some(s),
+                Some(u),
+                Some(i),
+                _,
+                _,
+                None,
+            ) => Ok(Self::Valid(ValidSuppTEXTOffsets::new(
+                s,
+                u,
+                Some(i),
+                overlaps,
+                overflow,
+            ))),
+            (py::SuppTEXTOffsetOriginType::Other, Some(s), Some(u), Some(i), _, _, None) => Ok(
                 Self::Other(ConvertedSuppTEXTOffsets::new(s, u, i, overlaps, overflow)),
             ),
-            (py::SuppTEXTOffsetOriginType::Valid, Some(s), Some(u), None, _, _) => Ok(Self::Valid(
-                ValidSuppTEXTOffsets::new(s, u, None, overlaps, overflow),
-            )),
+            (py::SuppTEXTOffsetOriginType::Valid, Some(s), Some(u), None, _, _, None) => Ok(
+                Self::Valid(ValidSuppTEXTOffsets::new(s, u, None, overlaps, overflow)),
+            ),
+            (py::SuppTEXTOffsetOriginType::HalfParsed, _, _, _, _, _, Some((o, b))) => {
+                Ok(Self::HalfParsed(HalfParsedOffset::new(o, b)))
+            }
             _ => Err(PyValueError::new_err(
                 "invalid combination of level and values, see class-level docstring",
             )),
@@ -2960,6 +3019,7 @@ impl SuppTEXTOffsetsOutput {
         match self {
             Self::Empty => py::SuppTEXTOffsetOriginType::Empty,
             Self::Unparsed => py::SuppTEXTOffsetOriginType::Unparsed,
+            Self::HalfParsed { .. } => py::SuppTEXTOffsetOriginType::HalfParsed,
             Self::Malformed(_) => py::SuppTEXTOffsetOriginType::Malformed,
             Self::DuplicatesPrimaryTEXT => py::SuppTEXTOffsetOriginType::DuplicatesPrimaryTEXT,
             Self::DuplicatesAnalysis => py::SuppTEXTOffsetOriginType::DuplicatesAnalysis,
@@ -2979,10 +3039,22 @@ impl SuppTEXTOffsetsOutput {
     /// Project the original offsets if they exist
     #[cfg(feature = "python")]
     #[must_use]
+    pub fn py_half_offsets(&self) -> Option<(i128, bool)> {
+        if let Self::HalfParsed(h) = self {
+            Some((h.offset, h.is_begin))
+        } else {
+            None
+        }
+    }
+
+    /// Project the original offsets if they exist
+    #[cfg(feature = "python")]
+    #[must_use]
     pub fn py_original_offsets(&self) -> Option<OriginalOffsets> {
         match self {
             Self::Empty
             | Self::Unparsed
+            | Self::HalfParsed { .. }
             | Self::DuplicatesPrimaryTEXT
             | Self::DuplicatesAnalysis
             | Self::DuplicatesOther(_) => None,

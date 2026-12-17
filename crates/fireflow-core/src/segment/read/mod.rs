@@ -351,6 +351,8 @@ pub(crate) enum ChoseHeaderReason {
     Ignored(Option<OriginalOffsets>),
     /// TEXT is required but could not be parsed.
     Unparsed,
+    /// TEXT is required but only one offset was parsed.
+    HalfParsed(HalfParsedOffset),
     /// TEXT is required but was numerically malformed.
     Malformed(OriginalOffsets),
     /// TEXT matches HEADER, HEADER chosen arbitrarily
@@ -359,11 +361,24 @@ pub(crate) enum ChoseHeaderReason {
     Mismatch(OriginalOffsets),
 }
 
+#[derive(new, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+pub struct HalfParsedOffset {
+    pub offset: i128,
+    pub is_begin: bool,
+}
+
 /// Result from parsing a pair of strings into a segment offset pair
 pub(crate) enum PairResult<T, E> {
     Valid(Offsets<T, OffsetsFromTEXT>, OriginalOffsets),
     Malformed(OriginalOffsets, NewOffsetPairError),
     Unparsed(OneOrTwo<E>),
+}
+
+/// Result from parsing a pair of strings into an optional segment offset pair
+pub(crate) enum OptPairResult<T, E> {
+    Inner(PairResult<T, E>),
+    HalfParsed(HalfParsedOffset),
 }
 
 /// An intermediate result struct for overlaps
@@ -1161,10 +1176,10 @@ impl KeyedReqSegmentWithDefault for AnalysisSegmentId {
 
 // Implement operations for TEXT segments which are optional
 
-type OptPair<B, E> = Result<Option<(i128, i128)>, OneOrTwo<OptSegmentKeyError<B, E>>>;
+type OptPair<B, E> = Result<(Option<i128>, Option<i128>), OneOrTwo<OptSegmentKeyError<B, E>>>;
 
 type WithOptPairResult<T> =
-    Option<PairResult<T, OptSegmentKeyError<<T as KeyedOffsets>::B, <T as KeyedOffsets>::E>>>;
+    Option<OptPairResult<T, OptSegmentKeyError<<T as KeyedOffsets>::B, <T as KeyedOffsets>::E>>>;
 
 macro_rules! lookup_opt {
     ($kws:ident, $fun:ident, $($gen:tt),*) => {{
@@ -1196,31 +1211,39 @@ where
         Self::E: Copy,
         D: HasDatasetBegin,
     {
+        let go = |offset, is_begin| {
+            Some(OptPairResult::HalfParsed(HalfParsedOffset::new(
+                offset, is_begin,
+            )))
+        };
         match pair {
-            Ok(None) => None,
-            Ok(Some((x0, x1))) => {
+            Ok((None, None)) => None,
+            Ok((Some(offset), None)) => go(offset, true),
+            Ok((None, Some(offset))) => go(offset, false),
+            Ok((Some(x0), Some(x1))) => {
                 let (res, raw) = Self::pair_to_offsets(x0, x1, corr, reader, conf);
                 match res {
-                    Ok(final_pair) => Some(PairResult::Valid(final_pair, raw)),
-                    Err(e) => Some(PairResult::Malformed(raw, e)),
+                    Ok(final_pair) => {
+                        Some(OptPairResult::Inner(PairResult::Valid(final_pair, raw)))
+                    }
+                    Err(e) => Some(OptPairResult::Inner(PairResult::Malformed(raw, e))),
                 }
             }
-            Err(e) => Some(PairResult::Unparsed(e)),
+            Err(e) => Some(OptPairResult::Inner(PairResult::Unparsed(e))),
         }
     }
 
-    // TODO error W9
     fn get_opt_pair(kws: &StdLookupTx) -> OptPair<Self::B, Self::E> {
         let x0 = Self::get_opt::<Self::B>(kws).map_err(OptSegmentKeyError::Begin);
         let x1 = Self::get_opt::<Self::E>(kws).map_err(OptSegmentKeyError::End);
-        OneOrTwo::from_results(x0, x1).map(|(x, y)| x.zip(y))
+        OneOrTwo::from_results(x0, x1)
     }
 
     fn remove_opt_pair(kws: &mut StdLookupTx) -> OptPair<Self::B, Self::E> {
         // TODO these should process optional keywords the same as everything else
         let x0 = Self::remove_opt::<Self::B>(kws).map_err(OptSegmentKeyError::Begin);
         let x1 = Self::remove_opt::<Self::E>(kws).map_err(OptSegmentKeyError::End);
-        OneOrTwo::from_results(x0, x1).map(|(x, y)| x.zip(y))
+        OneOrTwo::from_results(x0, x1)
     }
 
     fn get_opt<K>(kws: &StdLookupTx) -> Result<Option<i128>, ParseKeyError<ParseIntError, K>>
@@ -1393,11 +1416,20 @@ where
             }
         };
 
+        let half_parsed = |offset, is_begin| {
+            header_pair(ChoseHeaderReason::HalfParsed(HalfParsedOffset::new(
+                offset, is_begin,
+            )))
+        };
+
         match pair {
             // No TEXT segment found, but no errors either, just use HEADER
-            Ok(None) => LogResult::new_ok(header_pair(ChoseHeaderReason::Empty)),
+            Ok((None, None)) => LogResult::new_ok(header_pair(ChoseHeaderReason::Empty)),
+            // Only one offset found, use HEADER and return the one that was found
+            Ok((Some(x0), None)) => LogResult::new_ok(half_parsed(x0, true)),
+            Ok((None, Some(x1))) => LogResult::new_ok(half_parsed(x1, false)),
             // TEXT offsets found without errors, compare with HEADER
-            Ok(Some((x0, x1))) => {
+            Ok((Some(x0), Some(x1))) => {
                 let uncorr_txt = OriginalOffsets::new(x0, x1);
                 if ignore.is_set() {
                     // Ignore is set, return uncorrected offsets immediately
@@ -2249,6 +2281,9 @@ impl<I> HeaderOrTextOffsets<I> {
                     ChoseHeaderReason::Ignored(uncorr) => TEXTOffsetsOrigin::Ignored(uncorr),
                     ChoseHeaderReason::Unparsed => TEXTOffsetsOrigin::Unparsed,
                     ChoseHeaderReason::Malformed(uncorr) => TEXTOffsetsOrigin::Malformed(uncorr),
+                    ChoseHeaderReason::HalfParsed(half_offset) => {
+                        TEXTOffsetsOrigin::HalfParsed(half_offset)
+                    }
                     ChoseHeaderReason::Match => TEXTOffsetsOrigin::Match,
                     ChoseHeaderReason::Mismatch(uncorr) => {
                         TEXTOffsetsOrigin::MismatchHeader(uncorr)

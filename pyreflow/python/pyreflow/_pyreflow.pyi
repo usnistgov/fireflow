@@ -3907,6 +3907,7 @@ class SuppTEXTOffsetsOutput:
         other_index: int | None,
         overlaps: list[SuppToHeaderOffsetsOverlap],
         overflow: SuppOffsetsOverflow | None,
+        half_offsets: tuple[int, bool] | None,
     ) -> Self: ...
     def __deepcopy__(self, memo: Any) -> Self: ...
     @property
@@ -3921,6 +3922,8 @@ class SuppTEXTOffsetsOutput:
     def overlaps(self) -> list[SuppToHeaderOffsetsOverlap]: ...
     @property
     def overflow(self) -> SuppOffsetsOverflow | None: ...
+    @property
+    def half_offsets(self) -> tuple[int, bool] | None: ...
 
 @final
 class TEXTOffsetsOrigin:
@@ -3930,6 +3933,7 @@ class TEXTOffsetsOrigin:
         original_offsets: pft.OriginalOffsets | None,
         overlaps: list[TextToHeaderOrSuppOffsetsOverlap],
         overflow: TextOffsetsOverflow | None,
+        half_offsets: tuple[int, bool] | None,
     ) -> Self: ...
     def __deepcopy__(self, memo: Any) -> Self: ...
     @property
@@ -3940,6 +3944,8 @@ class TEXTOffsetsOrigin:
     def overlaps(self) -> list[TextToHeaderOrSuppOffsetsOverlap]: ...
     @property
     def overflow(self) -> TextOffsetsOverflow | None: ...
+    @property
+    def half_offsets(self) -> tuple[int, bool] | None: ...
 
 @final
 class RepairDiagnostics:

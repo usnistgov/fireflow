@@ -1,5 +1,5 @@
 use crate::text::keywords::TextRange;
-use crate::types::dataframe::FromValue;
+use crate::types::data::FromValue;
 
 use bigdecimal::BigDecimal;
 use bigdecimal::num_bigint::Sign;

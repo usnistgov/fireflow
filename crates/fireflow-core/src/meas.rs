@@ -45,7 +45,7 @@ use crate::text::named_vec::{
     RenameError, SetCenterError, SetElementsError, SetKeysError, SetNamesError, SetValuesError,
 };
 use crate::text::optional::{Identity, MightHave, Nothing};
-use crate::types::dataframe::PrimitiveDataFrame;
+use crate::types::data::PrimitiveDataFrame;
 use crate::types::shortname::Shortname;
 
 use fireflow_types::config::{

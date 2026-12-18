@@ -146,17 +146,17 @@ use crate::types::bitmask::{
     Bitmask, Bitmask08, Bitmask16, Bitmask24, Bitmask32, Bitmask40, Bitmask48, Bitmask56,
     Bitmask64, BitmaskValue, NewBitmaskError,
 };
-use crate::types::dataframe::{
+use crate::types::data::{
     AnyPrimitiveSeries, CastSeriesError, DataFrame, DataFrameFamily, FromSeries, FromValue,
     HasFCSType, HasLen, HasWidth, InternalSeries, MaskedRangeResult, PrimitiveDataFrame,
     PrimitiveSeries, SeriesLengthError, ambassador_impl_HasLen,
 };
+use crate::types::data::{FCSBitPattern, U24, U40, U48, U56};
 use crate::types::finite_float::{
     DecimalToFloatError, FiniteF32, FiniteF64, FiniteF64toF32Error, FiniteFloat,
     U64ToFiniteFloatError,
 };
 use crate::types::read_state::WriteFCSDigest;
-use crate::types::unaligned::{FCSRepr, U24, U40, U48, U56};
 
 use fireflow_core_proc::{IntoInner, impl_generic_enum_from};
 use fireflow_types::config::{
@@ -516,19 +516,19 @@ impl<M, T, R> HasLen for Series<M, T, R> {
 /// A series whose metadata maps to exactly one Rust type.
 pub type NativeSeries<C> = Series<
     C,
-    <<C as ColumnHasNativeType>::Native as FCSRepr>::Prim,
+    <<C as ColumnHasNativeType>::Native as FCSBitPattern>::Prim,
     <C as ColumnHasNativeType>::Native,
 >;
 
 type NativeInternalSeries<C> = InternalSeries<
-    <<C as ColumnHasNativeType>::Native as FCSRepr>::Prim,
+    <<C as ColumnHasNativeType>::Native as FCSBitPattern>::Prim,
     <C as ColumnHasNativeType>::Native,
 >;
 
 impl<T> AsRef<[T::Native]> for NativeSeries<T>
 where
     T: ColumnHasNativeType,
-    T::Native: FCSRepr,
+    T::Native: FCSBitPattern,
     NativeInternalSeries<T>: AsRef<[T::Native]>,
 {
     fn as_ref(&self) -> &[T::Native] {
@@ -539,7 +539,7 @@ where
 impl<T> From<RangedVec<T, T::Native>> for NativeSeries<T>
 where
     T: ColumnHasNativeType,
-    T::Native: FCSRepr,
+    T::Native: FCSBitPattern,
     Vec<T::Native>: Into<NativeInternalSeries<T>>,
 {
     fn from(value: RangedVec<T, T::Native>) -> Self {
@@ -3885,7 +3885,7 @@ impl<C, L, I, M, const ORD: bool> DataSchemaReadFixed for Layout<Vec<C>, VecFami
 where
     L: ByteOrderIO<C> + Copy,
     C: ColumnHasNativeType + ColumnIsFixed + Clone,
-    C::Native: FCSRepr,
+    C::Native: FCSBitPattern,
     NativeInternalSeries<C>: From<Vec<C::Native>>,
 {
     type DfTarget = Layout<DataFrame<NativeSeries<C>>, DataFrameFamily, I, L, M, ORD>;
@@ -4072,7 +4072,7 @@ where
     W: TryFrom<MixedRange>,
     (Vec<C::Native>, W): Into<MixedVec>,
     C: ColumnHasNativeType,
-    C::Native: Default + Clone + FCSRepr,
+    C::Native: Default + Clone + FCSBitPattern,
 {
     if let Ok(cs) = ranges
         .iter()
@@ -4394,7 +4394,7 @@ impl<C, L, I, M, const ORD: bool> DataFrameWriteFixed
 where
     L: ByteOrderIO<C> + Copy,
     C: ColumnHasNativeType + ColumnIsBinary + Clone,
-    C::Native: FCSRepr + PartialOrd,
+    C::Native: FCSBitPattern + PartialOrd,
     NativeSeries<C>: AsRef<[C::Native]>,
 {
     fn h_write_fixed_df<W: Write>(
@@ -4515,7 +4515,7 @@ where
     Endian: ByteOrderIO<C>,
     T: TryFrom<MixedSeries> + AsRef<[C::Native]>,
     C: ColumnHasNativeType,
-    C::Native: FCSRepr,
+    C::Native: FCSBitPattern,
 {
     if let Ok(cs) = cols
         .iter()
@@ -6182,9 +6182,9 @@ impl<C, F, I, L, M, const ORD: bool> From<Layout<DataFrame<NativeSeries<C>>, F, 
     for PrimitiveDataFrame
 where
     C: ColumnHasNativeType,
-    NativeSeries<C>: Into<PrimitiveSeries<<C::Native as FCSRepr>::Prim>>,
-    PrimitiveSeries<<C::Native as FCSRepr>::Prim>: Into<AnyPrimitiveSeries>,
-    C::Native: FCSRepr,
+    NativeSeries<C>: Into<PrimitiveSeries<<C::Native as FCSBitPattern>::Prim>>,
+    PrimitiveSeries<<C::Native as FCSBitPattern>::Prim>: Into<AnyPrimitiveSeries>,
+    C::Native: FCSBitPattern,
 {
     fn from(value: Layout<DataFrame<NativeSeries<C>>, F, I, L, M, ORD>) -> Self {
         value
@@ -6316,7 +6316,7 @@ trait DataSchemaToEmptySeries {
 impl<T> DataSchemaToEmptySeries for T
 where
     T: ColumnHasNativeType + Clone,
-    T::Native: FCSRepr,
+    T::Native: FCSBitPattern,
     AnyPrimitiveSeries: TryInto<NativeInternalSeries<T>, Error = CastSeriesError>,
 {
     type Target = NativeSeries<T>;
@@ -6353,7 +6353,7 @@ trait ColumnWithSeries: Sized {
 impl<T> ColumnWithSeries for NativeSeries<T>
 where
     T: ColumnHasNativeType + Clone,
-    T::Native: FCSRepr
+    T::Native: FCSBitPattern
         + FromValue<u8>
         + FromValue<u16>
         + FromValue<u32>
@@ -6409,7 +6409,7 @@ trait SeriesAsColumnSchema {
 impl<T> SeriesAsColumnSchema for NativeSeries<T>
 where
     T: ColumnHasNativeType + Clone,
-    T::Native: FCSRepr,
+    T::Native: FCSBitPattern,
 {
     type Target = T;
 
@@ -6447,7 +6447,7 @@ pub(crate) trait ColumnIsBinary: Sized {
 impl<T> ColumnIsBinary for Bitmask<T>
 where
     Self: ColumnHasNativeType<Native = T>,
-    T: FCSRepr,
+    T: FCSBitPattern,
 {
     fn bytes(&self) -> NumericByteWidth {
         T::FILE_BYTES.0
@@ -6457,7 +6457,7 @@ where
 impl<T> ColumnIsBinary for FloatRange<T>
 where
     Self: ColumnHasNativeType<Native = T>,
-    T: FCSRepr,
+    T: FCSBitPattern,
 {
     fn bytes(&self) -> NumericByteWidth {
         T::FILE_BYTES.0
@@ -6803,7 +6803,7 @@ impl From<MixedRange> for FullRange {
 impl<C> From<NativeSeries<C>> for FullRange
 where
     C: ColumnHasNativeType + Into<Self>,
-    C::Native: FCSRepr,
+    C::Native: FCSBitPattern,
 {
     fn from(value: NativeSeries<C>) -> Self {
         value.column_schema.into()
@@ -6868,7 +6868,7 @@ impl From<VariableBitmask> for MaybeTypedVariableBitmask {
 impl<C> From<NativeSeries<C>> for MaybeTypedVariableBitmask
 where
     C: ColumnHasNativeType + Into<FullRange>,
-    C::Native: FCSRepr,
+    C::Native: FCSBitPattern,
 {
     fn from(value: NativeSeries<C>) -> Self {
         Self::Untyped(value.into())
@@ -6944,7 +6944,7 @@ impl From<MixedRange> for MaybeTypedMixedRange {
 impl<C> From<NativeSeries<C>> for MaybeTypedMixedRange
 where
     C: ColumnHasNativeType,
-    C::Native: FCSRepr,
+    C::Native: FCSBitPattern,
     NativeSeries<C>: Into<FullRange>,
 {
     fn from(value: NativeSeries<C>) -> Self {
@@ -7002,7 +7002,7 @@ where
 impl<C> From<NativeSeries<C>> for TextRange
 where
     C: ColumnHasNativeType + Into<Self>,
-    C::Native: FCSRepr,
+    C::Native: FCSBitPattern,
 {
     fn from(value: NativeSeries<C>) -> Self {
         value.column_schema.into()
@@ -7064,7 +7064,7 @@ pub trait ColumnSchemaFromTextRange: Sized {
 impl<T> ColumnSchemaFromTextRange for Bitmask<T>
 where
     T: TryFrom<TextRange, Error = RangeToIntError<T>>
-        + FCSRepr
+        + FCSBitPattern
         + Copy
         + Bounded
         + Shr<usize, Output = T>,
@@ -7199,9 +7199,9 @@ impl From<VariableUintSeries> for AnyPrimitiveSeries {
 impl<C> From<NativeSeries<C>> for AnyPrimitiveSeries
 where
     C: ColumnHasNativeType,
-    C::Native: FCSRepr,
-    NativeInternalSeries<C>: Into<PrimitiveSeries<<C::Native as FCSRepr>::Prim>>,
-    PrimitiveSeries<<C::Native as FCSRepr>::Prim>: Into<Self>,
+    C::Native: FCSBitPattern,
+    NativeInternalSeries<C>: Into<PrimitiveSeries<<C::Native as FCSBitPattern>::Prim>>,
+    PrimitiveSeries<<C::Native as FCSBitPattern>::Prim>: Into<Self>,
 {
     fn from(value: NativeSeries<C>) -> Self {
         let new: PrimitiveSeries<_> = value.series.into();
@@ -7654,7 +7654,7 @@ impl NativeSeries<DelimAsciiRange> {
 impl<T> NativeSeries<Bitmask<T>>
 where
     Bitmask<T>: ColumnHasNativeType<Native = T>,
-    T: FCSRepr,
+    T: FCSBitPattern,
 {
     fn check_range_int(
         &self,
@@ -8093,7 +8093,7 @@ where
         exceed: &ExceededRange,
     ) -> TruncateRangeOk
     where
-        <T as FCSRepr>::Prim: PartialOrd + Copy,
+        <T as FCSBitPattern>::Prim: PartialOrd + Copy,
     {
         let rowi = self.find_overrange_unchecked(limit).0;
         exceed.as_ok_diag(rowi, false)
@@ -8224,7 +8224,7 @@ where
 impl<T> NativeSeries<FloatRange<T>>
 where
     FloatRange<T>: ColumnHasNativeType<Native = T>,
-    T: FCSRepr<Prim = T>,
+    T: FCSBitPattern<Prim = T>,
 {
     fn check_range_float(&self, i: MeasIndex, range_flag: DisallowOverRange) -> CheckRangeResult
     where
@@ -8282,7 +8282,7 @@ where
 impl<C> NativeSeries<C>
 where
     C: ColumnHasNativeType,
-    C::Native: FCSRepr,
+    C::Native: FCSBitPattern,
 {
     // This will panic if there are no values to be found that exceed limit. The
     // reason is because this should only be called after the series in question
@@ -8291,10 +8291,10 @@ where
     // in the main loop.
     fn find_overrange_unchecked(
         &self,
-        limit: &<C::Native as FCSRepr>::Prim,
-    ) -> (usize, &<C::Native as FCSRepr>::Prim)
+        limit: &<C::Native as FCSBitPattern>::Prim,
+    ) -> (usize, &<C::Native as FCSBitPattern>::Prim)
     where
-        <C::Native as FCSRepr>::Prim: PartialOrd,
+        <C::Native as FCSBitPattern>::Prim: PartialOrd,
     {
         self.series
             .as_ref()
@@ -8307,12 +8307,12 @@ where
     // ditto above
     fn find_masked_overrange_unchecked(
         &self,
-        mask: <C::Native as FCSRepr>::Prim,
-        limit: <C::Native as FCSRepr>::Prim,
+        mask: <C::Native as FCSBitPattern>::Prim,
+        limit: <C::Native as FCSBitPattern>::Prim,
     ) -> usize
     where
-        <C::Native as FCSRepr>::Prim:
-            PartialOrd + BitAnd<Output = <C::Native as FCSRepr>::Prim> + Copy,
+        <C::Native as FCSBitPattern>::Prim:
+            PartialOrd + BitAnd<Output = <C::Native as FCSBitPattern>::Prim> + Copy,
     {
         self.series
             .as_ref()
@@ -8325,12 +8325,12 @@ where
     fn find_overrange_result_unchecked(
         &self,
         i: MeasIndex,
-        limit: &<C::Native as FCSRepr>::Prim,
+        limit: &<C::Native as FCSBitPattern>::Prim,
         exceed: ExceededRange,
         is_error: bool,
     ) -> CheckRangeResult
     where
-        <C::Native as FCSRepr>::Prim: PartialOrd,
+        <C::Native as FCSBitPattern>::Prim: PartialOrd,
     {
         let rowi = self.find_overrange_unchecked(limit).0;
         let e = exceed.into_overrange_error(rowi, i);
@@ -8340,12 +8340,12 @@ where
     fn find_overrange_result(
         &self,
         i: MeasIndex,
-        limit: &<C::Native as FCSRepr>::Prim,
+        limit: &<C::Native as FCSBitPattern>::Prim,
         exceed: ExceededRange,
         is_error: bool,
     ) -> CheckRangeResult
     where
-        <C::Native as FCSRepr>::Prim: PartialOrd + Copy,
+        <C::Native as FCSBitPattern>::Prim: PartialOrd + Copy,
     {
         if self.series.any_gt(limit) {
             self.find_overrange_result_unchecked(i, limit, exceed, is_error)
@@ -8354,9 +8354,9 @@ where
         }
     }
 
-    fn truncate(&mut self, limit: &<C::Native as FCSRepr>::Prim) -> Option<usize>
+    fn truncate(&mut self, limit: &<C::Native as FCSBitPattern>::Prim) -> Option<usize>
     where
-        <C::Native as FCSRepr>::Prim: PartialOrd + Copy,
+        <C::Native as FCSBitPattern>::Prim: PartialOrd + Copy,
     {
         self.series
             .any_gt(limit)
@@ -8366,12 +8366,12 @@ where
     fn truncate_warn(
         &mut self,
         i: MeasIndex,
-        limit: &<C::Native as FCSRepr>::Prim,
+        limit: &<C::Native as FCSBitPattern>::Prim,
         exceed: ExceededRange,
         is_warn: bool,
     ) -> TruncateRangeOk
     where
-        <C::Native as FCSRepr>::Prim: PartialOrd + Copy,
+        <C::Native as FCSBitPattern>::Prim: PartialOrd + Copy,
     {
         Self::pos_ok(self.truncate(limit), i, exceed, is_warn)
     }
@@ -8421,7 +8421,7 @@ where
 
 trait ByteOrderIO<C: ColumnHasNativeType>
 where
-    C::Native: FCSRepr,
+    C::Native: FCSBitPattern,
 {
     fn read_matrix<R: Read + Seek>(
         &self,
@@ -8472,7 +8472,7 @@ macro_rules! impl_ordered_layout_io {
     ($t:ident) => {
         impl_byte_layout_io!(
             $t,
-            ArrayByteOrd_<<<$t as ColumnHasNativeType>::Native as FCSRepr>::ByteOrd>,
+            ArrayByteOrd_<<<$t as ColumnHasNativeType>::Native as FCSBitPattern>::ByteOrd>,
             read_ordered_matrix,
             write_ordered_matrix
         );
@@ -8709,7 +8709,7 @@ pub(crate) fn read_ordered_matrix<R, T, const LEN: usize>(
 where
     R: Read + Seek,
     T: FromBytes<Bytes = [u8; LEN]>
-        + FCSRepr<FileBuf = [u8; LEN], ByteOrd = [u8; LEN]>
+        + FCSBitPattern<FileBuf = [u8; LEN], ByteOrd = [u8; LEN]>
         + Copy
         + Default,
     T::FileBuf: Default,
@@ -8838,7 +8838,7 @@ pub(crate) fn write_ordered_matrix<W, T, const LEN: usize>(
 ) -> io::Result<()>
 where
     W: Write,
-    T: ToBytes<Bytes = [u8; LEN]> + FCSRepr<FileBuf = [u8; LEN], ByteOrd = [u8; LEN]>,
+    T: ToBytes<Bytes = [u8; LEN]> + FCSBitPattern<FileBuf = [u8; LEN], ByteOrd = [u8; LEN]>,
     T::FileBuf: Default,
     ArrayByteOrd<LEN>: AsRef<T::ByteOrd>,
 {
@@ -9064,7 +9064,7 @@ impl<T> From<NativeSeries<Bitmask<T>>> for MixedSeries
 where
     VariableUintSeries: From<NativeSeries<Bitmask<T>>>,
     Bitmask<T>: ColumnHasNativeType,
-    <Bitmask<T> as ColumnHasNativeType>::Native: FCSRepr,
+    <Bitmask<T> as ColumnHasNativeType>::Native: FCSBitPattern,
 {
     fn from(value: NativeSeries<Bitmask<T>>) -> Self {
         Self::Uint(value.into())
@@ -9083,7 +9083,7 @@ macro_rules! impl_uint_try_from_var_uint {
                 if let AnyUint::$var(x) = value {
                     Ok(x)
                 } else {
-                    let b = <<$inner as ColumnHasNativeType>::Native as FCSRepr>::FILE_BYTES;
+                    let b = <<$inner as ColumnHasNativeType>::Native as FCSBitPattern>::FILE_BYTES;
                     Err(UintToUintError::new(value.bytes().into(), b.into()))
                 }
             }
@@ -9118,7 +9118,8 @@ macro_rules! impl_uint_try_from_mixed {
                     if let AnyUint::$var(y) = x {
                         Ok(y)
                     } else {
-                        let b = <<Self as ColumnHasNativeType>::Native as FCSRepr>::FILE_BYTES;
+                        let b =
+                            <<Self as ColumnHasNativeType>::Native as FCSBitPattern>::FILE_BYTES;
                         Err(UintToUintError::new(w, b.into()).into())
                     }
                 } else {
@@ -9194,7 +9195,7 @@ impl<C, F, I, M, const ORD: bool> Layout<C, F, I, NoByteOrd<ORD>, M, ORD> {
 
 // impl<T, I, A, M, const ORD: bool> Layout<Vec<FloatRange<T>>, VecFamily, I, ArrayByteOrd<A>, M, ORD>
 // where
-//     T: FCSRepr,
+//     T: FCSBitPattern,
 //     FloatRange<T>: ColumnHasNativeType<Native = T>,
 // {
 //     #[must_use]
@@ -10238,7 +10239,7 @@ impl<T> FloatRange<T> {
     where
         BigDecimal: TryInto<FiniteFloat<T>, Error = DecimalToFloatError>,
         FiniteFloat<T>: Bounded,
-        T: FCSRepr,
+        T: FCSBitPattern,
     {
         let (rng, rng_err) = Self::from_range(range);
         let width_res = width
@@ -10584,7 +10585,7 @@ mod tests {
     use crate::io::AnyReader_;
     use crate::segment::read::Offsets;
     use crate::types::bitmask::Bitmask16;
-    use crate::types::dataframe::InternalSeries;
+    use crate::types::data::InternalSeries;
 
     use fireflow_types::config::{OverLimitAction as OLA, TriFlag};
     use fireflow_types::offset::NBytes;
@@ -10849,7 +10850,7 @@ mod tests {
     where
         NativeSeries<Bitmask<T>>: CheckRange,
         Bitmask<T>: ColumnHasNativeType<Native = T>,
-        T: FCSRepr,
+        T: FCSBitPattern,
     {
         ser.check_range(i.into(), bitmask_flag.into(), range_flag.into())
     }
@@ -10863,7 +10864,7 @@ mod tests {
     where
         NativeSeries<Bitmask<T>>: CheckRange,
         Bitmask<T>: ColumnHasNativeType<Native = T>,
-        T: FCSRepr,
+        T: FCSBitPattern,
     {
         ser.check_range_mut(i.into(), bitmask.into(), range.into())
     }
@@ -12418,7 +12419,7 @@ mod tests {
     where
         NativeSeries<FloatRange<T>>: CheckRange,
         FloatRange<T>: ColumnHasNativeType<Native = T>,
-        T: FCSRepr<Prim = T>,
+        T: FCSBitPattern<Prim = T>,
     {
         ser.check_range(i.into(), bitmask_flag.into(), range_flag.into())
     }
@@ -12432,7 +12433,7 @@ mod tests {
     where
         NativeSeries<FloatRange<T>>: CheckRange,
         FloatRange<T>: ColumnHasNativeType<Native = T>,
-        T: FCSRepr<Prim = T>,
+        T: FCSBitPattern<Prim = T>,
     {
         ser.check_range_mut(i.into(), bitmask.into(), range.into())
     }

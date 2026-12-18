@@ -1,74 +1,43 @@
-//! Dataframe and series for encoding FCS DATA segment.
+//! Types pertaining to encoding FCS DATA segment.
 //!
-//! Here we only need to worry about 6 external types (u8-64, f32, f64) and 10
-//! internal types, (f32, f64, all unsigned int widths 1-8 bytes).
+//! Here we distinguish between internal and external types. The former are
+//! user-facing types which are available in libraries such as polars and the
+//! latter are types used natively in the FCS file and also used in this library
+//! to encode data directly.
+//!
+//! There are 6 external types (u8-64, f32, f64) and 10 internal types, (f32,
+//! f64, all unsigned int widths 1-8 bytes). External types map exactly onto
+//! native rust types and 6 of the corresponding internal types. 4 of the
+//! internal types (24, 40, 48, and 56-bit integers) do not have a native type
+//! but map to a valid bit pattern in an FCS file.
 
-use crate::data::{CheckRange, EventOverRangeError, OverrangeColumn, TruncateRangeOk};
-use crate::logging::{LogResult, WarningsAndErrorsResult};
-use crate::match_many_to_one;
-use crate::types::unaligned::{U24, U40, U48, U56};
+mod non_native;
+mod dataframe;
+mod internal_series;
 
-use fireflow_types::config::{
-    AllowOverBitmask, DisallowOverRange, OverBitmaskAction, OverRangeAction,
+pub use self::non_native::{TryFromNonNativeIntError, U24, U40, U48, U56};
+pub use self::dataframe::{DataFrame, DataFrameFamily, SeriesLengthError};
+pub use self::internal_series::{CastSeriesError, InternalSeries};
+
+pub(crate) use self::internal_series::{
+    CastSeriesResult, FromSeries, InternalF32Series, InternalF64Series, InternalU08Series,
+    InternalU16Series, InternalU24Series, InternalU32Series, InternalU40Series, InternalU48Series,
+    InternalU56Series, InternalU64Series, MaskedRangeResult,
 };
 
-use fireflow_types::num::Usize64Ext as _;
-use type_families::{FunctorOnce as _, impl_functor, impl_functor_once, impl_kind1};
+use crate::match_many_to_one;
+use crate::text::byteord::Bytes;
+
+use fireflow_types::config::NumericByteWidth;
 
 use ambassador::{Delegate, delegatable_trait};
-use bytemuck::cast_vec;
 use derive_more::{AsRef, Display, From, Into};
 use derive_new::new;
-use num_traits::{AsPrimitive, Bounded, Float};
+use num_traits::{AsPrimitive, Bounded, Float, FromBytes, ToBytes};
 use polars_buffer::buffer::Buffer;
-use thiserror::Error;
-
-use std::cmp::Ordering;
-use std::marker::PhantomData;
-use std::mem;
-use std::num::NonZeroUsize;
-use std::ops::{BitAnd, BitAndAssign};
-use std::slice::{Iter as SliceIter, from_raw_parts};
-use std::vec::IntoIter as VecIntoIter;
-
-#[cfg(feature = "python")]
-use {fireflow_core_proc::DisplayAsPyErr, fireflow_types::python as py};
 
 /// Dataframe composed of allowed primitive types.
 pub type PrimitiveDataFrame = DataFrame<AnyPrimitiveSeries>;
-
-/// Column-major dataframe to represent events in DATA
-///
-/// This is a very light wrapper around a polars buffer which is ref-counted and
-/// therefore allows us to return event to external interfaces without copying
-/// memory. It is validated to contain no NULL values where all series have the
-/// same length.
-#[derive(Clone, PartialEq, AsRef, Into, Debug, new)]
-#[new(visibility = "")]
-pub struct DataFrame<C> {
-    #[as_ref([C])]
-    #[into]
-    series: Vec<C>,
-    nrows: usize,
-}
-
-impl_kind1!(
-    #[derive(PartialEq, Eq, PartialOrd, Ord, Clone, Copy, Debug)]
-    pub DataFrameFamily, DataFrame
-);
-
-impl_functor!(
-    DataFrame,
-    self,
-    mut f,
-    DataFrame::new(self.series.fmap(f), self.nrows)
-);
-
-impl<C> Default for DataFrame<C> {
-    fn default() -> Self {
-        Self::new(vec![], 0)
-    }
-}
 
 /// Any valid series from [`DataFrame`]
 #[derive(Clone, From, Delegate, PartialEq)]
@@ -95,44 +64,6 @@ pub type U64Series = PrimitiveSeries<u64>;
 pub type F32Series = PrimitiveSeries<f32>;
 pub type F64Series = PrimitiveSeries<f64>;
 
-/// Internal series contain a native rust type and FCS type annotation.
-///
-/// The phantom type is to encode for types like u24 which store data as
-/// u32 but are read/written to files in 24 bits.
-#[derive(Clone, PartialEq, Into, AsRef, Debug, new)]
-#[repr(transparent)]
-#[new(visibility = "")]
-pub struct InternalSeries<T, Raw> {
-    #[into(PrimitiveSeries<T>)]
-    #[into(Buffer<T>)]
-    #[as_ref([T])]
-    inner: Buffer<T>,
-    _outer: PhantomData<Raw>,
-}
-
-impl<T, Raw> Default for InternalSeries<T, Raw> {
-    fn default() -> Self {
-        Self::new(Buffer::new())
-    }
-}
-
-/// Error when building [`DataFrame`] from individual series
-#[derive(Debug, Error)]
-#[error("series lengths do not match")]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
-#[cfg_attr(feature = "python", pyerr(py::RelationalError))]
-pub struct NewDataframeError;
-
-/// Error when new series has number of rows which are not equal to that in [`DataFrame`]
-#[derive(Debug, Error, PartialEq, Clone, Copy)]
-#[error("series length ({col_len}) is different from number of rows in dataframe ({df_len})")]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
-#[cfg_attr(feature = "python", pyerr(py::RelationalError))]
-pub struct SeriesLengthError {
-    df_len: NonZeroUsize,
-    col_len: usize,
-}
-
 /// Any internal series containing allowed internal types.
 #[derive(Clone, From, Delegate)]
 #[delegate(HasLen)]
@@ -148,53 +79,6 @@ pub(crate) enum AnyInternalSeries {
     F32(InternalF32Series),
     F64(InternalF64Series),
 }
-
-pub(crate) type InternalU08Series = InternalSeries<u8, u8>;
-pub(crate) type InternalU16Series = InternalSeries<u16, u16>;
-pub(crate) type InternalU24Series = InternalSeries<u32, U24>;
-pub(crate) type InternalU32Series = InternalSeries<u32, u32>;
-pub(crate) type InternalU40Series = InternalSeries<u64, U40>;
-pub(crate) type InternalU48Series = InternalSeries<u64, U48>;
-pub(crate) type InternalU56Series = InternalSeries<u64, U56>;
-pub(crate) type InternalU64Series = InternalSeries<u64, u64>;
-pub(crate) type InternalF32Series = InternalSeries<f32, f32>;
-pub(crate) type InternalF64Series = InternalSeries<f64, f64>;
-
-/// Error when casting one series type to another which results in loss.
-#[derive(new, Debug, Error, PartialEq, Clone)]
-#[error("could not cast series from {from_type} to {to_type}; failed at row {position}")]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
-#[cfg_attr(feature = "python", pyerr(py::DataLossError))]
-#[new(visibility(""))]
-pub struct CastSeriesError {
-    position: usize,
-    from_type: FCSType,
-    to_type: FCSType,
-}
-
-/// The result of a casting operation.
-///
-/// May have an error if the cast had data loss.
-#[derive(new)]
-pub(crate) struct CastSeriesResult<T> {
-    inner: T,
-    loss_error: Option<CastSeriesError>,
-}
-
-impl<T> CastSeriesResult<T> {
-    pub(crate) fn into_result(self) -> Result<T, CastSeriesError> {
-        self.loss_error.map_or(Ok(self.inner), Err)
-    }
-}
-
-impl_kind1!(pub(crate) CastSeriesResultFamily, CastSeriesResult);
-
-impl_functor_once!(
-    CastSeriesResult,
-    self,
-    mut f,
-    CastSeriesResult::new(f(self.inner), self.loss_error,)
-);
 
 /// The result of casting a value from one type to another.
 ///
@@ -273,82 +157,132 @@ pub(crate) enum FCSType {
     F64,
 }
 
-/// Positions of rows in series that exceed one or two limits.
-pub(crate) enum MaskedRangeResult {
-    /// No values were over range; this is the first masked position.
+// Implement mapping between native rust types and FCS bit patterns.
+
+/// A type that has a valid bit pattern in an FCS file.
+// TODO this will be way less awkward once we get const traits (or simply the
+// ability to use a const value as an array size, since for now I need to
+// use fully-generic types for all arrays
+pub trait FCSBitPattern {
+    /// Length of type in bytes when in a file (as enum 1-8)
+    const FILE_BYTES: Bytes;
+
+    /// Byte buffer for type within FCS file.
+    type FileBuf;
+
+    /// The order the bytes appear in the file if not little/big endian.
+    type ByteOrd;
+
+    /// The primitive underlying this type (which may be the same).
     ///
-    /// Note that the only way this can happen is if the original value is
-    /// greater than the mask but less than the limit after the mask is applied.
-    MaskOnly(usize),
-    /// No values were over bitmask; this is the first over range position.
-    RangeOnly(usize),
-    /// Mask then range was exceeded at different positions.
-    MaskThenRange {
-        bitmask_pos: usize,
-        range_pos: usize,
-    },
-    /// Range than mask was exceeded at different positions.
-    RangeThenMask {
-        bitmask_pos: usize,
-        range_pos: usize,
-    },
-    /// Both the mask and range were exceeded at the same position.
-    Both(usize),
+    /// This type must be power of 2 size in bytes.
+    type Prim;
+
+    #[must_use]
+    fn file_len() -> usize {
+        usize::from(u8::from(Self::FILE_BYTES))
+    }
+
+    // CONVENTION: Use wrapping add here instead of checked add for speed. In
+    // reality, these should never wrap unless we hit 4GiB (32-bit, currently
+    // forbidden) or 16EiB (64-bit, good luck). Even if this wraps, it will
+    // trigger a panic since the range will flip. This only matters for
+    // mixed-width data schema since everything else uses the much faster matrix
+    // loops. The non-matrix loops are inherently slower since they have
+    // branching.
+
+    #[must_use]
+    fn from_be_slice(src: &[u8], index: usize) -> Self
+    where
+        Self: FromBytes<Bytes = Self::FileBuf>,
+        Self::FileBuf: AsRef<[u8]> + AsMut<[u8]> + Default,
+    {
+        let n = Self::file_len();
+        let mut buf = Self::FileBuf::default();
+        let tmp = &src[index..index.wrapping_add(n)];
+        buf.as_mut().copy_from_slice(tmp);
+        Self::from_be_bytes(&buf)
+    }
+
+    #[must_use]
+    fn from_le_slice(src: &[u8], index: usize) -> Self
+    where
+        Self: FromBytes<Bytes = Self::FileBuf>,
+        Self::FileBuf: AsRef<[u8]> + AsMut<[u8]> + Default,
+    {
+        let n = Self::file_len();
+        let mut buf = Self::FileBuf::default();
+        let tmp = &src[index..index.wrapping_add(n)];
+        buf.as_mut().copy_from_slice(tmp);
+        Self::from_le_bytes(&buf)
+    }
+
+    fn to_be_slice(&self, dst: &mut [u8], index: usize)
+    where
+        Self: ToBytes<Bytes = Self::FileBuf>,
+        Self::FileBuf: AsRef<[u8]> + AsMut<[u8]> + Default,
+    {
+        let tmp = self.to_be_bytes();
+        let n = Self::file_len();
+        dst[index..index.wrapping_add(n)].copy_from_slice(tmp.as_ref());
+    }
+
+    fn to_le_slice(&self, dst: &mut [u8], index: usize)
+    where
+        Self: ToBytes<Bytes = Self::FileBuf>,
+        Self::FileBuf: AsRef<[u8]> + AsMut<[u8]> + Default,
+    {
+        let tmp = self.to_le_bytes();
+        let n = Self::file_len();
+        dst[index..index.wrapping_add(n)].copy_from_slice(tmp.as_ref());
+    }
+
+    /// Flip bytes from wonky file order to little-endian
+    fn ordered_to_le(buf: &mut Self::FileBuf, order: &Self::ByteOrd)
+    where
+        Self::FileBuf: AsRef<[u8]> + AsMut<[u8]> + Copy,
+        Self::ByteOrd: AsRef<[u8]>,
+    {
+        let tmp = *buf;
+        for (from, to) in order.as_ref().iter().enumerate() {
+            buf.as_mut()[usize::from(*to)] = tmp.as_ref()[from];
+        }
+    }
+
+    /// Flip bytes from little endian to wonky file order
+    fn le_to_ordered(buf: &mut Self::FileBuf, order: &Self::ByteOrd)
+    where
+        Self::FileBuf: AsRef<[u8]> + AsMut<[u8]> + Copy,
+        Self::ByteOrd: AsRef<[u8]>,
+    {
+        let tmp = *buf;
+        for (to, from) in order.as_ref().iter().enumerate() {
+            buf.as_mut()[to] = tmp.as_ref()[usize::from(*from)];
+        }
+    }
 }
 
-// Implement as vec -> internal series
-//
-// Use cast_vec from bytemuck since the underlying data of the vector will
-// always be a primitive type but may be wrapped as an FCS type of a smaller
-// size. Cast should works since we don't need to touch the memory layout to
-// convert.
-
-macro_rules! impl_internal_from_vec {
-    ($t:ident, $raw:ident) => {
-        impl From<Vec<$raw>> for InternalSeries<$t, $raw> {
-            fn from(value: Vec<$raw>) -> Self {
-                Self::new(Buffer::from(cast_vec(value)))
-            }
+macro_rules! impl_fcs_bit_pat {
+    ($t:ident, $prim:ident, $file_bytes:ident, $mem_bytes:ident, $file_len:expr) => {
+        impl FCSBitPattern for $t {
+            const FILE_BYTES: Bytes = Bytes(NumericByteWidth::$file_bytes);
+            type FileBuf = [u8; $file_len];
+            type ByteOrd = Self::FileBuf;
+            type Prim = $prim;
         }
     };
 }
 
-impl_internal_from_vec!(u8, u8);
-impl_internal_from_vec!(u16, u16);
-impl_internal_from_vec!(u32, U24);
-impl_internal_from_vec!(u32, u32);
-impl_internal_from_vec!(u64, U40);
-impl_internal_from_vec!(u64, U48);
-impl_internal_from_vec!(u64, U56);
-impl_internal_from_vec!(u64, u64);
-impl_internal_from_vec!(f32, f32);
-impl_internal_from_vec!(f64, f64);
-
-// Implement as ref for data stored in internal series
-//
-// AsRef for unaligned types needs an unsafe cast. This should be fine so long
-// as the InternalSeries is sealed and maintains the coupling between the
-// unaligned wrapper type and the primitive aligned type.
-//
-// Aligned types don't need this because of the AsRef impl on the InternalSeries
-// type itself.
-
-macro_rules! impl_internal_as_ref_unaligned {
-    ($t:ident, $raw:ident) => {
-        impl AsRef<[$raw]> for InternalSeries<$t, $raw> {
-            fn as_ref(&self) -> &[$raw] {
-                // SAFETY: the series is validated such that the primitive type
-                // only contains values that are also valid as the target type
-                unsafe { self.as_raw_slice() }
-            }
-        }
-    };
-}
-
-impl_internal_as_ref_unaligned!(u32, U24);
-impl_internal_as_ref_unaligned!(u64, U40);
-impl_internal_as_ref_unaligned!(u64, U48);
-impl_internal_as_ref_unaligned!(u64, U56);
+impl_fcs_bit_pat!(u8, u8, B1, B1, 1);
+impl_fcs_bit_pat!(u16, u16, B2, B2, 2);
+impl_fcs_bit_pat!(U24, u32, B3, B4, 3);
+impl_fcs_bit_pat!(u32, u32, B4, B4, 4);
+impl_fcs_bit_pat!(U40, u64, B5, B8, 5);
+impl_fcs_bit_pat!(U48, u64, B6, B8, 6);
+impl_fcs_bit_pat!(U56, u64, B7, B8, 7);
+impl_fcs_bit_pat!(u64, u64, B8, B8, 8);
+impl_fcs_bit_pat!(f32, f32, B4, B4, 4);
+impl_fcs_bit_pat!(f64, f64, B8, B8, 8);
 
 // Implement value cast conversions
 
@@ -563,272 +497,6 @@ impl FromValue<f64> for f32 {
 
 impl_from_val_into!(f64, f64);
 
-// Implement series cast conversions
-//
-// Use lots of macros for casting b/t series.
-//
-// This would be way easier with specialization. Alas, use total brute force to
-// impl each conversion between each type. We have 6 types of primitive series
-// and 10 types of internal series. The latter require bidirectional mapping in
-// order to do in-place layout conversions. The former requires unidirectional
-// mapping from primitive to internal which will be used for series insertion
-// operations.
-//
-// All of these might be lossy since we might have a larger value being forced
-// into a smaller size.
-//
-// Note that going from Internal to Primitive does not result in loss since we
-// don't care what primitive type we end up with in this case and each internal
-// series can map perfectly to one primitive colume.
-//
-// There are only three cases that need to be covered here since the logic of
-// how to convert the values themselves is handled one layer down with another
-// trait. For this layer, the main concern is performance. With that, the three
-// cases are:
-// 1. no-op: series' primitive types are the same and conversion is lossless
-// 2. samesize mutation: primitive types are the same but conversion is lossy
-// 3. different primitives: may/may not be lossy but target type is different
-//
-// 1. is zero-cost since it is a noop. 2. reuses the original vector since the
-// primitives are the same. 3. requires a reallocation.
-
-pub(crate) trait FromSeries<From>: Sized {
-    fn from_series(col: From) -> CastSeriesResult<Self>;
-}
-
-/// Cast one series into another when underlying types are exactly the same.
-macro_rules! impl_cast_col_noop {
-    ($from:ident, $to:ident) => {
-        impl FromSeries<$from> for $to {
-            fn from_series(col: $from) -> CastSeriesResult<Self> {
-                CastSeriesResult::new(Self::new(col.into()), None)
-            }
-        }
-    };
-}
-
-/// Cast one series into another when first type converts losslessly to second.
-macro_rules! impl_cast_col_into {
-    ($from:ident, $to:ident) => {
-        impl FromSeries<$from> for $to {
-            fn from_series(col: $from) -> CastSeriesResult<Self> {
-                cast_buffer(&col.into()).fmap_once(Self::new)
-            }
-        }
-    };
-}
-
-/// Cast an integer series to a truncated series with the same internal type.
-///
-/// This is more optimal than a general cast because we don't need to reallocate
-/// a new buffer; we only need to check the range of the current values and clip
-/// if needed.
-macro_rules! impl_truncate_from_samesize_int {
-    ($from:ident, $to:ident) => {
-        impl FromSeries<$from> for $to {
-            fn from_series(col: $from) -> CastSeriesResult<Self> {
-                Self::truncate_from_samesize_int(col.into())
-            }
-        }
-    };
-}
-
-// U08
-
-impl_cast_col_noop!(InternalU08Series, InternalU08Series);
-impl_cast_col_into!(InternalU08Series, InternalU16Series);
-impl_cast_col_into!(InternalU08Series, InternalU24Series);
-impl_cast_col_into!(InternalU08Series, InternalU32Series);
-impl_cast_col_into!(InternalU08Series, InternalU40Series);
-impl_cast_col_into!(InternalU08Series, InternalU48Series);
-impl_cast_col_into!(InternalU08Series, InternalU56Series);
-impl_cast_col_into!(InternalU08Series, InternalU64Series);
-impl_cast_col_into!(InternalU08Series, InternalF32Series);
-impl_cast_col_into!(InternalU08Series, InternalF64Series);
-
-impl_cast_col_noop!(U08Series, InternalU08Series);
-impl_cast_col_into!(U08Series, InternalU16Series);
-impl_cast_col_into!(U08Series, InternalU24Series);
-impl_cast_col_into!(U08Series, InternalU32Series);
-impl_cast_col_into!(U08Series, InternalU40Series);
-impl_cast_col_into!(U08Series, InternalU48Series);
-impl_cast_col_into!(U08Series, InternalU56Series);
-impl_cast_col_into!(U08Series, InternalU64Series);
-impl_cast_col_into!(U08Series, InternalF32Series);
-impl_cast_col_into!(U08Series, InternalF64Series);
-
-// U16
-
-impl_cast_col_into!(InternalU16Series, InternalU08Series);
-impl_cast_col_noop!(InternalU16Series, InternalU16Series);
-impl_cast_col_into!(InternalU16Series, InternalU24Series);
-impl_cast_col_into!(InternalU16Series, InternalU32Series);
-impl_cast_col_into!(InternalU16Series, InternalU40Series);
-impl_cast_col_into!(InternalU16Series, InternalU48Series);
-impl_cast_col_into!(InternalU16Series, InternalU56Series);
-impl_cast_col_into!(InternalU16Series, InternalU64Series);
-impl_cast_col_into!(InternalU16Series, InternalF32Series);
-impl_cast_col_into!(InternalU16Series, InternalF64Series);
-
-impl_cast_col_into!(U16Series, InternalU08Series);
-impl_cast_col_noop!(U16Series, InternalU16Series);
-impl_cast_col_into!(U16Series, InternalU24Series);
-impl_cast_col_into!(U16Series, InternalU32Series);
-impl_cast_col_into!(U16Series, InternalU40Series);
-impl_cast_col_into!(U16Series, InternalU48Series);
-impl_cast_col_into!(U16Series, InternalU56Series);
-impl_cast_col_into!(U16Series, InternalU64Series);
-impl_cast_col_into!(U16Series, InternalF32Series);
-impl_cast_col_into!(U16Series, InternalF64Series);
-
-// U24
-
-impl_cast_col_into!(InternalU24Series, InternalU08Series);
-impl_cast_col_into!(InternalU24Series, InternalU16Series);
-impl_cast_col_noop!(InternalU24Series, InternalU24Series);
-impl_cast_col_noop!(InternalU24Series, InternalU32Series);
-impl_cast_col_into!(InternalU24Series, InternalU40Series);
-impl_cast_col_into!(InternalU24Series, InternalU48Series);
-impl_cast_col_into!(InternalU24Series, InternalU56Series);
-impl_cast_col_into!(InternalU24Series, InternalU64Series);
-impl_cast_col_into!(InternalU24Series, InternalF32Series);
-impl_cast_col_into!(InternalU24Series, InternalF64Series);
-
-// U32
-
-impl_cast_col_into!(InternalU32Series, InternalU08Series);
-impl_cast_col_into!(InternalU32Series, InternalU16Series);
-impl_truncate_from_samesize_int!(InternalU32Series, InternalU24Series);
-impl_cast_col_noop!(InternalU32Series, InternalU32Series);
-impl_cast_col_into!(InternalU32Series, InternalU40Series);
-impl_cast_col_into!(InternalU32Series, InternalU48Series);
-impl_cast_col_into!(InternalU32Series, InternalU56Series);
-impl_cast_col_into!(InternalU32Series, InternalU64Series);
-impl_cast_col_into!(InternalU32Series, InternalF32Series);
-impl_cast_col_into!(InternalU32Series, InternalF64Series);
-
-impl_cast_col_into!(U32Series, InternalU08Series);
-impl_cast_col_into!(U32Series, InternalU16Series);
-impl_truncate_from_samesize_int!(U32Series, InternalU24Series);
-impl_cast_col_noop!(U32Series, InternalU32Series);
-impl_cast_col_into!(U32Series, InternalU40Series);
-impl_cast_col_into!(U32Series, InternalU48Series);
-impl_cast_col_into!(U32Series, InternalU56Series);
-impl_cast_col_into!(U32Series, InternalU64Series);
-impl_cast_col_into!(U32Series, InternalF32Series);
-impl_cast_col_into!(U32Series, InternalF64Series);
-
-// U40
-
-impl_cast_col_into!(InternalU40Series, InternalU08Series);
-impl_cast_col_into!(InternalU40Series, InternalU16Series);
-impl_cast_col_into!(InternalU40Series, InternalU24Series);
-impl_cast_col_into!(InternalU40Series, InternalU32Series);
-impl_cast_col_noop!(InternalU40Series, InternalU40Series);
-impl_cast_col_noop!(InternalU40Series, InternalU48Series);
-impl_cast_col_noop!(InternalU40Series, InternalU56Series);
-impl_cast_col_noop!(InternalU40Series, InternalU64Series);
-impl_cast_col_into!(InternalU40Series, InternalF32Series);
-impl_cast_col_into!(InternalU40Series, InternalF64Series);
-
-// U48
-
-impl_cast_col_into!(InternalU48Series, InternalU08Series);
-impl_cast_col_into!(InternalU48Series, InternalU16Series);
-impl_cast_col_into!(InternalU48Series, InternalU24Series);
-impl_cast_col_into!(InternalU48Series, InternalU32Series);
-impl_truncate_from_samesize_int!(InternalU48Series, InternalU40Series);
-impl_cast_col_noop!(InternalU48Series, InternalU48Series);
-impl_cast_col_noop!(InternalU48Series, InternalU56Series);
-impl_cast_col_noop!(InternalU48Series, InternalU64Series);
-impl_cast_col_into!(InternalU48Series, InternalF32Series);
-impl_cast_col_into!(InternalU48Series, InternalF64Series);
-
-// U56
-
-impl_cast_col_into!(InternalU56Series, InternalU08Series);
-impl_cast_col_into!(InternalU56Series, InternalU16Series);
-impl_cast_col_into!(InternalU56Series, InternalU24Series);
-impl_cast_col_into!(InternalU56Series, InternalU32Series);
-impl_truncate_from_samesize_int!(InternalU56Series, InternalU40Series);
-impl_truncate_from_samesize_int!(InternalU56Series, InternalU48Series);
-impl_cast_col_noop!(InternalU56Series, InternalU56Series);
-impl_cast_col_noop!(InternalU56Series, InternalU64Series);
-impl_cast_col_into!(InternalU56Series, InternalF32Series);
-impl_cast_col_into!(InternalU56Series, InternalF64Series);
-
-// U64
-
-impl_cast_col_into!(InternalU64Series, InternalU08Series);
-impl_cast_col_into!(InternalU64Series, InternalU16Series);
-impl_cast_col_into!(InternalU64Series, InternalU24Series);
-impl_cast_col_into!(InternalU64Series, InternalU32Series);
-impl_truncate_from_samesize_int!(InternalU64Series, InternalU40Series);
-impl_truncate_from_samesize_int!(InternalU64Series, InternalU48Series);
-impl_truncate_from_samesize_int!(InternalU64Series, InternalU56Series);
-impl_cast_col_noop!(InternalU64Series, InternalU64Series);
-impl_cast_col_into!(InternalU64Series, InternalF32Series);
-impl_cast_col_into!(InternalU64Series, InternalF64Series);
-
-impl_cast_col_into!(U64Series, InternalU08Series);
-impl_cast_col_into!(U64Series, InternalU16Series);
-impl_cast_col_into!(U64Series, InternalU24Series);
-impl_cast_col_into!(U64Series, InternalU32Series);
-impl_truncate_from_samesize_int!(U64Series, InternalU40Series);
-impl_truncate_from_samesize_int!(U64Series, InternalU48Series);
-impl_truncate_from_samesize_int!(U64Series, InternalU56Series);
-impl_cast_col_noop!(U64Series, InternalU64Series);
-impl_cast_col_into!(U64Series, InternalF32Series);
-impl_cast_col_into!(U64Series, InternalF64Series);
-
-// F32
-
-impl_cast_col_into!(InternalF32Series, InternalU08Series);
-impl_cast_col_into!(InternalF32Series, InternalU16Series);
-impl_cast_col_into!(InternalF32Series, InternalU24Series);
-impl_cast_col_into!(InternalF32Series, InternalU32Series);
-impl_cast_col_into!(InternalF32Series, InternalU40Series);
-impl_cast_col_into!(InternalF32Series, InternalU48Series);
-impl_cast_col_into!(InternalF32Series, InternalU56Series);
-impl_cast_col_into!(InternalF32Series, InternalU64Series);
-impl_cast_col_noop!(InternalF32Series, InternalF32Series);
-impl_cast_col_into!(InternalF32Series, InternalF64Series);
-
-impl_cast_col_into!(F32Series, InternalU08Series);
-impl_cast_col_into!(F32Series, InternalU16Series);
-impl_cast_col_into!(F32Series, InternalU24Series);
-impl_cast_col_into!(F32Series, InternalU32Series);
-impl_cast_col_into!(F32Series, InternalU40Series);
-impl_cast_col_into!(F32Series, InternalU48Series);
-impl_cast_col_into!(F32Series, InternalU56Series);
-impl_cast_col_into!(F32Series, InternalU64Series);
-impl_cast_col_noop!(F32Series, InternalF32Series);
-impl_cast_col_into!(F32Series, InternalF64Series);
-
-// F64
-
-impl_cast_col_into!(InternalF64Series, InternalU08Series);
-impl_cast_col_into!(InternalF64Series, InternalU16Series);
-impl_cast_col_into!(InternalF64Series, InternalU24Series);
-impl_cast_col_into!(InternalF64Series, InternalU32Series);
-impl_cast_col_into!(InternalF64Series, InternalU40Series);
-impl_cast_col_into!(InternalF64Series, InternalU48Series);
-impl_cast_col_into!(InternalF64Series, InternalU56Series);
-impl_cast_col_into!(InternalF64Series, InternalU64Series);
-impl_cast_col_into!(InternalF64Series, InternalF32Series);
-impl_cast_col_noop!(InternalF64Series, InternalF64Series);
-
-impl_cast_col_into!(F64Series, InternalU08Series);
-impl_cast_col_into!(F64Series, InternalU16Series);
-impl_cast_col_into!(F64Series, InternalU24Series);
-impl_cast_col_into!(F64Series, InternalU32Series);
-impl_cast_col_into!(F64Series, InternalU40Series);
-impl_cast_col_into!(F64Series, InternalU48Series);
-impl_cast_col_into!(F64Series, InternalU56Series);
-impl_cast_col_into!(F64Series, InternalU64Series);
-impl_cast_col_into!(F64Series, InternalF32Series);
-impl_cast_col_noop!(F64Series, InternalF64Series);
-
 impl<T> FromSeries<AnyPrimitiveSeries> for T
 where
     T: FromSeries<U08Series>
@@ -849,46 +517,6 @@ where
     }
 }
 
-fn cast_buffer<X, Y>(buf: &Buffer<X>) -> CastSeriesResult<Buffer<Y>>
-where
-    Buffer<Y>: From<Vec<Y>>,
-    Y: FromValue<X> + HasFCSType,
-    X: HasFCSType,
-{
-    let mut err = None;
-    let new = buf
-        .iter()
-        .enumerate()
-        .map(|(i, x)| {
-            let res = FromValue::from_value(x);
-            if res.lossy && err.is_none() {
-                err = Some(CastSeriesError::new(i, X::TYPE, Y::TYPE));
-            }
-            res.inner
-        })
-        .collect();
-    CastSeriesResult::new(Buffer::from(new), err)
-}
-
-fn cast_buffer_samesize<X, Y>(buf: Buffer<X>) -> CastSeriesResult<Buffer<X>>
-where
-    X: Copy + HasFCSType,
-    Y: FromValue<X> + Into<X> + HasFCSType,
-    Buffer<X>: From<Vec<X>>,
-{
-    let mut err = None;
-    let mut inner = buf.into_mut().right_or_else(Buffer::to_vec);
-    for (i, x) in inner.iter_mut().enumerate() {
-        let res = Y::from_value(x);
-        // TODO error W30
-        if res.lossy {
-            err = Some(CastSeriesError::new(i, X::TYPE, Y::TYPE));
-        }
-        *x = res.inner.into();
-    }
-    CastSeriesResult::new(Buffer::from(inner), err)
-}
-
 // Implement width property for types used as columns in dataframe.
 
 #[delegatable_trait]
@@ -902,6 +530,9 @@ pub trait HasWidth {
     fn clear(&mut self);
 }
 
+// TODO this is semantically confusing since Vec<T> also has a impl for HasLen,
+// and it doesn't make sense for a 1d vector to have both a length and a width.
+// The difference here is that "width" refers to a vector of column-ish data.
 impl<T> HasWidth for Vec<T> {
     fn width(&self) -> usize {
         self.len()
@@ -909,16 +540,6 @@ impl<T> HasWidth for Vec<T> {
 
     fn clear(&mut self) {
         self.clear();
-    }
-}
-
-impl<T> HasWidth for DataFrame<T> {
-    fn width(&self) -> usize {
-        self.series.len()
-    }
-
-    fn clear(&mut self) {
-        self.series.clear();
     }
 }
 
@@ -938,12 +559,6 @@ pub trait HasLen {
 impl<T> HasLen for PrimitiveSeries<T> {
     fn len(&self) -> usize {
         self.0.len()
-    }
-}
-
-impl<T, R> HasLen for InternalSeries<T, R> {
-    fn len(&self) -> usize {
-        self.inner.len()
     }
 }
 
@@ -997,16 +612,16 @@ impl_has_fcs_type!(f64, F64);
 impl From<AnyInternalSeries> for AnyPrimitiveSeries {
     fn from(value: AnyInternalSeries) -> Self {
         match value {
-            AnyInternalSeries::U08(c) => Self::U08(PrimitiveSeries(c.inner)),
-            AnyInternalSeries::U16(c) => Self::U16(PrimitiveSeries(c.inner)),
-            AnyInternalSeries::U24(c) => Self::U32(PrimitiveSeries(c.inner)),
-            AnyInternalSeries::U32(c) => Self::U32(PrimitiveSeries(c.inner)),
-            AnyInternalSeries::U40(c) => Self::U64(PrimitiveSeries(c.inner)),
-            AnyInternalSeries::U48(c) => Self::U64(PrimitiveSeries(c.inner)),
-            AnyInternalSeries::U56(c) => Self::U64(PrimitiveSeries(c.inner)),
-            AnyInternalSeries::U64(c) => Self::U64(PrimitiveSeries(c.inner)),
-            AnyInternalSeries::F32(c) => Self::F32(PrimitiveSeries(c.inner)),
-            AnyInternalSeries::F64(c) => Self::F64(PrimitiveSeries(c.inner)),
+            AnyInternalSeries::U08(c) => Self::U08(c.into()),
+            AnyInternalSeries::U16(c) => Self::U16(c.into()),
+            AnyInternalSeries::U24(c) => Self::U32(c.into()),
+            AnyInternalSeries::U32(c) => Self::U32(c.into()),
+            AnyInternalSeries::U40(c) => Self::U64(c.into()),
+            AnyInternalSeries::U48(c) => Self::U64(c.into()),
+            AnyInternalSeries::U56(c) => Self::U64(c.into()),
+            AnyInternalSeries::U64(c) => Self::U64(c.into()),
+            AnyInternalSeries::F32(c) => Self::F32(c.into()),
+            AnyInternalSeries::F64(c) => Self::F64(c.into()),
         }
     }
 }
@@ -1143,403 +758,6 @@ impl<T> PrimitiveSeries<T> {
                 .position(|x| X::from_value(x).lossy)
                 .map_or(Ok(()), |i| Err(CastSeriesError::new(i, T::TYPE, X::TYPE)))
         }
-    }
-}
-
-impl<C> IntoIterator for DataFrame<C> {
-    type Item = C;
-    type IntoIter = VecIntoIter<C>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.series.into_iter()
-    }
-}
-
-impl<'a, C> IntoIterator for &'a DataFrame<C> {
-    type Item = &'a C;
-    type IntoIter = SliceIter<'a, C>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.series.iter()
-    }
-}
-
-impl<C> DataFrame<C> {
-    pub fn try_new(series: impl IntoIterator<Item = C>) -> Result<Self, NewDataframeError>
-    where
-        C: HasLen,
-    {
-        let mut it = series.into_iter();
-        if let Some(c0) = it.by_ref().next() {
-            let nrows = c0.len();
-            let mut cs = vec![c0];
-            for c in it {
-                if c.len() != nrows {
-                    return Err(NewDataframeError);
-                }
-                cs.push(c);
-            }
-            Ok(Self::new(cs, nrows))
-        } else {
-            Ok(Self::default())
-        }
-    }
-
-    pub fn new_unchecked(series: impl IntoIterator<Item = C>) -> Self
-    where
-        C: HasLen,
-    {
-        Self::try_new(series).expect("caller should ensure columns are all same length")
-    }
-
-    #[must_use]
-    pub fn new1(series: C) -> Self
-    where
-        C: HasLen,
-    {
-        Self {
-            nrows: series.len(),
-            series: vec![series],
-        }
-    }
-
-    pub fn clear(&mut self) {
-        self.series = Vec::default();
-        self.nrows = 0;
-    }
-
-    pub fn iter(&self) -> SliceIter<'_, C> {
-        self.series.iter()
-    }
-
-    #[must_use]
-    pub fn into_columns(self) -> Vec<C> {
-        self.series
-    }
-
-    pub(crate) fn check_ranges(
-        &self,
-        bitmask_flag: AllowOverBitmask,
-        range_flag: DisallowOverRange,
-    ) -> WarningsAndErrorsResult<(), (), EventOverRangeError, EventOverRangeError>
-    where
-        C: CheckRange,
-    {
-        let mut warnings = vec![];
-        let mut errors = vec![];
-        for (i, c) in self.series.iter().enumerate() {
-            match c.check_range(i.into(), bitmask_flag, range_flag) {
-                Ok(w) => {
-                    warnings.extend(w);
-                }
-                Err(e) => errors.push(e),
-            }
-        }
-        LogResult::new_from_err_iter(errors, (), ()).set_commutative_warnings(warnings)
-    }
-
-    pub(crate) fn check_ranges_mut(
-        &mut self,
-        bitmask_action: OverBitmaskAction,
-        range_action: OverRangeAction,
-    ) -> WarningsAndErrorsResult<Vec<OverrangeColumn>, (), EventOverRangeError, EventOverRangeError>
-    where
-        C: CheckRange,
-    {
-        let mut cols = Vec::with_capacity(self.ncols());
-        let mut warnings = vec![];
-        let mut errors = vec![];
-        for (i, c) in self.series.iter_mut().enumerate() {
-            match c.check_range_mut(i.into(), bitmask_action, range_action) {
-                Ok(res) => match res {
-                    TruncateRangeOk::Nothing => cols.push(None),
-                    TruncateRangeOk::Diagnostic(col) => cols.push(Some(col)),
-                    TruncateRangeOk::Warning(col, w) => {
-                        cols.push(Some(col));
-                        warnings.push(w);
-                    }
-                },
-                Err(e) => errors.push(e),
-            }
-        }
-        LogResult::new_from_err_iter(errors, cols, ()).set_commutative_warnings(warnings)
-    }
-
-    #[must_use]
-    pub fn shape(&self) -> (usize, usize) {
-        (self.nrows(), self.ncols())
-    }
-
-    #[must_use]
-    pub fn nrows(&self) -> usize {
-        self.nrows_nonempty().map_or(0, NonZeroUsize::get)
-    }
-
-    #[must_use]
-    pub fn nrows_nonempty(&self) -> Option<NonZeroUsize> {
-        NonZeroUsize::new(self.nrows)
-    }
-
-    #[must_use]
-    pub fn ncols(&self) -> usize {
-        self.series.len()
-    }
-
-    #[must_use]
-    pub fn size(&self) -> u64 {
-        self.ncols()
-            .to_u64()
-            .checked_mul(self.nrows().to_u64())
-            .expect("cells in dataframe exceed 2^64")
-    }
-
-    pub(crate) fn remove(&mut self, i: usize) -> C {
-        let col = self.series.remove(i);
-        if self.series.is_empty() {
-            self.nrows = 0;
-        }
-        col
-    }
-
-    pub(crate) fn push_series_nocheck(&mut self, col: C)
-    where
-        C: HasLen,
-    {
-        if self.series.is_empty() {
-            *self = Self::new1(col);
-        } else {
-            assert!(
-                self.check_new_series(&col).is_ok(),
-                "new series length differs from number of rows"
-            );
-            self.series.push(col);
-        }
-    }
-
-    // will panic if index is out of bounds or length of column is different
-    // from others
-    pub(crate) fn insert_series_nocheck(&mut self, i: usize, col: C)
-    where
-        C: HasLen,
-    {
-        assert!(
-            self.check_new_series(&col).is_ok(),
-            "new series length differs from number of rows"
-        );
-        if self.series.is_empty() {
-            self.nrows = col.len();
-        }
-        // don't use Self::new1 here since we want to panic if i is out of
-        // bounds
-        self.series.insert(i, col);
-    }
-
-    pub(crate) fn push_series_check_len(&mut self, col: C) -> Result<(), SeriesLengthError>
-    where
-        C: HasLen,
-    {
-        self.check_new_series(&col)?;
-        self.push_series_nocheck(col);
-        Ok(())
-    }
-
-    pub(crate) fn insert_series_check_len(
-        &mut self,
-        i: usize,
-        col: C,
-    ) -> Result<(), SeriesLengthError>
-    where
-        C: HasLen,
-    {
-        self.check_new_series(&col)?;
-        self.insert_series_nocheck(i, col);
-        Ok(())
-    }
-
-    // TODO error W19
-    pub(crate) fn check_new_series<X>(&self, col: &X) -> Result<(), SeriesLengthError>
-    where
-        X: HasLen,
-    {
-        if let Some(df_len) = self.nrows_nonempty() {
-            let col_len = col.len();
-            if col_len != df_len.get() {
-                return Err(SeriesLengthError { df_len, col_len });
-            }
-        }
-        Ok(())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.nrows() == 0
-    }
-}
-
-impl<Prim, Wrapped> InternalSeries<Prim, Wrapped> {
-    /// Return reference to underlying data, cast in terms of raw type.
-    ///
-    /// # Safety
-    ///
-    /// The caller must ensure that all the values in the series are valid
-    /// bit configurations when cast into the raw type.
-    unsafe fn as_raw_slice(&self) -> &[Wrapped] {
-        assert!(
-            size_of::<Prim>() == size_of::<Wrapped>(),
-            "type sizes don't match"
-        );
-        let xs = self.inner.as_ref();
-        let p = xs.as_ptr().cast::<Wrapped>();
-        let n = xs.len();
-        // SAFETY: T and Raw are assumed to have the same layout and size
-        unsafe { from_raw_parts(p, n) }
-    }
-
-    /// Return true if any value exceeds `limit`.
-    pub(crate) fn any_gt(&self, limit: &Prim) -> bool
-    where
-        Prim: Copy + PartialOrd,
-    {
-        // This is a very cheap function that will vectorize using plain SSE(2).
-        // In practice this is already fast enough that it will saturate memory
-        // bandwidth on most machines. If this ever changes, it might be worth
-        // using runtime dispatch here to use SSE4x or AVX2.
-        //
-        // In theory, part of this memory bandwidth problem could be overcome by
-        // moving this to the read/write loops, with the tradeoff that said
-        // loops will become must more complex and probably slower. Not worth it
-        // given that these loops are the bulk of execution time anyways.
-        #[allow(
-            clippy::needless_bitwise_bool,
-            reason = "this is needed for vectorization"
-        )]
-        self.as_ref().iter().fold(false, |hit, x| hit | (x > limit))
-    }
-
-    /// Return true if any value exceeds `limit` when masked with `mask`.
-    pub(crate) fn any_masked_gt(&self, mask: Prim, limit: &Prim) -> bool
-    where
-        Prim: Copy + PartialOrd + BitAnd<Output = Prim>,
-    {
-        // TODO does this actually vectorize? This function is used rarely so
-        // it doesn't matter much how fast it is.
-        #[allow(
-            clippy::needless_bitwise_bool,
-            reason = "this is needed for vectorization"
-        )]
-        self.as_ref()
-            .iter()
-            .fold(false, |hit, &x| hit | (&(x & mask) > limit))
-    }
-
-    /// Truncate all values and return position of first truncated value.
-    ///
-    /// This assumes there is at least one value to truncate.
-    // TODO this could be optimized (probably) by removing branches
-    pub(crate) fn truncate(&mut self, limit: &Prim) -> usize
-    where
-        Prim: Copy + PartialOrd,
-    {
-        let mut xs = mem::take(&mut self.inner)
-            .into_mut()
-            .right_or_else(Buffer::to_vec);
-        let mut ret = 0;
-        for (rowi, x) in xs.iter_mut().enumerate().rev() {
-            if *x > *limit {
-                *x = *limit;
-                ret = rowi;
-            }
-        }
-        self.inner = Buffer::from(xs);
-        ret
-    }
-
-    /// Mask all values and return position of first masked value.
-    ///
-    /// This assumes there is at least one value to mask.
-    pub(crate) fn mask(&mut self, mask: &Prim) -> usize
-    where
-        Prim: Copy + PartialOrd + BitAndAssign,
-    {
-        let mut xs = mem::take(&mut self.inner)
-            .into_mut()
-            .right_or_else(Buffer::to_vec);
-        let mut ret = 0;
-        for (rowi, x) in xs.iter_mut().enumerate().rev() {
-            if *x > *mask {
-                ret = rowi;
-            }
-            *x &= *mask;
-        }
-        self.inner = Buffer::from(xs);
-        ret
-    }
-
-    /// Mask integers above `mask` and return first position over either limit.
-    ///
-    /// ASSUME at least one value is above `mask`; the returned value is
-    /// meaningless otherwise. Also ASSUME that `range` is expressible within
-    /// the bits in `mask` and is also less than `mask`. If the latter is not
-    /// true this function is unnecessarily complex.
-    pub(crate) fn mask_and_cmp(&mut self, mask: Prim, range: Prim) -> MaskedRangeResult
-    where
-        Prim: Copy + PartialOrd + BitAndAssign,
-    {
-        let mut xs = mem::take(&mut self.inner)
-            .into_mut()
-            .right_or_else(Buffer::to_vec);
-        let mut found_range = false;
-        let mut found_mask = false;
-        let mut mask_pos = 0;
-        let mut range_pos = 0;
-        for (rowi, x) in xs.iter_mut().enumerate() {
-            if *x <= range {
-                continue;
-            }
-            if *x > mask {
-                *x &= mask;
-                // Store position of first masked value
-                if !found_mask {
-                    mask_pos = rowi;
-                    found_mask = true;
-                }
-                // If value is masked, test again to see if it is over the other
-                // limit. Note that masking is different from truncation;
-                // masking 10000001 with 01111111 results in 00000001.
-                if !found_range && *x > range {
-                    range_pos = rowi;
-                    found_range = true;
-                }
-            } else if !found_range {
-                // Store position of first over-limit value.
-                range_pos = rowi;
-                found_range = true;
-            }
-        }
-        self.inner = Buffer::from(xs);
-        if found_mask && found_range {
-            match range_pos.cmp(&mask_pos) {
-                Ordering::Less => MaskedRangeResult::RangeThenMask {
-                    bitmask_pos: mask_pos,
-                    range_pos,
-                },
-                Ordering::Equal => MaskedRangeResult::Both(mask_pos),
-                Ordering::Greater => MaskedRangeResult::MaskThenRange {
-                    bitmask_pos: mask_pos,
-                    range_pos,
-                },
-            }
-        } else if found_mask {
-            MaskedRangeResult::MaskOnly(mask_pos)
-        } else {
-            MaskedRangeResult::RangeOnly(range_pos)
-        }
-    }
-
-    fn truncate_from_samesize_int(buf: Buffer<Prim>) -> CastSeriesResult<Self>
-    where
-        Wrapped: FromValue<Prim> + Into<Prim> + HasFCSType,
-        Prim: Copy + HasFCSType,
-    {
-        cast_buffer_samesize::<_, Wrapped>(buf).fmap_once(Self::new)
     }
 }
 

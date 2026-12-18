@@ -47,7 +47,7 @@ use crate::text::keywords::{
     ValueToStdKey,
 };
 use crate::text::lookup::{MissingKeyError, ParseKeyError, ReqKeyErrorInner_};
-use crate::types::dataframe::PrimitiveDataFrame;
+use crate::types::data::PrimitiveDataFrame;
 use crate::types::read_state::{
     CRCError, DatasetOffset, DatasetOffsetError, HeaderReader, NewTEXTReaderError, TEXTReader,
 };

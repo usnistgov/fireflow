@@ -27,11 +27,11 @@ use crate::types::ascii_range::AsciiRangeValue;
 use crate::types::ascii_uint::UintZeroPad20;
 use crate::types::bitmask::BitmaskValue;
 use crate::types::compensation::Compensation;
+use crate::types::data::{U24, U40, U48, U56};
 use crate::types::finite_float::{DecimalToFloatError, FiniteFloat};
 use crate::types::overlap_matrix::{NewNonZeroOverlapMatrixError, NewSquareOverlapMatrixError};
 use crate::types::read_state::{HeaderReader, HeaderReaderWithDatasetLenError, TEXTReader};
 use crate::types::shortname::{NoCommaNEString, Shortname};
-use crate::types::unaligned::{U24, U40, U48, U56};
 
 use fireflow_types::byteord::ConfigByteOrd;
 use fireflow_types::config::{

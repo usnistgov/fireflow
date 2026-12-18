@@ -1,6 +1,9 @@
-use crate::text::byteord::Bytes;
+//! Integer types which use a bit width other than the native rust types.
+//!
+//! Each of these types needs to be sealed since it must wrap a native type
+//! and restrict the upper range.
 
-use fireflow_types::config::NumericByteWidth;
+use super::FCSBitPattern;
 
 use bigdecimal::BigDecimal;
 use bytemuck::NoUninit;
@@ -20,6 +23,7 @@ use {
 #[cfg(test)]
 use proptest::prelude::*;
 
+/// A 24-bit unsigned integer.
 #[derive(
     Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Into, From, NoUninit, Shr, Default, Debug, Display,
 )]
@@ -30,6 +34,7 @@ use proptest::prelude::*;
 #[cfg_attr(feature = "python", derive(TryFromPyObject, IntoPyObject))]
 pub struct U24(u32);
 
+/// A 40-bit unsigned integer.
 #[derive(
     Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Into, From, NoUninit, Shr, Default, Debug, Display,
 )]
@@ -40,6 +45,7 @@ pub struct U24(u32);
 #[cfg_attr(feature = "python", derive(TryFromPyObject, IntoPyObject))]
 pub struct U40(u64);
 
+/// A 48-bit unsigned integer.
 #[derive(
     Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Into, From, NoUninit, Shr, Default, Debug, Display,
 )]
@@ -50,6 +56,7 @@ pub struct U40(u64);
 #[cfg_attr(feature = "python", derive(TryFromPyObject, IntoPyObject))]
 pub struct U48(u64);
 
+/// A 56-bit unsigned integer.
 #[derive(
     Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Into, From, NoUninit, Shr, Default, Debug, Display,
 )]
@@ -61,139 +68,12 @@ pub struct U48(u64);
 pub struct U56(u64);
 
 #[derive(Error, Debug)]
-#[error("value out of range for unaligned, unsigned integer")]
+#[error("value out of range for non-native, unsigned integer")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(PyOverflowError))]
-pub struct TryFromUnalignedIntError;
+pub struct TryFromNonNativeIntError;
 
-/// A type that can be converted from an FCS value to a memory value.
-///
-/// This is used for the various data types present in an FCS file.
-// TODO this will be way less awkward once we get const traits (or simply the
-// ability to use a const value as an array size, since for now I need to
-// use fully-generic types for all arrays
-pub trait FCSRepr {
-    /// Length of type in bytes when in a file (as enum 1-8)
-    const FILE_BYTES: Bytes;
-
-    /// Byte buffer for type within FCS file.
-    type FileBuf;
-
-    /// The order the bytes appear in the file if not little/big endian.
-    type ByteOrd;
-
-    /// The primitive underlying this type (which may be the same).
-    ///
-    /// This type must be power of 2 size in bytes.
-    type Prim;
-
-    #[must_use]
-    fn file_len() -> usize {
-        usize::from(u8::from(Self::FILE_BYTES))
-    }
-
-    // CONVENTION: Use wrapping add here instead of checked add for speed. In
-    // reality, these should never wrap unless we hit 4GiB (32-bit, currently
-    // forbidden) or 16EiB (64-bit, good luck). Even if this wraps, it will
-    // trigger a panic since the range will flip. This only matters for
-    // mixed-width data schema since everything else uses the much faster matrix
-    // loops. The non-matrix loops are inherently slower since they have
-    // branching.
-
-    #[must_use]
-    fn from_be_slice(src: &[u8], index: usize) -> Self
-    where
-        Self: FromBytes<Bytes = Self::FileBuf>,
-        Self::FileBuf: AsRef<[u8]> + AsMut<[u8]> + Default,
-    {
-        let n = Self::file_len();
-        let mut buf = Self::FileBuf::default();
-        let tmp = &src[index..index.wrapping_add(n)];
-        buf.as_mut().copy_from_slice(tmp);
-        Self::from_be_bytes(&buf)
-    }
-
-    #[must_use]
-    fn from_le_slice(src: &[u8], index: usize) -> Self
-    where
-        Self: FromBytes<Bytes = Self::FileBuf>,
-        Self::FileBuf: AsRef<[u8]> + AsMut<[u8]> + Default,
-    {
-        let n = Self::file_len();
-        let mut buf = Self::FileBuf::default();
-        let tmp = &src[index..index.wrapping_add(n)];
-        buf.as_mut().copy_from_slice(tmp);
-        Self::from_le_bytes(&buf)
-    }
-
-    fn to_be_slice(&self, dst: &mut [u8], index: usize)
-    where
-        Self: ToBytes<Bytes = Self::FileBuf>,
-        Self::FileBuf: AsRef<[u8]> + AsMut<[u8]> + Default,
-    {
-        let tmp = self.to_be_bytes();
-        let n = Self::file_len();
-        dst[index..index.wrapping_add(n)].copy_from_slice(tmp.as_ref());
-    }
-
-    fn to_le_slice(&self, dst: &mut [u8], index: usize)
-    where
-        Self: ToBytes<Bytes = Self::FileBuf>,
-        Self::FileBuf: AsRef<[u8]> + AsMut<[u8]> + Default,
-    {
-        let tmp = self.to_le_bytes();
-        let n = Self::file_len();
-        dst[index..index.wrapping_add(n)].copy_from_slice(tmp.as_ref());
-    }
-
-    /// Flip bytes from wonky file order to little-endian
-    fn ordered_to_le(buf: &mut Self::FileBuf, order: &Self::ByteOrd)
-    where
-        Self::FileBuf: AsRef<[u8]> + AsMut<[u8]> + Copy,
-        Self::ByteOrd: AsRef<[u8]>,
-    {
-        let tmp = *buf;
-        for (from, to) in order.as_ref().iter().enumerate() {
-            buf.as_mut()[usize::from(*to)] = tmp.as_ref()[from];
-        }
-    }
-
-    /// Flip bytes from little endian to wonky file order
-    fn le_to_ordered(buf: &mut Self::FileBuf, order: &Self::ByteOrd)
-    where
-        Self::FileBuf: AsRef<[u8]> + AsMut<[u8]> + Copy,
-        Self::ByteOrd: AsRef<[u8]>,
-    {
-        let tmp = *buf;
-        for (to, from) in order.as_ref().iter().enumerate() {
-            buf.as_mut()[to] = tmp.as_ref()[usize::from(*from)];
-        }
-    }
-}
-
-macro_rules! impl_file_bytes {
-    ($t:ident, $prim:ident, $file_bytes:ident, $mem_bytes:ident, $file_len:expr) => {
-        impl FCSRepr for $t {
-            const FILE_BYTES: Bytes = Bytes(NumericByteWidth::$file_bytes);
-            type FileBuf = [u8; $file_len];
-            type ByteOrd = Self::FileBuf;
-            type Prim = $prim;
-        }
-    };
-}
-
-impl_file_bytes!(u8, u8, B1, B1, 1);
-impl_file_bytes!(u16, u16, B2, B2, 2);
-impl_file_bytes!(U24, u32, B3, B4, 3);
-impl_file_bytes!(u32, u32, B4, B4, 4);
-impl_file_bytes!(U40, u64, B5, B8, 5);
-impl_file_bytes!(U48, u64, B6, B8, 6);
-impl_file_bytes!(U56, u64, B7, B8, 7);
-impl_file_bytes!(u64, u64, B8, B8, 8);
-impl_file_bytes!(f32, f32, B4, B4, 4);
-impl_file_bytes!(f64, f64, B8, B8, 8);
-
-macro_rules! impl_unaligned {
+macro_rules! impl_non_native {
     ($inner:ident, $outer:ident, $n:expr) => {
         impl $outer {
             pub const MIN: Self = Self(0);
@@ -202,11 +82,11 @@ macro_rules! impl_unaligned {
         }
 
         impl TryFrom<$inner> for $outer {
-            type Error = TryFromUnalignedIntError;
+            type Error = TryFromNonNativeIntError;
 
             fn try_from(value: $inner) -> Result<Self, Self::Error> {
                 if value > $inner::from(Self::MAX) {
-                    Err(TryFromUnalignedIntError)
+                    Err(TryFromNonNativeIntError)
                 } else {
                     Ok(Self(value))
                 }
@@ -224,19 +104,19 @@ macro_rules! impl_unaligned {
         }
 
         impl FromBytes for $outer {
-            type Bytes = <$outer as FCSRepr>::FileBuf;
+            type Bytes = <$outer as FCSBitPattern>::FileBuf;
 
             fn from_be_bytes(bytes: &Self::Bytes) -> Self {
-                Self(prim_from_unaligned_be_bytes(bytes))
+                Self(prim_from_non_native_be_bytes(bytes))
             }
 
             fn from_le_bytes(bytes: &Self::Bytes) -> Self {
-                Self(prim_from_unaligned_le_bytes(bytes))
+                Self(prim_from_non_native_le_bytes(bytes))
             }
         }
 
         impl ToBytes for $outer {
-            type Bytes = <$outer as FCSRepr>::FileBuf;
+            type Bytes = <$outer as FCSBitPattern>::FileBuf;
 
             fn to_be_bytes(&self) -> Self::Bytes {
                 prim_to_unaligned_be_bytes(&self.0)
@@ -255,12 +135,12 @@ macro_rules! impl_unaligned {
     };
 }
 
-impl_unaligned!(u32, U24, 24);
-impl_unaligned!(u64, U40, 40);
-impl_unaligned!(u64, U48, 48);
-impl_unaligned!(u64, U56, 56);
+impl_non_native!(u32, U24, 24);
+impl_non_native!(u64, U40, 40);
+impl_non_native!(u64, U48, 48);
+impl_non_native!(u64, U56, 56);
 
-fn prim_from_unaligned_be_bytes<
+fn prim_from_non_native_be_bytes<
     Prim: FromBytes<Bytes = [u8; MEM_LEN]>,
     const MEM_LEN: usize,
     const FILE_LEN: usize,
@@ -274,7 +154,7 @@ fn prim_from_unaligned_be_bytes<
     Prim::from_be_bytes(&buf)
 }
 
-fn prim_from_unaligned_le_bytes<
+fn prim_from_non_native_le_bytes<
     Prim: FromBytes<Bytes = [u8; MEM_LEN]>,
     const MEM_LEN: usize,
     const FILE_LEN: usize,
@@ -341,10 +221,10 @@ impl_small_to_big!(U48, U56);
 // special case since this is a primitive type that can be converted to a
 // smaller type which has a corresponding unaligned type
 impl TryFrom<u64> for U24 {
-    type Error = TryFromUnalignedIntError;
+    type Error = TryFromNonNativeIntError;
     fn try_from(value: u64) -> Result<Self, Self::Error> {
         u32::try_from(value)
-            .map_err(|_| TryFromUnalignedIntError)?
+            .map_err(|_| TryFromNonNativeIntError)?
             .try_into()
     }
 }
@@ -353,9 +233,9 @@ impl TryFrom<u64> for U24 {
 macro_rules! impl_big_to_small_prim {
     ($from:ident, $to:ident) => {
         impl TryFrom<$from> for $to {
-            type Error = TryFromUnalignedIntError;
+            type Error = TryFromNonNativeIntError;
             fn try_from(value: $from) -> Result<Self, Self::Error> {
-                value.0.try_into().map_err(|_| TryFromUnalignedIntError)
+                value.0.try_into().map_err(|_| TryFromNonNativeIntError)
             }
         }
     };
@@ -373,31 +253,31 @@ impl_big_to_small_prim!(U56, u8);
 impl_big_to_small_prim!(U56, u16);
 impl_big_to_small_prim!(U56, u32);
 
-/// Make fallible conversion from bigger type to smaller unaligned type
-macro_rules! impl_big_to_small_unalign {
+/// Make fallible conversion from bigger type to smaller non-native type
+macro_rules! impl_big_to_small_non_native {
     ($from:ident, $inner:ident, $to:ident) => {
         impl TryFrom<$from> for $to {
-            type Error = TryFromUnalignedIntError;
+            type Error = TryFromNonNativeIntError;
             fn try_from(value: $from) -> Result<Self, Self::Error> {
-                let inner = $inner::try_from(value.0).map_err(|_| TryFromUnalignedIntError)?;
+                let inner = $inner::try_from(value.0).map_err(|_| TryFromNonNativeIntError)?;
                 inner.try_into()
             }
         }
     };
 }
 
-impl_big_to_small_unalign!(U40, u32, U24);
-impl_big_to_small_unalign!(U48, u32, U24);
-impl_big_to_small_unalign!(U56, u32, U24);
-impl_big_to_small_unalign!(U48, u64, U40);
-impl_big_to_small_unalign!(U56, u64, U40);
-impl_big_to_small_unalign!(U56, u64, U48);
+impl_big_to_small_non_native!(U40, u32, U24);
+impl_big_to_small_non_native!(U48, u32, U24);
+impl_big_to_small_non_native!(U56, u32, U24);
+impl_big_to_small_non_native!(U48, u64, U40);
+impl_big_to_small_non_native!(U56, u64, U40);
+impl_big_to_small_non_native!(U56, u64, U48);
 
 /// Convert integer to float losslessly.
 ///
 /// This only works if the int is totally with the range of the float which
 /// perfectly expresses integers without any gaps.
-macro_rules! impl_unaligned_to_float_lossless {
+macro_rules! impl_non_native_to_float_lossless {
     ($i:ident, $f:ident) => {
         impl From<$i> for $f {
             fn from(value: $i) -> Self {
@@ -407,13 +287,13 @@ macro_rules! impl_unaligned_to_float_lossless {
     };
 }
 
-impl_unaligned_to_float_lossless!(U24, f32);
-impl_unaligned_to_float_lossless!(U24, f64);
-impl_unaligned_to_float_lossless!(U40, f64);
-impl_unaligned_to_float_lossless!(U48, f64);
+impl_non_native_to_float_lossless!(U24, f32);
+impl_non_native_to_float_lossless!(U24, f64);
+impl_non_native_to_float_lossless!(U40, f64);
+impl_non_native_to_float_lossless!(U48, f64);
 
 /// Convert int to float with possible loss.
-macro_rules! impl_unalign_as_float {
+macro_rules! impl_non_native_as_float {
     ($from:ident, $to:ident) => {
         impl AsPrimitive<$to> for $from {
             fn as_(self) -> $to {
@@ -423,17 +303,17 @@ macro_rules! impl_unalign_as_float {
     };
 }
 
-impl_unalign_as_float!(U24, f32);
-impl_unalign_as_float!(U40, f32);
-impl_unalign_as_float!(U48, f32);
-impl_unalign_as_float!(U56, f32);
-impl_unalign_as_float!(U24, f64);
-impl_unalign_as_float!(U40, f64);
-impl_unalign_as_float!(U48, f64);
-impl_unalign_as_float!(U56, f64);
+impl_non_native_as_float!(U24, f32);
+impl_non_native_as_float!(U40, f32);
+impl_non_native_as_float!(U48, f32);
+impl_non_native_as_float!(U56, f32);
+impl_non_native_as_float!(U24, f64);
+impl_non_native_as_float!(U40, f64);
+impl_non_native_as_float!(U48, f64);
+impl_non_native_as_float!(U56, f64);
 
 /// Convert float to integer.
-macro_rules! impl_float_as_unalign {
+macro_rules! impl_float_as_non_native {
     ($from:ident, $inner:ident, $to:ident) => {
         impl AsPrimitive<$to> for $from {
             fn as_(self) -> $to {
@@ -444,16 +324,16 @@ macro_rules! impl_float_as_unalign {
     };
 }
 
-impl_float_as_unalign!(f32, u32, U24);
-impl_float_as_unalign!(f32, u64, U40);
-impl_float_as_unalign!(f32, u64, U48);
-impl_float_as_unalign!(f32, u64, U56);
-impl_float_as_unalign!(f64, u32, U24);
-impl_float_as_unalign!(f64, u64, U40);
-impl_float_as_unalign!(f64, u64, U48);
-impl_float_as_unalign!(f64, u64, U56);
+impl_float_as_non_native!(f32, u32, U24);
+impl_float_as_non_native!(f32, u64, U40);
+impl_float_as_non_native!(f32, u64, U48);
+impl_float_as_non_native!(f32, u64, U56);
+impl_float_as_non_native!(f64, u32, U24);
+impl_float_as_non_native!(f64, u64, U40);
+impl_float_as_non_native!(f64, u64, U48);
+impl_float_as_non_native!(f64, u64, U56);
 
-macro_rules! impl_arbitrary_unaligned {
+macro_rules! impl_arbitrary_non_native {
     ($t:ident, $inner:ident) => {
         #[cfg(test)]
         impl Arbitrary for $t {
@@ -468,7 +348,7 @@ macro_rules! impl_arbitrary_unaligned {
     };
 }
 
-impl_arbitrary_unaligned!(U24, u32);
-impl_arbitrary_unaligned!(U40, u64);
-impl_arbitrary_unaligned!(U48, u64);
-impl_arbitrary_unaligned!(U56, u64);
+impl_arbitrary_non_native!(U24, u32);
+impl_arbitrary_non_native!(U40, u64);
+impl_arbitrary_non_native!(U48, u64);
+impl_arbitrary_non_native!(U56, u64);

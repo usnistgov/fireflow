@@ -1,8 +1,7 @@
 //! Types to represent the $PnB and $PnR values for a uint column.
 
 use crate::text::keywords::TextRange;
-use crate::types::unaligned::FCSRepr;
-use crate::types::unaligned::{U24, U40, U48, U56};
+use crate::types::data::{FCSBitPattern, U24, U40, U48, U56};
 
 use fireflow_types::config::NumericByteWidth;
 use fireflow_types::num::ToUsizeExt as _;
@@ -95,7 +94,7 @@ where
 
 impl<T> TryFrom<u64> for Bitmask<T>
 where
-    T: Bounded + Shr<usize, Output = T> + Into<u64> + Copy + TryFrom<u64> + FCSRepr,
+    T: Bounded + Shr<usize, Output = T> + Into<u64> + Copy + TryFrom<u64> + FCSBitPattern,
 {
     type Error = NewBitmaskError;
     fn try_from(value: u64) -> Result<Self, Self::Error> {
@@ -126,7 +125,7 @@ impl<T> Bitmask<T> {
 
     pub fn from_native(value: BitmaskValue<T>) -> Self
     where
-        T: Bounded + Shr<usize, Output = T> + Into<u64> + Copy + FCSRepr,
+        T: Bounded + Shr<usize, Output = T> + Into<u64> + Copy + FCSBitPattern,
     {
         // use min_value rather than zero to avoid constraints
         assert!(T::min_value().into() == 0_u64, "min must be zero");
@@ -152,7 +151,7 @@ impl<T> Bitmask<T> {
 
     pub(crate) fn from_u64(value: u64) -> (Self, bool)
     where
-        T: Bounded + Shr<usize, Output = T> + Into<u64> + Copy + TryFrom<u64> + FCSRepr,
+        T: Bounded + Shr<usize, Output = T> + Into<u64> + Copy + TryFrom<u64> + FCSBitPattern,
     {
         T::try_from(value).map_or((Self::max(), true), |x| {
             (Self::from_native(BitmaskValue(x)), false)
@@ -236,7 +235,7 @@ mod tests {
 
 #[cfg(feature = "python")]
 mod python {
-    use crate::types::unaligned::FCSRepr;
+    use crate::types::data::FCSBitPattern;
 
     use super::{Bitmask, BitmaskValue};
 
@@ -251,7 +250,7 @@ mod python {
         T: FromPyObject<'a, 'py>
             + Display
             + Into<u64>
-            + FCSRepr
+            + FCSBitPattern
             + Bounded
             + Copy
             + Shr<usize, Output = T>,

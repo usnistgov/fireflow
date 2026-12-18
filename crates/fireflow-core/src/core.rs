@@ -112,7 +112,7 @@ use crate::text::timestamps::{
 use crate::types::ascii_uint::{HeaderString, UintSpacePad8, UintSpacePad20};
 use crate::types::compensation::Compensation;
 use crate::types::csvflags::{CSVFlags, LookupCSVFlagsError};
-use crate::types::dataframe::{AnyPrimitiveSeries, PrimitiveDataFrame};
+use crate::types::data::{AnyPrimitiveSeries, PrimitiveDataFrame};
 use crate::types::read_state::{
     CRC_LEN, CRCError, DatasetOffset, NewTEXTReaderError, TEXTReader, WriteFCSDigest,
 };

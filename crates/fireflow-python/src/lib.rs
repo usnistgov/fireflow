@@ -68,7 +68,7 @@ use fireflow_core::text::gating::{self, Region};
 use fireflow_core::text::keywords as kws;
 use fireflow_core::text::named_vec::Element;
 use fireflow_core::types::{
-    dataframe::{AnyPrimitiveSeries, PrimitiveDataFrame, PrimitiveSeries},
+    data::{AnyPrimitiveSeries, PrimitiveDataFrame, PrimitiveSeries},
     shortname as sn,
 };
 

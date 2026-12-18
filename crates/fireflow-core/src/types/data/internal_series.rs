@@ -470,8 +470,7 @@ where
     let mut inner = buf.into_mut().right_or_else(Buffer::to_vec);
     for (i, x) in inner.iter_mut().enumerate() {
         let res = Y::from_value(x);
-        // TODO error W30
-        if res.lossy {
+        if res.lossy && err.is_none() {
             err = Some(CastSeriesError::new(i, X::TYPE, Y::TYPE));
         }
         *x = res.inner.into();

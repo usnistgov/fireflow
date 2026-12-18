@@ -45,7 +45,7 @@ use crate::text::named_vec::{
     RenameError, SetCenterError, SetElementsError, SetKeysError, SetNamesError, SetValuesError,
 };
 use crate::text::optional::{Identity, MightHave, Nothing};
-use crate::types::data::PrimitiveDataFrame;
+use crate::types::data::{ColVec, PrimitiveDataFrame};
 use crate::types::shortname::Shortname;
 
 use fireflow_types::config::{
@@ -63,6 +63,7 @@ use nonempty::DisplayableNE as _;
 
 use type_families::BifunctorOnce as _;
 
+use bytemuck::TransparentWrapper as _;
 use derive_more::{AsMut, AsRef, Display, From};
 use derive_new::new;
 use regex::Regex;
@@ -3644,7 +3645,7 @@ where
         L: LayoutWidth + LayoutDatatype + LayoutNormalize,
     {
         // Check that new measurements and schema have same width
-        layout.check_width(&measurements, "new measurements")?;
+        layout.check_width(ColVec::wrap_ref(&measurements), "new measurements")?;
         // Check that new schema matches the current scales
         layout.check_scales(self.scales())?;
         // Check that new measurements have same length as old
@@ -3872,7 +3873,7 @@ where
     {
         // Check that new measurements and schema have same width
         data_schema
-            .check_width(&measurements, "new measurements")
+            .check_width(ColVec::wrap_ref(&measurements), "new measurements")
             .map_err(SetUnnamedMeasurementsAndDataSchemaError::from)?;
         // Check that new schema matches the current scales
         data_schema

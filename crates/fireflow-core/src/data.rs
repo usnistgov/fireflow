@@ -147,9 +147,9 @@ use crate::types::bitmask::{
     Bitmask64, BitmaskValue, NewBitmaskError,
 };
 use crate::types::data::{
-    AnyPrimitiveSeries, CastSeriesError, DataFrame, DataFrameFamily, FromSeries, FromValue,
-    HasFCSType, HasLen, HasWidth, InternalSeries, MaskedRangeResult, PrimitiveDataFrame,
-    PrimitiveSeries, SeriesLengthError, ambassador_impl_HasLen,
+    AnyPrimitiveSeries, CastSeriesError, ColVec, ColVecFamily, DataFrame, DataFrameFamily,
+    FromSeries, FromValue, HasFCSType, HasLen, HasWidth, InternalSeries, MaskedRangeResult,
+    PrimitiveDataFrame, PrimitiveSeries, SeriesLengthError, ambassador_impl_HasLen,
 };
 use crate::types::data::{FCSBitPattern, U24, U40, U48, U56};
 use crate::types::finite_float::{
@@ -172,8 +172,7 @@ use fireflow_types::row_buffer_size::RowBufferSize;
 use fireflow_types::segment::DataSegmentId;
 use nonempty::{DisplayableNE as _, IntoIteratorExt as _, NESlice, NEVec, NonEmptyIterator as _};
 use type_families::{
-    BifunctorOnce as _, Functor, FunctorOnce, Kind1, Sibling1, VecFamily, impl_functor_once,
-    impl_kind1,
+    BifunctorOnce as _, Functor, FunctorOnce, Kind1, Sibling1, impl_functor_once, impl_kind1,
 };
 
 use ambassador::{Delegate, delegatable_trait};
@@ -181,6 +180,7 @@ use bigdecimal::BigDecimal;
 use bytemuck::{cast_slice, cast_vec};
 use derive_more::{AsRef, Display, From, Into};
 use derive_new::new;
+use derive_where::derive_where;
 use itertools::Itertools as _;
 use num_traits::{Bounded, FromBytes, ToBytes, ToPrimitive as _};
 use thiserror::Error;
@@ -208,7 +208,7 @@ use {
 ///
 /// This is identical to 3.0 in every way except that the $TOT keyword in 2.0
 /// is optional, which requires a different interface.
-pub type DataSchema2_0 = AnyOrderedLayout2_0<VecFamily>;
+pub type DataSchema2_0 = AnyOrderedLayout2_0<ColVecFamily>;
 
 /// All possible DATA storage configurations for 2.0.
 ///
@@ -217,7 +217,7 @@ pub type DataSchema2_0 = AnyOrderedLayout2_0<VecFamily>;
 pub type DataFrame2_0 = AnyOrderedLayout2_0<DataFrameFamily>;
 
 /// All possible byte layouts for the DATA segment in 3.0.
-pub type DataSchema3_0 = AnyOrderedLayout3_0<VecFamily>;
+pub type DataSchema3_0 = AnyOrderedLayout3_0<ColVecFamily>;
 
 /// All possible DATA storage configurations in 3.0.
 pub type DataFrame3_0 = AnyOrderedLayout3_0<DataFrameFamily>;
@@ -240,7 +240,7 @@ pub type DataFrame3_1 = NonMixedDataFrame<Nothing<NumType>>;
 ///
 /// In addition to the loosened integer layouts in 3.1, 3.2 additionally allows
 /// each column to have a different type and size (hence "Mixed").
-pub type DataSchema3_2 = Any3_2Layout<VecFamily>;
+pub type DataSchema3_2 = Any3_2Layout<ColVecFamily>;
 
 /// All possible storage configurations in 3.2.
 ///
@@ -273,7 +273,7 @@ type Any3_2Layout<Fam> = Any3_2<MixedLayout<Fam>, AnyBigLittleDatatypeLayout<Fam
 
 type MixedLayout<Fam> = FamilyLayout<Fam, MixedCol, false, ColumnMarkers3_2>;
 
-pub type MixedDataSchema = MixedLayout<VecFamily>;
+pub type MixedDataSchema = MixedLayout<ColVecFamily>;
 
 type MixedDataFrame = MixedLayout<DataFrameFamily>;
 
@@ -282,7 +282,7 @@ type ColumnMarkers3_2 = ColumnMarkers<Identity<Tot>, Option<NumType>>;
 pub type AnyOrderedLayout<Fam, T> =
     AnyOrderedDatatypeLayout<Fam, true, ColumnMarkers<T, Nothing<NumType>>>;
 
-pub type AnyOrderedDataSchema<T> = AnyOrderedLayout<VecFamily, T>;
+pub type AnyOrderedDataSchema<T> = AnyOrderedLayout<ColVecFamily, T>;
 
 pub type AnyOrderedLayout2_0<Fam> = AnyOrderedLayout<Fam, Option<Tot>>;
 
@@ -290,13 +290,13 @@ pub type AnyOrderedLayout3_0<Fam> = AnyOrderedLayout<Fam, Identity<Tot>>;
 
 type NonMixedLayout<Fam, D> = AnyBigLittleDatatypeLayout<Fam, D>;
 
-pub type NonMixedDataSchema<D> = NonMixedLayout<VecFamily, D>;
+pub type NonMixedDataSchema<D> = NonMixedLayout<ColVecFamily, D>;
 
 type NonMixedDataFrame<D> = NonMixedLayout<DataFrameFamily, D>;
 
 type VariableUintLayout<F, D> = FamilyLayout<F, UvarCol, false, ColumnMarkers<Identity<Tot>, D>>;
 
-pub type VariableUintDataSchema<D> = VariableUintLayout<VecFamily, D>;
+pub type VariableUintDataSchema<D> = VariableUintLayout<ColVecFamily, D>;
 
 type VariableUintDataFrame<D> = VariableUintLayout<DataFrameFamily, D>;
 
@@ -329,15 +329,15 @@ type AnyAsciiLayout2_0<F, T> = AnyAsciiLayout<F, true, ColumnMarkers<T, Nothing<
 
 type AnyAsciiLayout3_1<F, D> = AnyAsciiLayout<F, false, ColumnMarkers<Identity<Tot>, D>>;
 
-pub type AnyAsciiDataSchema<const ORD: bool, M> = AnyAsciiLayout<VecFamily, ORD, M>;
+pub type AnyAsciiDataSchema<const ORD: bool, M> = AnyAsciiLayout<ColVecFamily, ORD, M>;
 
 type DelimAsciiLayout<Fam, const ORD: bool, M> = FamilyLayout<Fam, DelimAsciiCol, ORD, M>;
 
-pub type DelimAsciiDataSchema<const ORD: bool, M> = DelimAsciiLayout<VecFamily, ORD, M>;
+pub type DelimAsciiDataSchema<const ORD: bool, M> = DelimAsciiLayout<ColVecFamily, ORD, M>;
 
 type FixedAsciiLayout<Fam, const ORD: bool, M> = FamilyLayout<Fam, FixedAsciiCol, ORD, M>;
 
-pub type FixedAsciiDataSchema<const ORD: bool, M> = FixedAsciiLayout<VecFamily, ORD, M>;
+pub type FixedAsciiDataSchema<const ORD: bool, M> = FixedAsciiLayout<ColVecFamily, ORD, M>;
 
 // type FixedAsciiDataFrame<const ORD: bool, M> = FixedAsciiLayout<DataFrameFamily, ORD, M>;
 
@@ -406,12 +406,13 @@ type FamilyLayout<Fam, Col, const ORD: bool, M> = Layout<
     ORD,
 >;
 
-type DataSchema_<C, const ORD: bool, M> = FamilyLayout<VecFamily, C, ORD, M>;
+type DataSchema_<C, const ORD: bool, M> = FamilyLayout<ColVecFamily, C, ORD, M>;
 
 type DataFrame_<C, const ORD: bool, M> = FamilyLayout<DataFrameFamily, C, ORD, M>;
 
 /// DATA layout where each column has a fixed width.
-#[derive(Clone, AsRef, PartialEq, Debug, new)]
+#[derive(AsRef, new)]
+#[derive_where(PartialEq, Debug, Clone; Cols, ByteOrder)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[new(visibility(""))]
 pub struct Layout<Cols, CFam, Inner, ByteOrder, Markers, const ORD: bool> {
@@ -469,9 +470,9 @@ type AnyBigLittleUintLayout<Fam, D> =
 
 type AnySingleUintLayout<Fam, D> = AnyUintLayout<Fam, false, ColumnMarkers<Identity<Tot>, D>>;
 
-pub type AnySingleUintDataSchema<D> = AnySingleUintLayout<VecFamily, D>;
+pub type AnySingleUintDataSchema<D> = AnySingleUintLayout<ColVecFamily, D>;
 
-pub type AnyBigLittleUintDataSchema<D> = AnyBigLittleUintLayout<VecFamily, D>;
+pub type AnyBigLittleUintDataSchema<D> = AnyBigLittleUintLayout<ColVecFamily, D>;
 
 type AnyBigLittleUintDataFrame<D> = AnyBigLittleUintLayout<DataFrameFamily, D>;
 
@@ -605,9 +606,9 @@ pub type OrderedLayout<F, I, T> = FamilyLayout<F, I, true, ColumnMarkers<T, Noth
 
 pub type BigLittleLayout<F, I, D> = FamilyLayout<F, I, false, ColumnMarkers<Identity<Tot>, D>>;
 
-pub type OrderedDataSchema<I, T> = OrderedLayout<VecFamily, I, T>;
+pub type OrderedDataSchema<I, T> = OrderedLayout<ColVecFamily, I, T>;
 
-pub type BigLittleDataSchema<I, D> = BigLittleLayout<VecFamily, I, D>;
+pub type BigLittleDataSchema<I, D> = BigLittleLayout<ColVecFamily, I, D>;
 
 type AnyBigLittleDatatypeLayout<Fam, D> =
     AnyDatatypeLayout<Fam, false, ColumnMarkers<Identity<Tot>, D>, AnyBigLittleUintLayout<Fam, D>>;
@@ -685,7 +686,7 @@ type AnyUintLayout<Fam, const ORD: bool, M> = AnyUint<
 
 type AnyOrderedUintLayout<F, T> = AnyUintLayout<F, true, ColumnMarkers<T, Nothing<NumType>>>;
 
-pub type AnyOrderedUintDataSchema<T> = AnyOrderedUintLayout<VecFamily, T>;
+pub type AnyOrderedUintDataSchema<T> = AnyOrderedUintLayout<ColVecFamily, T>;
 
 pub type VariableBitmask =
     AnyUint<Bitmask08, Bitmask16, Bitmask24, Bitmask32, Bitmask40, Bitmask48, Bitmask56, Bitmask64>;
@@ -2639,9 +2640,9 @@ pub trait LayoutWidth: Sized {
     }
 }
 
-impl<C, I, L, M, const ORD: bool> LayoutWidth for Layout<Vec<C>, VecFamily, I, L, M, ORD> {
+impl<C, I, L, M, const ORD: bool> LayoutWidth for Layout<ColVec<C>, ColVecFamily, I, L, M, ORD> {
     fn width(&self) -> usize {
-        self.container.len()
+        self.container.width()
     }
 
     fn clear(&mut self) {
@@ -2861,17 +2862,21 @@ where
 
 impl<C, const ORD: bool, M> DataSchemaToEmptyDataFrame for DataSchema_<C, ORD, M>
 where
-    C: IsCol<VecFamily, ORD>
-        + IsCol<DataFrameFamily, ORD, Layout = <C as IsCol<VecFamily, ORD>>::Layout>,
-    <C as IsCol<VecFamily, ORD>>::Inner:
+    C: IsCol<ColVecFamily, ORD>
+        + IsCol<DataFrameFamily, ORD, Layout = <C as IsCol<ColVecFamily, ORD>>::Layout>,
+    <C as IsCol<ColVecFamily, ORD>>::Inner:
         DataSchemaToEmptySeries<Target = <C as IsCol<DataFrameFamily, ORD>>::Inner>,
     <C as IsCol<DataFrameFamily, ORD>>::Inner: HasLen,
-    <C as IsCol<VecFamily, ORD>>::Layout: Clone,
+    <C as IsCol<ColVecFamily, ORD>>::Layout: Clone,
 {
     type DfTarget = DataFrame_<C, ORD, M>;
 
     fn empty(&self) -> Self::DfTarget {
-        let cs = self.container.iter().map(DataSchemaToEmptySeries::empty);
+        let cs = self
+            .container
+            .inner
+            .iter()
+            .map(DataSchemaToEmptySeries::empty);
         Layout::new(DataFrame::new_unchecked(cs), self.byteord.clone())
     }
 }
@@ -2966,20 +2971,20 @@ where
 impl<C, const ORD: bool, M> DataFrameAsDataSchema for DataFrame_<C, ORD, M>
 where
     C: IsCol<DataFrameFamily, ORD>
-        + IsCol<VecFamily, ORD, Layout = <C as IsCol<DataFrameFamily, ORD>>::Layout>,
+        + IsCol<ColVecFamily, ORD, Layout = <C as IsCol<DataFrameFamily, ORD>>::Layout>,
     <C as IsCol<DataFrameFamily, ORD>>::Inner:
-        SeriesAsColumnSchema<Target = <C as IsCol<VecFamily, ORD>>::Inner>,
+        SeriesAsColumnSchema<Target = <C as IsCol<ColVecFamily, ORD>>::Inner>,
     <C as IsCol<DataFrameFamily, ORD>>::Layout: Clone,
 {
     type DataSchema = DataSchema_<C, ORD, M>;
 
     fn as_data_schema(&self) -> Self::DataSchema {
-        let cs = self
+        let cs: Vec<_> = self
             .container
             .iter()
             .map(SeriesAsColumnSchema::as_column_schema)
             .collect();
-        Layout::new(cs, self.byteord.clone())
+        Layout::new(cs.into(), self.byteord.clone())
     }
 }
 
@@ -3156,8 +3161,8 @@ impl<C, const ORD: bool, M> WithPrimitiveDataFrame for DataSchema_<C, ORD, M>
 where
     Self: DataSchemaToEmptyDataFrame<DfTarget = DataFrame_<C, ORD, M>>,
     DataFrame_<C, ORD, M>: WithPrimitiveDataFrame<DfTarget = DataFrame_<C, ORD, M>>,
-    C: IsCol<VecFamily, ORD>
-        + IsCol<DataFrameFamily, ORD, Layout = <C as IsCol<VecFamily, ORD>>::Layout>,
+    C: IsCol<ColVecFamily, ORD>
+        + IsCol<DataFrameFamily, ORD, Layout = <C as IsCol<ColVecFamily, ORD>>::Layout>,
 {
     type DfTarget = DataFrame_<C, ORD, M>;
 
@@ -3394,7 +3399,7 @@ where
 }
 
 impl<Col, I, ByteOrder, const ORD: bool, TotType, Dtype> DataSchemaReadOps<TotType>
-    for Layout<Vec<Col>, VecFamily, I, ByteOrder, ColumnMarkers<TotType, Dtype>, ORD>
+    for Layout<ColVec<Col>, ColVecFamily, I, ByteOrder, ColumnMarkers<TotType, Dtype>, ORD>
 where
     Self: DataSchemaReadFixed
         + DataSchemaToEmptyDataFrame<DfTarget = <Self as DataSchemaReadFixed>::DfTarget>,
@@ -3457,15 +3462,15 @@ where
 
 impl<const ORD: bool, TotType, Dtype> DataSchemaReadOps<TotType>
     for Layout<
-        Vec<DelimAsciiRange>,
-        VecFamily,
+        ColVec<DelimAsciiRange>,
+        ColVecFamily,
         DelimAsciiCol,
         NoByteOrd<ORD>,
         ColumnMarkers<TotType, Dtype>,
         ORD,
     >
 where
-    DelimAsciiCol: IsCol<VecFamily, ORD, Inner = DelimAsciiRange, Layout = NoByteOrd<ORD>>
+    DelimAsciiCol: IsCol<ColVecFamily, ORD, Inner = DelimAsciiRange, Layout = NoByteOrd<ORD>>
         + IsCol<DataFrameFamily, ORD, Inner = NativeSeries<DelimAsciiRange>, Layout = NoByteOrd<ORD>>,
 {
     fn read_df_inner<R: Read + Seek>(
@@ -3489,7 +3494,7 @@ where
             let cs = data
                 .into_iter()
                 .map(InternalSeries::from)
-                .zip(&self.container)
+                .zip(&self.container.inner)
                 .map(|(vec, &range)| NativeSeries::new(range, vec));
             DataFrame::new_unchecked(cs)
         };
@@ -3499,7 +3504,7 @@ where
             PreDataFrameResult::new(Layout::new_ascii(df), diag)
         };
 
-        if let Some(rs) = NESlice::try_from_slice(&self.container[..]) {
+        if let Some(rs) = NESlice::try_from_slice(self.container.as_ref()) {
             TotType::with_tot(
                 (reader, offsets),
                 tot,
@@ -3881,7 +3886,8 @@ trait DataSchemaReadFixed {
 }
 
 // basic read loop for most use cases
-impl<C, L, I, M, const ORD: bool> DataSchemaReadFixed for Layout<Vec<C>, VecFamily, I, L, M, ORD>
+impl<C, L, I, M, const ORD: bool> DataSchemaReadFixed
+    for Layout<ColVec<C>, ColVecFamily, I, L, M, ORD>
 where
     L: ByteOrderIO<C> + Copy,
     C: ColumnHasNativeType + ColumnIsFixed + Clone,
@@ -3904,7 +3910,7 @@ where
         let data = columns
             .into_iter()
             .map(InternalSeries::from)
-            .zip(self.container.iter().cloned())
+            .zip(self.container.inner.iter().cloned())
             .map(|(data, range)| NativeSeries::new(range, data));
         let df = DataFrame::new_unchecked(data);
         Ok(Layout::new(df, self.byteord))
@@ -3914,7 +3920,7 @@ where
 // ASCII-specific loop which involves possibility of failure after reading every
 // value (slower, requires branching)
 impl<M, const ORD: bool> DataSchemaReadFixed
-    for Layout<Vec<FixedAsciiRange>, VecFamily, FixedAsciiCol, NoByteOrd<ORD>, M, ORD>
+    for Layout<ColVec<FixedAsciiRange>, ColVecFamily, FixedAsciiCol, NoByteOrd<ORD>, M, ORD>
 {
     type DfTarget = Layout<
         DataFrame<NativeSeries<FixedAsciiRange>>,
@@ -3932,19 +3938,14 @@ impl<M, const ORD: bool> DataSchemaReadFixed
         nrows: usize,
         conf: &ReadDatasetConfig,
     ) -> IOResult<Self::DfTarget, ReadDataframeError> {
-        let columns = read_char_matrix(
-            reader,
-            offsets,
-            nrows,
-            &self.container,
-            conf.row_buffer_size,
-        )
-        .map_err(|e| {
-            e.fmap_once(DataAsciiNumToUintError)
-                .fmap_once(ReadFixedAsciiError::from)
-                .fmap_once(ReadAsciiError::from)
-                .fmap_once(ReadDataframeError::from)
-        })?;
+        let c = self.container.as_ref();
+        let columns =
+            read_char_matrix(reader, offsets, nrows, c, conf.row_buffer_size).map_err(|e| {
+                e.fmap_once(DataAsciiNumToUintError)
+                    .fmap_once(ReadFixedAsciiError::from)
+                    .fmap_once(ReadAsciiError::from)
+                    .fmap_once(ReadDataframeError::from)
+            })?;
         let data = columns.into_iter().map(NativeSeries::from);
         let df = DataFrame::new_unchecked(data);
         Ok(Layout::new(df, self.byteord))
@@ -3953,7 +3954,9 @@ impl<M, const ORD: bool> DataSchemaReadFixed
 
 // variable uint impl which is slower since it has branching to deal with
 // multiple widths
-impl<M> DataSchemaReadFixed for Layout<Vec<VariableBitmask>, VecFamily, UvarCol, Endian, M, false> {
+impl<M> DataSchemaReadFixed
+    for Layout<ColVec<VariableBitmask>, ColVecFamily, UvarCol, Endian, M, false>
+{
     type DfTarget =
         Layout<DataFrame<VariableUintSeries>, DataFrameFamily, UvarCol, Endian, M, false>;
 
@@ -3965,7 +3968,8 @@ impl<M> DataSchemaReadFixed for Layout<Vec<VariableBitmask>, VecFamily, UvarCol,
         conf: &ReadDatasetConfig,
     ) -> IOResult<Self::DfTarget, ReadDataframeError> {
         let rs = conf.row_buffer_size;
-        let columns = read_any_uint_df(reader, offsets, nrows, &self.container, self.byteord, rs)?;
+        let cs = self.container.as_ref();
+        let columns = read_any_uint_df(reader, offsets, nrows, cs, self.byteord, rs)?;
         let data = columns.into_iter().map(VariableUintSeries::from);
         let df = DataFrame::new_unchecked(data);
         Ok(Layout::new(df, self.byteord))
@@ -3976,7 +3980,9 @@ impl<M> DataSchemaReadFixed for Layout<Vec<VariableBitmask>, VecFamily, UvarCol,
 // others if there are multiple types of the same width (very fast since this
 // reads a matrix) and falling back on a slower loop with branching to deal with
 // multiple types/widths.
-impl<M> DataSchemaReadFixed for Layout<Vec<MixedRange>, VecFamily, MixedCol, Endian, M, false> {
+impl<M> DataSchemaReadFixed
+    for Layout<ColVec<MixedRange>, ColVecFamily, MixedCol, Endian, M, false>
+{
     type DfTarget = Layout<DataFrame<MixedSeries>, DataFrameFamily, MixedCol, Endian, M, false>;
 
     fn read_fixed_df<R: Read + Seek>(
@@ -3987,7 +3993,7 @@ impl<M> DataSchemaReadFixed for Layout<Vec<MixedRange>, VecFamily, MixedCol, End
         conf: &ReadDatasetConfig,
     ) -> IOResult<Self::DfTarget, ReadDataframeError> {
         let en = self.byteord;
-        let cs = &self.container[..];
+        let cs = self.container.as_ref();
         let rs = conf.row_buffer_size;
 
         let columns = if let Some(ret) =
@@ -4006,13 +4012,11 @@ impl<M> DataSchemaReadFixed for Layout<Vec<MixedRange>, VecFamily, MixedCol, End
             // ditto 64-bit
             ret
         } else {
-            read_mixed_df(reader, offsets, nrows, &self.container, self.byteord, rs).map_err(
-                |e| {
-                    e.fmap_once(ReadFixedAsciiError::from)
-                        .fmap_once(ReadAsciiError::from)
-                        .fmap_once(ReadDataframeError::from)
-                },
-            )?
+            read_mixed_df(reader, offsets, nrows, cs, self.byteord, rs).map_err(|e| {
+                e.fmap_once(ReadFixedAsciiError::from)
+                    .fmap_once(ReadAsciiError::from)
+                    .fmap_once(ReadDataframeError::from)
+            })?
         };
 
         let data = columns.into_iter().map(MixedSeries::from);
@@ -5192,10 +5196,11 @@ impl<D> LayoutInsert<VariableBitmask> for AnyBigLittleUintDataSchema<D> {
             Self::Single(x) => {
                 match_any_uint!(x, y, {
                     if let Ok(r) = col.try_into() {
+                        let c = &mut y.container.inner;
                         if let Some(i) = index {
-                            y.container.insert(i.into(), r);
+                            c.insert(i.into(), r);
                         } else {
-                            y.container.push(r);
+                            c.push(r);
                         }
                     } else {
                         let mut new = mem::take(y).map_inner(VariableBitmask::from);
@@ -5284,9 +5289,9 @@ impl LayoutInsert<MaybeTypedMixedRange> for DataSchema3_2 {
             ($col:expr, $var:ident, $from:expr) => {
                 if let AnyDatatype::$var(r) = $col {
                     if let Some(i) = index {
-                        $from.container.insert(i.into(), r.into());
+                        $from.container.inner.insert(i.into(), r.into());
                     } else {
-                        $from.container.push(r.into());
+                        $from.container.inner.push(r.into());
                     }
                 } else {
                     go_mixed!(MaybeTypedRange::Typed($col), $from);
@@ -5329,7 +5334,7 @@ impl LayoutInsert<MaybeTypedMixedRange> for DataSchema3_2 {
 }
 
 impl<R: TryInto<C>, C, I, L, M, const ORD: bool> LayoutInsert<R>
-    for Layout<Vec<C>, VecFamily, I, L, M, ORD>
+    for Layout<ColVec<C>, ColVecFamily, I, L, M, ORD>
 {
     type Error = R::Error;
 
@@ -5340,10 +5345,11 @@ impl<R: TryInto<C>, C, I, L, M, const ORD: bool> LayoutInsert<R>
         _: private::NoTouchy,
     ) -> Result<(), Self::Error> {
         let r: C = col.try_into()?;
+        let c = &mut self.container.inner;
         if let Some(i) = index {
-            self.container.insert(i.into(), r);
+            c.insert(i.into(), r);
         } else {
-            self.container.push(r);
+            c.push(r);
         }
         Ok(())
     }
@@ -5808,16 +5814,17 @@ where
     }
 }
 
-impl<R, C, I, L, M, const ORD: bool> LayoutRemove<R> for Layout<Vec<C>, VecFamily, I, L, M, ORD>
+impl<R, C, I, L, M, const ORD: bool> LayoutRemove<R>
+    for Layout<ColVec<C>, ColVecFamily, I, L, M, ORD>
 where
     C: Into<R>,
 {
     fn remove_nocheck_inner(&mut self, index: MeasIndex, _: private::NoTouchy) -> R {
         assert!(
-            usize::from(index) <= self.container.len(),
+            usize::from(index) <= self.container.width(),
             "Index should be less than/equal to column number"
         );
-        self.container.remove(index.into()).into()
+        self.container.inner.remove(index.into()).into()
     }
 }
 
@@ -6219,7 +6226,7 @@ pub trait IsCol<F, const ORD: bool> {
 
 macro_rules! impl_numeric_column_type {
     ($c:ident, $inner:ident, $n:expr) => {
-        impl IsCol<VecFamily, true> for $c {
+        impl IsCol<ColVecFamily, true> for $c {
             type Inner = $inner;
             type Layout = ArrayByteOrd<$n>;
         }
@@ -6229,7 +6236,7 @@ macro_rules! impl_numeric_column_type {
             type Layout = ArrayByteOrd<$n>;
         }
 
-        impl IsCol<VecFamily, false> for $c {
+        impl IsCol<ColVecFamily, false> for $c {
             type Inner = $inner;
             type Layout = Endian;
         }
@@ -6254,7 +6261,7 @@ impl_numeric_column_type!(F64Col, F64Range, 8);
 
 macro_rules! impl_ascii_column_type {
     ($c:ident, $inner:ident) => {
-        impl IsCol<VecFamily, true> for $c {
+        impl IsCol<ColVecFamily, true> for $c {
             type Inner = $inner;
             type Layout = NoByteOrd<true>;
         }
@@ -6264,7 +6271,7 @@ macro_rules! impl_ascii_column_type {
             type Layout = NoByteOrd<true>;
         }
 
-        impl IsCol<VecFamily, false> for $c {
+        impl IsCol<ColVecFamily, false> for $c {
             type Inner = $inner;
             type Layout = NoByteOrd<false>;
         }
@@ -6279,7 +6286,7 @@ macro_rules! impl_ascii_column_type {
 impl_ascii_column_type!(FixedAsciiCol, FixedAsciiRange);
 impl_ascii_column_type!(DelimAsciiCol, DelimAsciiRange);
 
-impl IsCol<VecFamily, false> for UvarCol {
+impl IsCol<ColVecFamily, false> for UvarCol {
     type Inner = VariableBitmask;
     type Layout = Endian;
 }
@@ -6289,7 +6296,7 @@ impl IsCol<DataFrameFamily, false> for UvarCol {
     type Layout = Endian;
 }
 
-impl IsCol<VecFamily, false> for MixedCol {
+impl IsCol<ColVecFamily, false> for MixedCol {
     type Inner = MixedRange;
     type Layout = Endian;
 }
@@ -9173,7 +9180,7 @@ impl_uint_try_from_mixed!(Uint64, Bitmask64);
 // This is a slightly nicer way to "reference the thing inside a functor"
 // without actually using the functor trait which is sometimes annoying.
 
-impl<C, F, I, L, M, const ORD: bool> AsRef<[C]> for Layout<Vec<C>, F, I, L, M, ORD> {
+impl<C, F, I, L, M, const ORD: bool> AsRef<[C]> for Layout<ColVec<C>, F, I, L, M, ORD> {
     fn as_ref(&self) -> &[C] {
         self.container.as_ref()
     }
@@ -9193,7 +9200,7 @@ impl<C, F, I, M, const ORD: bool> Layout<C, F, I, NoByteOrd<ORD>, M, ORD> {
     }
 }
 
-// impl<T, I, A, M, const ORD: bool> Layout<Vec<FloatRange<T>>, VecFamily, I, ArrayByteOrd<A>, M, ORD>
+// impl<T, I, A, M, const ORD: bool> Layout<Vec<FloatRange<T>>, ColVecFamily, I, ArrayByteOrd<A>, M, ORD>
 // where
 //     T: FCSBitPattern,
 //     FloatRange<T>: ColumnHasNativeType<Native = T>,
@@ -9204,7 +9211,9 @@ impl<C, F, I, M, const ORD: bool> Layout<C, F, I, NoByteOrd<ORD>, M, ORD> {
 //     }
 // }
 
-impl<C, I, L, T, D, const ORD: bool> Layout<Vec<C>, VecFamily, I, L, ColumnMarkers<T, D>, ORD> {
+impl<C, I, L, T, D, const ORD: bool>
+    Layout<ColVec<C>, ColVecFamily, I, L, ColumnMarkers<T, D>, ORD>
+{
     fn try_new1<F, W, E>(
         cs: Vec<DataSchemaKeywordValues<D>>,
         byte_layout: L,
@@ -9252,7 +9261,7 @@ impl<C, I, L, T, D, const ORD: bool> Layout<Vec<C>, VecFamily, I, L, ColumnMarke
             || {
                 let now = Instant::now();
                 let ns = now.duration_since1(start_time).as_nanos();
-                let new_layout = Self::new(new_columns, byte_layout);
+                let new_layout = Self::new(new_columns.into(), byte_layout);
                 let diag = DataSchemaDiagnostics::new(truncated, old_bits, old_byteord, ns);
                 let schema = NewDataSchema::new(new_layout, now, diag);
                 Ok(schema)
@@ -9289,7 +9298,7 @@ impl<C, I, L, T, D, const ORD: bool> Layout<Vec<C>, VecFamily, I, L, ColumnMarke
         }
         let now = Instant::now();
         let ns = now.duration_since1(start_time).as_nanos();
-        let new_layout = Self::new(new_columns, byte_layout);
+        let new_layout = Self::new(new_columns.into(), byte_layout);
         let diag = DataSchemaDiagnostics::new(truncated, old_bits, old_byteord, ns);
         let schema = NewDataSchema::new(new_layout, now, diag);
         (schema, rng_errors)
@@ -9480,7 +9489,7 @@ impl<D> AnySingleUintDataSchema<D> {
                     .into_iter()
                     .map(Bitmask::try_from)
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok(AnyUint::$var(Layout::new(rs, endian)))
+                Ok(AnyUint::$var(Layout::new(rs.into(), endian)))
             }};
         }
         match byte_width.0 {
@@ -9520,7 +9529,7 @@ impl<T> AnyOrderedUintDataSchema<T> {
                     .map(Bitmask::try_from)
                     .collect::<Result<Vec<_>, _>>()?;
                 let b = byte_order.try_into()?;
-                Ok(AnyUint::$var(Layout::new(rs, b)))
+                Ok(AnyUint::$var(Layout::new(rs.into(), b)))
             }};
         }
         match byte_width.0 {
@@ -9708,6 +9717,7 @@ impl<D> VariableUintDataSchema<D> {
     #[must_use]
     pub fn byte_widths(&self) -> Vec<ArgBytes> {
         self.container
+            .inner
             .iter()
             .map(|b| ArgBytes(b.as_bytes()))
             .collect()
@@ -9724,6 +9734,7 @@ impl MixedDataSchema {
     #[must_use]
     pub fn byte_widths(&self) -> Vec<u32> {
         self.container
+            .inner
             .iter()
             .map(|b| match b {
                 AnyDatatype::Ascii(x) => u32::from(u8::from(x.chars())),
@@ -9737,8 +9748,8 @@ impl MixedDataSchema {
 
 impl<T, D, const ORD: bool> AnyAsciiDataSchema<ORD, ColumnMarkers<T, D>>
 where
-    FixedAsciiCol: IsCol<VecFamily, ORD, Inner = FixedAsciiRange, Layout = NoByteOrd<ORD>>,
-    DelimAsciiCol: IsCol<VecFamily, ORD, Inner = DelimAsciiRange, Layout = NoByteOrd<ORD>>,
+    FixedAsciiCol: IsCol<ColVecFamily, ORD, Inner = FixedAsciiRange, Layout = NoByteOrd<ORD>>,
+    DelimAsciiCol: IsCol<ColVecFamily, ORD, Inner = DelimAsciiRange, Layout = NoByteOrd<ORD>>,
 {
     fn try_new(
         cs: Vec<DataSchemaKeywordValues<D>>,
@@ -9765,21 +9776,22 @@ where
     }
 
     fn new_fixed(columns: impl IntoIterator<Item = FixedAsciiRange>) -> Self {
-        Self::Fixed(Layout::new_ascii(columns.into_iter().collect()))
+        let cs = columns.into_iter().collect::<Vec<_>>().into();
+        Self::Fixed(Layout::new_ascii(cs))
     }
 
     fn new_delim(ranges: Vec<DelimAsciiRange>) -> Self {
-        Self::Delimited(Layout::new_ascii(ranges))
+        Self::Delimited(Layout::new_ascii(ranges.into()))
     }
 }
 
 impl<const ORD: bool, M> FixedAsciiDataSchema<ORD, M>
 where
-    FixedAsciiCol: IsCol<VecFamily, ORD, Inner = FixedAsciiRange, Layout = NoByteOrd<ORD>>,
+    FixedAsciiCol: IsCol<ColVecFamily, ORD, Inner = FixedAsciiRange, Layout = NoByteOrd<ORD>>,
 {
     #[must_use]
     pub fn new_ascii_u64(ranges: Vec<AsciiRangeValue>) -> Self {
-        Self::new_ascii(ranges.fmap_into())
+        Self::new_ascii(ranges.fmap_into().into())
     }
 }
 

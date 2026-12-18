@@ -37,7 +37,6 @@ pub struct DataFrame<C> {
 // TODO this theoretically allows each column to be mutated such that they will
 // end up with different lengths.
 impl_kind1!(
-    #[derive(PartialEq, Eq, PartialOrd, Ord, Clone, Copy, Debug)]
     pub DataFrameFamily, DataFrame
 );
 
@@ -304,7 +303,10 @@ impl<C> DataFrame<C> {
     }
 
     #[cfg(test)]
-    pub(crate) fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool
+    where
+        C: HasLen,
+    {
         self.nrows() == 0
     }
 }

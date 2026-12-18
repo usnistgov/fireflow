@@ -11,13 +11,13 @@
 //! internal types (24, 40, 48, and 56-bit integers) do not have a native type
 //! but map to a valid bit pattern in an FCS file.
 
-mod non_native;
 mod dataframe;
 mod internal_series;
+mod non_native;
 
-pub use self::non_native::{TryFromNonNativeIntError, U24, U40, U48, U56};
 pub use self::dataframe::{DataFrame, DataFrameFamily, SeriesLengthError};
 pub use self::internal_series::{CastSeriesError, InternalSeries};
+pub use self::non_native::{TryFromNonNativeIntError, U24, U40, U48, U56};
 
 pub(crate) use self::internal_series::{
     CastSeriesResult, FromSeries, InternalF32Series, InternalF64Series, InternalU08Series,
@@ -28,13 +28,19 @@ pub(crate) use self::internal_series::{
 use crate::match_many_to_one;
 use crate::text::byteord::Bytes;
 
+use bytemuck::TransparentWrapper;
+use derive_where::derive_where;
 use fireflow_types::config::NumericByteWidth;
 
 use ambassador::{Delegate, delegatable_trait};
-use derive_more::{AsRef, Display, From, Into};
+use derive_more::{AsRef, Display, From, Into, IntoIterator};
 use derive_new::new;
 use num_traits::{AsPrimitive, Bounded, Float, FromBytes, ToBytes};
 use polars_buffer::buffer::Buffer;
+
+#[cfg(feature = "serde")]
+use serde::Serialize;
+use type_families::{impl_functor, impl_kind1};
 
 /// Dataframe composed of allowed primitive types.
 pub type PrimitiveDataFrame = DataFrame<AnyPrimitiveSeries>;
@@ -79,6 +85,23 @@ pub(crate) enum AnyInternalSeries {
     F32(InternalF32Series),
     F64(InternalF64Series),
 }
+
+/// A vector for things that are arranged in columns.
+///
+/// This is used as a no-data analogue for a dataframe which only holds metadata
+/// for columns.
+#[derive(Clone, AsRef, PartialEq, Debug, From, Into, IntoIterator, TransparentWrapper)]
+#[derive_where(Default)]
+#[repr(transparent)]
+#[cfg_attr(feature = "serde", derive(Serialize), serde(transparent))]
+pub struct ColVec<T> {
+    #[as_ref([T])]
+    pub inner: Vec<T>,
+}
+
+impl_kind1!(pub ColVecFamily, ColVec);
+
+impl_functor!(ColVec, self, mut f, ColVec::from(self.inner.fmap(f)));
 
 /// The result of casting a value from one type to another.
 ///
@@ -530,16 +553,13 @@ pub trait HasWidth {
     fn clear(&mut self);
 }
 
-// TODO this is semantically confusing since Vec<T> also has a impl for HasLen,
-// and it doesn't make sense for a 1d vector to have both a length and a width.
-// The difference here is that "width" refers to a vector of column-ish data.
-impl<T> HasWidth for Vec<T> {
+impl<T> HasWidth for ColVec<T> {
     fn width(&self) -> usize {
-        self.len()
+        self.inner.len()
     }
 
     fn clear(&mut self) {
-        self.clear();
+        self.inner.clear();
     }
 }
 

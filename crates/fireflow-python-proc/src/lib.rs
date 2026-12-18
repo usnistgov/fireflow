@@ -6368,7 +6368,7 @@ pub fn impl_new_delim_ascii_data_schema(input: TokenStream) -> TokenStream {
     let new = |fun_args| {
         quote! {
             fn new(#fun_args) -> Self {
-                #bare_path::new_ascii(ranges).into()
+                #bare_path::new_ascii(ranges.into()).into()
             }
         }
     };
@@ -6415,7 +6415,7 @@ pub fn impl_new_ordered_float_data_schema(input: TokenStream) -> TokenStream {
     let new = |fun_args| {
         quote! {
             fn new(#fun_args) -> Self {
-                #bare_path::new(ranges, byteord.into()).into()
+                #bare_path::new(ranges.into(), byteord.into()).into()
             }
         }
     };
@@ -6456,7 +6456,7 @@ pub fn impl_new_endian_float_data_schema(input: TokenStream) -> TokenStream {
     let new = |fun_args| {
         quote! {
             fn new(#fun_args) -> Self {
-                #bare_path::new(ranges, endian).into()
+                #bare_path::new(ranges.into(), endian).into()
             }
         }
     };
@@ -6566,7 +6566,7 @@ pub fn impl_new_variable_uint_data_schema(input: TokenStream) -> TokenStream {
     let new = |fun_args| {
         quote! {
             fn new(#fun_args) -> Self {
-                #bare_path::new(ranges, endian).into()
+                #bare_path::new(ranges.into(), endian).into()
             }
         }
     };
@@ -6615,7 +6615,7 @@ pub fn impl_new_mixed_data_schema(input: TokenStream) -> TokenStream {
     let new = |fun_args| {
         quote! {
             fn new(#fun_args) -> Self {
-                #bare_path::new(typed_ranges, endian).into()
+                #bare_path::new(typed_ranges.into(), endian).into()
             }
         }
     };

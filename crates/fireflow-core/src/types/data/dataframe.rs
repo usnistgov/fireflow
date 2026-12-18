@@ -14,7 +14,6 @@ use derive_more::{AsRef, Into};
 use derive_new::new;
 use thiserror::Error;
 
-use std::num::NonZeroUsize;
 use std::slice::Iter as SliceIter;
 use std::vec::IntoIter as VecIntoIter;
 
@@ -33,24 +32,20 @@ pub struct DataFrame<C> {
     #[as_ref([C])]
     #[into]
     series: Vec<C>,
-    nrows: usize,
 }
 
+// TODO this theoretically allows each column to be mutated such that they will
+// end up with different lengths.
 impl_kind1!(
     #[derive(PartialEq, Eq, PartialOrd, Ord, Clone, Copy, Debug)]
     pub DataFrameFamily, DataFrame
 );
 
-impl_functor!(
-    DataFrame,
-    self,
-    mut f,
-    DataFrame::new(self.series.fmap(f), self.nrows)
-);
+impl_functor!(DataFrame, self, mut f, DataFrame::new(self.series.fmap(f)));
 
 impl<C> Default for DataFrame<C> {
     fn default() -> Self {
-        Self::new(vec![], 0)
+        Self::new(vec![])
     }
 }
 
@@ -63,11 +58,11 @@ pub struct NewDataframeError;
 
 /// Error when new series has number of rows which are not equal to that in [`DataFrame`]
 #[derive(Debug, Error, PartialEq, Clone, Copy)]
-#[error("series length ({col_len}) is different from number of rows in dataframe ({df_len})")]
+#[error("series length ({col_len}) is different from number of rows in dataframe ({nrows})")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::RelationalError))]
 pub struct SeriesLengthError {
-    df_len: NonZeroUsize,
+    nrows: usize,
     col_len: usize,
 }
 
@@ -112,7 +107,7 @@ impl<C> DataFrame<C> {
                 }
                 cs.push(c);
             }
-            Ok(Self::new(cs, nrows))
+            Ok(Self::new(cs))
         } else {
             Ok(Self::default())
         }
@@ -131,14 +126,12 @@ impl<C> DataFrame<C> {
         C: HasLen,
     {
         Self {
-            nrows: series.len(),
             series: vec![series],
         }
     }
 
     pub fn clear(&mut self) {
         self.series = Vec::default();
-        self.nrows = 0;
     }
 
     pub fn iter(&self) -> SliceIter<'_, C> {
@@ -199,18 +192,26 @@ impl<C> DataFrame<C> {
     }
 
     #[must_use]
-    pub fn shape(&self) -> (usize, usize) {
+    pub fn shape(&self) -> (usize, usize)
+    where
+        C: HasLen,
+    {
         (self.nrows(), self.ncols())
     }
 
     #[must_use]
-    pub fn nrows(&self) -> usize {
-        self.nrows_nonempty().map_or(0, NonZeroUsize::get)
+    pub fn nrows(&self) -> usize
+    where
+        C: HasLen,
+    {
+        self.nrows_nonempty().unwrap_or(0)
     }
 
-    #[must_use]
-    pub fn nrows_nonempty(&self) -> Option<NonZeroUsize> {
-        NonZeroUsize::new(self.nrows)
+    pub(crate) fn nrows_nonempty(&self) -> Option<usize>
+    where
+        C: HasLen,
+    {
+        Some(self.series.first()?.len())
     }
 
     #[must_use]
@@ -219,19 +220,21 @@ impl<C> DataFrame<C> {
     }
 
     #[must_use]
-    pub fn size(&self) -> u64 {
+    pub fn size(&self) -> u64
+    where
+        C: HasLen,
+    {
         self.ncols()
             .to_u64()
             .checked_mul(self.nrows().to_u64())
             .expect("cells in dataframe exceed 2^64")
     }
 
-    pub(crate) fn remove(&mut self, i: usize) -> C {
-        let col = self.series.remove(i);
-        if self.series.is_empty() {
-            self.nrows = 0;
-        }
-        col
+    pub(crate) fn remove(&mut self, i: usize) -> C
+    where
+        C: HasLen,
+    {
+        self.series.remove(i)
     }
 
     pub(crate) fn push_series_nocheck(&mut self, col: C)
@@ -259,9 +262,6 @@ impl<C> DataFrame<C> {
             self.check_new_series(&col).is_ok(),
             "new series length differs from number of rows"
         );
-        if self.series.is_empty() {
-            self.nrows = col.len();
-        }
         // don't use Self::new1 here since we want to panic if i is out of
         // bounds
         self.series.insert(i, col);
@@ -289,15 +289,15 @@ impl<C> DataFrame<C> {
         Ok(())
     }
 
-    // TODO error W19
     pub(crate) fn check_new_series<X>(&self, col: &X) -> Result<(), SeriesLengthError>
     where
+        C: HasLen,
         X: HasLen,
     {
-        if let Some(df_len) = self.nrows_nonempty() {
+        if let Some(nrows) = self.nrows_nonempty() {
             let col_len = col.len();
-            if col_len != df_len.get() {
-                return Err(SeriesLengthError { df_len, col_len });
+            if col_len != nrows {
+                return Err(SeriesLengthError { nrows, col_len });
             }
         }
         Ok(())

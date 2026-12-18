@@ -2667,7 +2667,7 @@ pub trait LayoutHeight: Sized {
     fn nrows(&self) -> usize;
 }
 
-impl<C, I, L, M, const ORD: bool> LayoutHeight
+impl<C: HasLen, I, L, M, const ORD: bool> LayoutHeight
     for Layout<DataFrame<C>, DataFrameFamily, I, L, M, ORD>
 {
     fn nrows(&self) -> usize {
@@ -2690,7 +2690,7 @@ pub trait LayoutSize: Sized {
 
 impl<C, I, L, M, const ORD: bool> LayoutSize for Layout<DataFrame<C>, DataFrameFamily, I, L, M, ORD>
 where
-    C: ColumnIsFixed,
+    C: ColumnIsFixed + HasLen,
 {
     fn nbytes(&self) -> NBytes {
         NBytes(self.event_width().to_u64().mul_yolo(&self.nrows().to_u64()))
@@ -5824,7 +5824,7 @@ where
 impl<R, C, I, L, M, const ORD: bool> LayoutRemove<RangeAndSeries<R>>
     for Layout<DataFrame<C>, DataFrameFamily, I, L, M, ORD>
 where
-    C: Into<R> + Into<AnyPrimitiveSeries> + Clone,
+    C: Into<R> + Into<AnyPrimitiveSeries> + Clone + HasLen,
 {
     fn remove_nocheck_inner(
         &mut self,

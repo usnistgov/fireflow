@@ -8,7 +8,7 @@ use fireflow_types::config::{
 };
 
 use fireflow_types::num::Usize64Ext as _;
-use type_families::{impl_functor, impl_kind1};
+use type_families::{Functor as _, impl_kind1};
 
 use derive_more::{AsRef, Into};
 use derive_new::new;
@@ -34,13 +34,7 @@ pub struct DataFrame<C> {
     series: Vec<C>,
 }
 
-// TODO this theoretically allows each column to be mutated such that they will
-// end up with different lengths.
-impl_kind1!(
-    pub DataFrameFamily, DataFrame
-);
-
-impl_functor!(DataFrame, self, mut f, DataFrame::new(self.series.fmap(f)));
+impl_kind1!(pub DataFrameFamily, DataFrame);
 
 impl<C> Default for DataFrame<C> {
     fn default() -> Self {
@@ -300,6 +294,27 @@ impl<C> DataFrame<C> {
             }
         }
         Ok(())
+    }
+
+    /// Apply function to columns and return new type.
+    ///
+    /// Ensure row number does not change.
+    pub(crate) fn map_cols_preserve_rows<F, X>(self, f: F) -> DataFrame<X>
+    where
+        F: Fn(C) -> X,
+        C: HasLen,
+        X: HasLen,
+    {
+        if let Some(nrows) = self.nrows_nonempty() {
+            let cs = self.series.fmap(|c| {
+                let new = f(c);
+                assert!(new.len() == nrows, "column map did not preserve row number");
+                new
+            });
+            DataFrame::new(cs)
+        } else {
+            DataFrame::default()
+        }
     }
 
     #[cfg(test)]

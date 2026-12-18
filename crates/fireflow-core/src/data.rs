@@ -5439,7 +5439,7 @@ impl<D> LayoutInsert<VariableUintSeries> for AnyBigLittleUintDataFrame<D> {
                         // prevents the error from firing in the middle of a
                         // transition which could leave a bad state.
                         y.container.check_new_series(&col)?;
-                        let mut new = mem::take(y).map_inner(VariableUintSeries::from);
+                        let mut new = mem::take(y).map_cols(VariableUintSeries::from);
                         new.insert_or_push(index, col, token)
                             .expect("assumptions were already checked");
                         *self = Self::Multi(new);
@@ -5518,7 +5518,7 @@ impl LayoutInsert<MaybeTypedMixedSeries> for DataFrame3_2 {
                 // the error from firing in the middle of a transition which
                 // could leave a bad state.
                 $from.container.check_new_series(&$col)?;
-                let mut new = mem::take($from).map_inner(MixedSeries::from);
+                let mut new = mem::take($from).map_cols(MixedSeries::from);
                 LayoutInsert::<MixedSeries>::insert_or_push(&mut new, index, $col, token)
                     .expect("assumptions were checked");
                 *self = Self::Mixed(new.byte_layout_into());
@@ -5944,77 +5944,49 @@ impl<C, F, I, L, M, const ORD: bool> LayoutNormalize for Layout<C, F, I, L, M, O
 
 // A variable width integer layout can be simplified to a single width layout
 // if all columns have the same width.
-impl<F, D> LayoutNormalize for AnyBigLittleUintLayout<F, D>
+
+macro_rules! decl_norm_multi_to_single {
+    ($map_fun:ident) => {
+        |byte_width: &_, var: VariableUintLayout<_, _>| match byte_width {
+            NumericByteWidth::B1 => AnyUint::Uint08(var.$map_fun(ColInto::col_into)),
+            NumericByteWidth::B2 => AnyUint::Uint16(var.$map_fun(ColInto::col_into)),
+            NumericByteWidth::B3 => AnyUint::Uint24(var.$map_fun(ColInto::col_into)),
+            NumericByteWidth::B4 => AnyUint::Uint32(var.$map_fun(ColInto::col_into)),
+            NumericByteWidth::B5 => AnyUint::Uint40(var.$map_fun(ColInto::col_into)),
+            NumericByteWidth::B6 => AnyUint::Uint48(var.$map_fun(ColInto::col_into)),
+            NumericByteWidth::B7 => AnyUint::Uint56(var.$map_fun(ColInto::col_into)),
+            NumericByteWidth::B8 => AnyUint::Uint64(var.$map_fun(ColInto::col_into)),
+        }
+    };
+}
+
+impl<D> LayoutNormalize for AnyBigLittleUintDataSchema<D>
 where
     Self: Default,
-    F: Kind1,
-    VariableUintLayout<F, D>: HasBinaryColumns,
-    UvarCol: IsCol<F, false, Layout = Endian>,
-    U08Col: IsCol<F, false, Layout = Endian>,
-    U16Col: IsCol<F, false, Layout = Endian>,
-    U24Col: IsCol<F, false, Layout = Endian>,
-    U32Col: IsCol<F, false, Layout = Endian>,
-    U40Col: IsCol<F, false, Layout = Endian>,
-    U48Col: IsCol<F, false, Layout = Endian>,
-    U56Col: IsCol<F, false, Layout = Endian>,
-    U64Col: IsCol<F, false, Layout = Endian>,
-    F::Type<<UvarCol as IsCol<F, false>>::Inner>: Functor<<UvarCol as IsCol<F, false>>::Inner>,
-    F::Type<<U32Col as IsCol<F, false>>::Inner>: Default,
-    <UvarCol as IsCol<F, false>>::Inner: ColInto<<U08Col as IsCol<F, false>>::Inner>
-        + ColInto<<U16Col as IsCol<F, false>>::Inner>
-        + ColInto<<U24Col as IsCol<F, false>>::Inner>
-        + ColInto<<U32Col as IsCol<F, false>>::Inner>
-        + ColInto<<U40Col as IsCol<F, false>>::Inner>
-        + ColInto<<U48Col as IsCol<F, false>>::Inner>
-        + ColInto<<U56Col as IsCol<F, false>>::Inner>
-        + ColInto<<U64Col as IsCol<F, false>>::Inner>,
+    VariableUintLayout<ColVecFamily, D>: HasBinaryColumns,
 {
     fn is_normalized(&self) -> bool {
-        if let Self::Multi(x) = self {
-            // if multi-width, layout is normalized if all columns are not
-            // all the same size (which means it can't be simplified further)
-            !x.col_bytes()
-                .split_first()
-                .is_some_and(|(c0, cs)| cs.iter().all(|c| c0 == c))
-        } else {
-            true
-        }
+        self.is_normalized_family()
     }
 
     fn normalize(&mut self) {
-        *self = match mem::take(self) {
-            Self::Single(x) => Self::Single(x),
-            Self::Multi(x) => {
-                if let Some((c0, cs)) = x.col_bytes().split_first() {
-                    if cs.iter().all(|c| c0 == c) {
-                        let new = match c0 {
-                            NumericByteWidth::B1 => AnyUint::Uint08(x.map_inner(ColInto::col_into)),
-                            NumericByteWidth::B2 => AnyUint::Uint16(x.map_inner(ColInto::col_into)),
-                            NumericByteWidth::B3 => AnyUint::Uint24(x.map_inner(ColInto::col_into)),
-                            NumericByteWidth::B4 => AnyUint::Uint32(x.map_inner(ColInto::col_into)),
-                            NumericByteWidth::B5 => AnyUint::Uint40(x.map_inner(ColInto::col_into)),
-                            NumericByteWidth::B6 => AnyUint::Uint48(x.map_inner(ColInto::col_into)),
-                            NumericByteWidth::B7 => AnyUint::Uint56(x.map_inner(ColInto::col_into)),
-                            NumericByteWidth::B8 => AnyUint::Uint64(x.map_inner(ColInto::col_into)),
-                        };
-                        Self::Single(new)
-                    } else {
-                        Self::Multi(x)
-                    }
-                } else {
-                    // Return sane default if empty. This is useful since
-                    // returning single will prevent tripping error routines
-                    // when normalization is used as the first step in
-                    // conversion from multi->single, where a multi result
-                    // indicates failure.
-                    let empty = Layout {
-                        byteord: x.byteord,
-                        ..Default::default()
-                    };
-                    Self::Single(AnyUint::Uint32(empty))
-                }
-            }
-        };
+        let f = decl_norm_multi_to_single!(map_inner);
+        self.normalize_family(f);
+    }
+}
+
+impl<D> LayoutNormalize for AnyBigLittleUintDataFrame<D>
+where
+    Self: Default,
+    VariableUintLayout<DataFrameFamily, D>: HasBinaryColumns,
+{
+    fn is_normalized(&self) -> bool {
+        self.is_normalized_family()
+    }
+
+    fn normalize(&mut self) {
+        let f = decl_norm_multi_to_single!(map_cols);
+        self.normalize_family(f);
     }
 }
 
@@ -6022,99 +5994,32 @@ where
 // are the same. Note that this may also contain variable width integer layouts
 // so the test for normalization needs to defer to this underlying layout when
 // applicable.
-impl<F> LayoutNormalize for Any3_2Layout<F>
-where
-    Self: Default,
-    F: Kind1,
-    UvarCol: IsCol<F, false, Layout = Endian>,
-    U08Col: IsCol<F, false, Layout = Endian>,
-    U16Col: IsCol<F, false, Layout = Endian>,
-    U24Col: IsCol<F, false, Layout = Endian>,
-    U32Col: IsCol<F, false, Layout = Endian>,
-    U40Col: IsCol<F, false, Layout = Endian>,
-    U48Col: IsCol<F, false, Layout = Endian>,
-    U56Col: IsCol<F, false, Layout = Endian>,
-    U64Col: IsCol<F, false, Layout = Endian>,
-    F32Col: IsCol<F, false, Layout = Endian>,
-    F64Col: IsCol<F, false, Layout = Endian>,
-    DelimAsciiCol: IsCol<F, false>,
-    FixedAsciiCol: IsCol<F, false, Layout = NoByteOrd<false>>,
-    MixedCol: IsCol<F, false, Layout = Endian>,
-    AnyBigLittleUintLayout<F, Option<NumType>>: LayoutNormalize,
-    F::Type<<F32Col as IsCol<F, false>>::Inner>: Default,
-    MixedLayout<F>: LayoutDatatype + AsRef<[<MixedCol as IsCol<F, false>>::Inner]>,
-    F::Type<<MixedCol as IsCol<F, false>>::Inner>: Functor<<MixedCol as IsCol<F, false>>::Inner>,
-    F::Type<<UvarCol as IsCol<F, false>>::Inner>: Functor<<UvarCol as IsCol<F, false>>::Inner>,
-    <MixedCol as IsCol<F, false>>::Inner: ColInto<<F32Col as IsCol<F, false>>::Inner>
-        + ColInto<<F64Col as IsCol<F, false>>::Inner>
-        + ColInto<<UvarCol as IsCol<F, false>>::Inner>
-        + ColInto<<FixedAsciiCol as IsCol<F, false>>::Inner>
-        + ColumnSchemaAsWidth,
-{
+
+impl LayoutNormalize for DataSchema3_2 {
     fn is_normalized(&self) -> bool {
-        match self {
-            Self::NonMixed(x) => x.is_normalized(),
-            Self::Mixed(x) => {
-                if let Some((d0, ds)) = x.datatypes().split_first() {
-                    // If Mixed, layout is normalized if all are not the same
-                    // datatype, which means it cannot be simplified further.
-                    // Note that we don't need to test the integer width, since
-                    // it is possible to simplify a mixed layout even if the
-                    // integer widths are different. This is further captured in
-                    // the other match branch above.
-                    !ds.iter().all(|d| d == d0)
-                } else {
-                    true
-                }
-            }
-        }
+        self.is_normalized_family()
     }
 
     fn normalize(&mut self) {
-        *self = match mem::take(self) {
-            Self::NonMixed(mut x) => {
-                // this will simplify integer layouts as necessary
-                x.normalize();
-                Self::NonMixed(x)
-            }
-            Self::Mixed(x) => {
-                if let Some((d0, ds)) = x.datatypes().split_first() {
-                    if ds.iter().all(|d| d0 == d) {
-                        let new = match d0 {
-                            AlphaNumType::Ascii => {
-                                let y = x.map_inner(ColInto::col_into).set_byte_layout(NoByteOrd);
-                                AnyDatatype::Ascii(AnyAscii::Fixed(y))
-                            }
-                            AlphaNumType::Integer => {
-                                // make a multi-width layout first and then try
-                                // to normalize further
-                                let mut l = AnyBigLittleUint::Multi(x.map_inner(ColInto::col_into));
-                                l.normalize();
-                                AnyDatatype::Uint(l)
-                            }
-                            AlphaNumType::Float => AnyDatatype::F32(x.map_inner(ColInto::col_into)),
-                            AlphaNumType::Double => {
-                                AnyDatatype::F64(x.map_inner(ColInto::col_into))
-                            }
-                        };
-                        Self::NonMixed(new)
-                    } else {
-                        Self::Mixed(x)
-                    }
-                } else {
-                    // Return sane default if empty. This is useful since
-                    // returning single will prevent tripping error routines
-                    // when normalization is used as the first step in
-                    // conversion from multi->single, where a multi result
-                    // indicates failure.
-                    let empty = Layout {
-                        byteord: x.byteord,
-                        ..Default::default()
-                    };
-                    Self::NonMixed(AnyDatatype::F32(empty))
-                }
-            }
-        };
+        let f_ascii = |m: MixedLayout<_>| m.map_inner(ColInto::col_into).set_byte_layout(NoByteOrd);
+        let f_uint = |m: MixedLayout<_>| AnyBigLittleUint::Multi(m.map_inner(ColInto::col_into));
+        let f_f32 = |m: MixedLayout<_>| m.map_inner(ColInto::col_into);
+        let f_f64 = |m: MixedLayout<_>| m.map_inner(ColInto::col_into);
+        self.normalize_family(f_ascii, f_uint, f_f32, f_f64);
+    }
+}
+
+impl LayoutNormalize for DataFrame3_2 {
+    fn is_normalized(&self) -> bool {
+        self.is_normalized_family()
+    }
+
+    fn normalize(&mut self) {
+        let f_ascii = |m: MixedLayout<_>| m.map_cols(ColInto::col_into).set_byte_layout(NoByteOrd);
+        let f_uint = |m: MixedLayout<_>| AnyBigLittleUint::Multi(m.map_cols(ColInto::col_into));
+        let f_f32 = |m: MixedLayout<_>| m.map_cols(ColInto::col_into);
+        let f_f64 = |m: MixedLayout<_>| m.map_cols(ColInto::col_into);
+        self.normalize_family(f_ascii, f_uint, f_f32, f_f64);
     }
 }
 
@@ -6175,13 +6080,13 @@ where
 
 impl From<MixedDataFrame> for PrimitiveDataFrame {
     fn from(value: MixedDataFrame) -> Self {
-        value.container.fmap(Into::into)
+        value.container.map_cols_preserve_rows(Into::into)
     }
 }
 
 impl<D> From<VariableUintDataFrame<D>> for PrimitiveDataFrame {
     fn from(value: VariableUintDataFrame<D>) -> Self {
-        value.container.fmap(Into::into)
+        value.container.map_cols_preserve_rows(Into::into)
     }
 }
 
@@ -6194,9 +6099,8 @@ where
     C::Native: FCSBitPattern,
 {
     fn from(value: Layout<DataFrame<NativeSeries<C>>, F, I, L, M, ORD>) -> Self {
-        value
-            .container
-            .fmap(|c| Into::<AnyPrimitiveSeries>::into(c.into()))
+        let go = |c: NativeSeries<_>| Into::<AnyPrimitiveSeries>::into(c.into());
+        value.container.map_cols_preserve_rows(go)
     }
 }
 
@@ -9305,6 +9209,17 @@ impl<C, I, L, T, D, const ORD: bool>
     }
 }
 
+impl<C, I, L, M, const ORD: bool> Layout<DataFrame<C>, DataFrameFamily, I, L, M, ORD> {
+    fn map_cols<F, Cf, If>(self, f: F) -> Layout<DataFrame<Cf>, DataFrameFamily, If, L, M, ORD>
+    where
+        F: Fn(C) -> Cf,
+        C: HasLen,
+        Cf: HasLen,
+    {
+        Layout::new(self.container.map_cols_preserve_rows(f), self.byteord)
+    }
+}
+
 impl<C, F, I, L, M, const ORD: bool> Layout<C, F, I, L, M, ORD> {
     pub fn byte_layout_into<Lf, const ORD_F: bool>(self) -> Layout<C, F, I, Lf, M, ORD_F>
     where
@@ -10071,6 +9986,166 @@ impl<D> AnyBigLittleUintDataSchema<D> {
                 })
             })
         })
+    }
+}
+
+impl<F, D> AnyBigLittleUintLayout<F, D>
+where
+    F: Kind1,
+    UvarCol: IsCol<F, false, Layout = Endian>,
+    U08Col: IsCol<F, false, Layout = Endian>,
+    U16Col: IsCol<F, false, Layout = Endian>,
+    U24Col: IsCol<F, false, Layout = Endian>,
+    U32Col: IsCol<F, false, Layout = Endian>,
+    U40Col: IsCol<F, false, Layout = Endian>,
+    U48Col: IsCol<F, false, Layout = Endian>,
+    U56Col: IsCol<F, false, Layout = Endian>,
+    U64Col: IsCol<F, false, Layout = Endian>,
+{
+    fn is_normalized_family(&self) -> bool
+    where
+        VariableUintLayout<F, D>: HasBinaryColumns,
+    {
+        if let Self::Multi(x) = self {
+            // if multi-width, layout is normalized if all columns are not
+            // all the same size (which means it can't be simplified further)
+            !x.col_bytes()
+                .split_first()
+                .is_some_and(|(c0, cs)| cs.iter().all(|c| c0 == c))
+        } else {
+            true
+        }
+    }
+
+    fn normalize_family<Fun>(&mut self, f: Fun)
+    where
+        Fun: FnOnce(&NumericByteWidth, VariableUintLayout<F, D>) -> AnySingleUintLayout<F, D>,
+        Self: Default,
+        VariableUintLayout<F, D>: HasBinaryColumns,
+        F::Type<<U32Col as IsCol<F, false>>::Inner>: Default,
+    {
+        *self = match mem::take(self) {
+            Self::Single(x) => Self::Single(x),
+            Self::Multi(x) => {
+                if let Some((c0, cs)) = x.col_bytes().split_first() {
+                    if cs.iter().all(|c| c0 == c) {
+                        Self::Single(f(c0, x))
+                    } else {
+                        Self::Multi(x)
+                    }
+                } else {
+                    // Return sane default if empty. This is useful since
+                    // returning single will prevent tripping error routines
+                    // when normalization is used as the first step in
+                    // conversion from multi->single, where a multi result
+                    // indicates failure.
+                    let empty = Layout {
+                        byteord: x.byteord,
+                        ..Default::default()
+                    };
+                    Self::Single(AnyUint::Uint32(empty))
+                }
+            }
+        };
+    }
+}
+
+impl<F> Any3_2Layout<F>
+where
+    F: Kind1,
+    UvarCol: IsCol<F, false, Layout = Endian>,
+    U08Col: IsCol<F, false, Layout = Endian>,
+    U16Col: IsCol<F, false, Layout = Endian>,
+    U24Col: IsCol<F, false, Layout = Endian>,
+    U32Col: IsCol<F, false, Layout = Endian>,
+    U40Col: IsCol<F, false, Layout = Endian>,
+    U48Col: IsCol<F, false, Layout = Endian>,
+    U56Col: IsCol<F, false, Layout = Endian>,
+    U64Col: IsCol<F, false, Layout = Endian>,
+    F32Col: IsCol<F, false, Layout = Endian>,
+    F64Col: IsCol<F, false, Layout = Endian>,
+    DelimAsciiCol: IsCol<F, false>,
+    FixedAsciiCol: IsCol<F, false, Layout = NoByteOrd<false>>,
+    MixedCol: IsCol<F, false, Layout = Endian>,
+{
+    fn is_normalized_family(&self) -> bool
+    where
+        MixedLayout<F>: LayoutDatatype,
+        AnyBigLittleUintLayout<F, Option<NumType>>: LayoutNormalize,
+    {
+        match self {
+            Self::NonMixed(x) => x.is_normalized(),
+            Self::Mixed(x) => {
+                if let Some((d0, ds)) = x.datatypes().split_first() {
+                    // If Mixed, layout is normalized if all are not the same
+                    // datatype, which means it cannot be simplified further.
+                    // Note that we don't need to test the integer width, since
+                    // it is possible to simplify a mixed layout even if the
+                    // integer widths are different. This is further captured in
+                    // the other match branch above.
+                    !ds.iter().all(|d| d == d0)
+                } else {
+                    true
+                }
+            }
+        }
+    }
+
+    fn normalize_family<FunAscii, FunUint, FunF32, FunF64>(
+        &mut self,
+        f_ascii: FunAscii,
+        f_uint: FunUint,
+        f_f32: FunF32,
+        f_f64: FunF64,
+    ) where
+        FunAscii: FnOnce(MixedLayout<F>) -> FixedAsciiLayout<F, false, ColumnMarkers3_2>,
+        FunUint: FnOnce(MixedLayout<F>) -> AnyBigLittleUintLayout<F, Option<NumType>>,
+        FunF32: FnOnce(MixedLayout<F>) -> FamilyLayout<F, F32Col, false, ColumnMarkers3_2>,
+        FunF64: FnOnce(MixedLayout<F>) -> FamilyLayout<F, F64Col, false, ColumnMarkers3_2>,
+        Self: Default,
+        AnyBigLittleUintLayout<F, Option<NumType>>: LayoutNormalize,
+        F::Type<<F32Col as IsCol<F, false>>::Inner>: Default,
+        MixedLayout<F>: LayoutDatatype,
+    {
+        *self = match mem::take(self) {
+            Self::NonMixed(mut x) => {
+                // this will simplify integer layouts as necessary
+                x.normalize();
+                Self::NonMixed(x)
+            }
+            Self::Mixed(x) => {
+                if let Some((d0, ds)) = x.datatypes().split_first() {
+                    if ds.iter().all(|d| d0 == d) {
+                        let new = match d0 {
+                            AlphaNumType::Ascii => AnyDatatype::Ascii(AnyAscii::Fixed(f_ascii(x))),
+                            AlphaNumType::Integer => {
+                                // make a multi-width layout first and then try
+                                // to normalize further
+                                let mut new_uint = f_uint(x);
+                                new_uint.normalize();
+                                AnyDatatype::Uint(new_uint)
+                            }
+                            AlphaNumType::Float => AnyDatatype::F32(f_f32(x)),
+                            AlphaNumType::Double => AnyDatatype::F64(f_f64(x)),
+                        };
+                        Self::NonMixed(new)
+                    } else {
+                        Self::Mixed(x)
+                    }
+                } else {
+                    // Return sane default if empty. This is useful since
+                    // returning single will prevent tripping error routines
+                    // when normalization is used as the first step in
+                    // conversion from multi->single, where a multi result
+                    // indicates failure.
+                    let empty = Layout {
+                        byteord: x.byteord,
+                        ..Default::default()
+                    };
+                    Self::NonMixed(AnyDatatype::F32(empty))
+                }
+            }
+        };
     }
 }
 

@@ -1150,24 +1150,28 @@ impl<K, U, V> NamedVec<K, U, V> {
             }
             Err(e) => {
                 // TODO error W6
-                // TODO error W1
-                if let Some(mut r) = mem::take(&mut self.center_right) {
-                    if &r.center.key == n {
+                let offset = self.left.len().add_yolo(&1);
+                if let Some(mut cr) = mem::take(&mut self.center_right) {
+                    let (new_cr, ret) = if &cr.center.key == n {
                         // if name matches center, return center and extend the
                         // left vector with the right vector
                         let i = self.left.len().into();
-                        self.left.extend(r.right);
-                        Ok((i, Element::Center(r.center.value)))
-                    } else {
+                        self.left.extend(cr.right);
+                        (None, Ok((i, Element::Center(cr.center.value))))
+                    } else if let Ok(i) = Self::position_by_name(&cr.right, n)
+                        && self.check_removed_key((i.add_yolo(&offset)).into()) == Ok(())
+                    {
                         // if name matches in right vector, remove from right
                         // and put center+right back on tail of parent struct
-                        let i = Self::position_by_name(&r.right, n)?;
-                        let offset = self.left.len().add_yolo(&1);
-                        self.check_removed_key((i.add_yolo(&offset)).into())?;
-                        let p = r.right.remove(i);
-                        self.center_right = Some(r);
-                        Ok(((offset.add_yolo(&i)).into(), Element::NonCenter(p.value)))
-                    }
+                        let p = cr.right.remove(i);
+                        let ret = Ok(((offset.add_yolo(&i)).into(), Element::NonCenter(p.value)));
+                        (Some(cr), ret)
+                    } else {
+                        // Nothing matched, reset and return error
+                        (Some(cr), Err(e.into()))
+                    };
+                    self.center_right = new_cr;
+                    ret
                 } else {
                     Err(e.into())
                 }
@@ -1955,6 +1959,11 @@ impl NamedSet<'_> {
         } else {
             NamedSetMembership::None
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn contains(&self, name: &Shortname) -> bool {
+        !matches!(self.membership(name), NamedSetMembership::None)
     }
 
     pub(crate) fn error_names<'a>(
@@ -2814,6 +2823,35 @@ mod test {
             // new vector should equal the vector we computed manually before
             // running the function of concern
             assert_eq!(old_pairs, new_pairs);
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn remove_by_name_not_found(
+            mut xs in new_named_vec3_1(10),
+            index in 0_usize..10
+        ) {
+            // get thing to be removed and its name (to be used below when
+            // calling function of concern)
+            let mut name = xs
+                .get(index.into()).unwrap()
+                .both(
+                    |(n, _)| n.clone(),
+                    |(n, _)| n.0.clone(),
+                );
+            // add ~1 to the end of name until it isn't the same as any other
+            // key (which most of the time should only require one iteration)
+            let names = xs.named_set();
+            while names.contains(&name) {
+                name = name.increment(1);
+            }
+            let original = xs.clone();
+            let ret = xs.remove_by_name(&name);
+            // should return not found
+            assert_eq!(ret, Err(RemoveByNameError::Name(NameNotFoundError(name))));
+            // vector should not be changed
+            assert_eq!(xs, original);
         }
     }
 

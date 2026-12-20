@@ -847,6 +847,12 @@ struct ReadDatasetConfigArgs {
     ))]
     compute_crc: Option<tc::ComputeCRC>,
 
+    #[command(flatten)]
+    read_intra_segment_dark_bytes: ReadIntraSegmentDarkBytesArg,
+
+    #[command(flatten)]
+    read_post_dataset_dark_bytes: ReadPostDatasetDarkBytesArg,
+
     #[arg(long = ta::ROW_BUFFER_SIZE)]
     #[arg(value_name = "BYTES")]
     #[arg(help = formatcp!(
@@ -1719,6 +1725,8 @@ proc_kw_fail_arg!(
 //
 // These need to map to strings "false"/"true"/"silent" and docs need to
 // reflect the behavior of the flag based on error=false or error=true.
+//
+// If not given, they will not override the config
 
 macro_rules! tri_flag_arg {
     ($t:ident, $long:expr, $inner:path, $help:expr) => {
@@ -2031,6 +2039,20 @@ override_flag_arg!(
     tc::IgnoreTEXTAnalysisOffsets,
     ta::IGNORE_TEXT_ANALYSIS_OFFSETS,
     formatcp!("Ignore offsets for {ANALYSIS_SEG} from {TEXT_SEG}.")
+);
+
+override_flag_arg!(
+    ReadIntraSegmentDarkBytesArg,
+    tc::ReadIntraSegmentDarkBytes,
+    ta::READ_INTRA_SEGMENT_DARK_BYTES,
+    "Read dark bytes in between segments."
+);
+
+override_flag_arg!(
+    ReadPostDatasetDarkBytesArg,
+    tc::ReadPostDatasetDarkBytes,
+    ta::READ_POST_DATASET_DARK_BYTES,
+    "Read dark bytes after this dataset and before the next dataset or end of file."
 );
 
 // Implement runtime code
@@ -2643,6 +2665,8 @@ impl ReadDatasetConfigArgs {
             allow_missing_crc,
             allow_mismatch_crc,
             compute_crc,
+            read_intra_segment_dark_bytes,
+            read_post_dataset_dark_bytes,
             row_buffer_size
         );
 

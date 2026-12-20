@@ -59,7 +59,6 @@ proc-macro2 = "1.0.106"
 # other dev stuff
 proptest = "1.11.0"
 proptest-derive = "0.8.0"
-assert_matches = "1.5" # TODO this is now in rust 1.96, wait a while to make this MSRV
 
 # debug info is not very useful for this package, disabling it saves lots of
 # space and time

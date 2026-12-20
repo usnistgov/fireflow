@@ -291,7 +291,7 @@ mod tests {
 
     use nonempty::{DisplayableNE as _, NonEmptyStringError, ne_str};
 
-    use assert_matches::assert_matches;
+    use std::assert_matches;
 
     #[test]
     fn spillover_empty() {

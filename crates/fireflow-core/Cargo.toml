@@ -33,7 +33,6 @@ num-traits = { workspace = true }
 num-derive = { workspace = true }
 bigdecimal = { workspace = true }
 ambassador = { workspace = true }
-unicase = { workspace = true }
 hashbrown = { workspace = true }
 bytemuck = { workspace = true }
 fireflow-types = { path = "../fireflow-types" }
@@ -51,7 +50,6 @@ nonempty = { path = "../nonempty", features = ["python", "serde", "proptest"] }
 [dev-dependencies]
 proptest = { workspace = true }
 proptest-derive = { workspace = true }
-assert_matches = { workspace = true }
 fireflow-types = { path = "../fireflow-types", features = ["testutil"] }
 
 [build-dependencies]

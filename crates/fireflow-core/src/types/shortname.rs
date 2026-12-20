@@ -131,8 +131,9 @@ impl FromStr for NoCommaNEString {
 mod tests {
     use super::*;
 
-    use assert_matches::assert_matches;
     use proptest::prelude::*;
+
+    use std::assert_matches;
 
     impl Arbitrary for NoCommaNEString {
         type Parameters = ();

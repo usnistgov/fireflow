@@ -4153,8 +4153,9 @@ mod tests {
 
     use nonempty::DisplayNE as _;
 
-    use assert_matches::assert_matches;
     use proptest::prelude::*;
+
+    use std::assert_matches;
 
     // don't derive this since it is better for debug output if this is shorter,
     // and it isn't necessary for it to be anything more than 0-2 elements; this

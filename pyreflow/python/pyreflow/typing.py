@@ -965,13 +965,13 @@ and 3.2 respectively).
 
 """
 
-type HeaderOffsetsName = Literal["text", "data", "header"]
+type HeaderOffsetsName = Literal["text", "data", "analysis"]
 """Identifier for a segment whose offsets are given in *HEADER*."""
 
 type SuppTextOffsetsName = Literal["supp_text"]
 """Identifier for the supplemental *TEXT* offsets."""
 
-type TextOffsetsName = Literal["data", "header"]
+type TextOffsetsName = Literal["data", "analysis"]
 """Identifier for a segment whose offsets are given in *TEXT*. (no supp *TEXT*)"""
 
 type HeaderOrSuppOffsetsName = HeaderOffsetsName | SuppTextOffsetsName
@@ -980,10 +980,8 @@ type HeaderOrSuppOffsetsName = HeaderOffsetsName | SuppTextOffsetsName
 type NamedOffsets[N] = tuple[N, int, int]
 """Offsets for a given segment.
 
-``N`` will encode an identifier for the offsets.
-
-NOTE, unlike FCS files, the second offset in the pair will correspond
-to the next byte after the segment and not the last byte in the segment.
+``N`` will encode an identifier for the offsets. The first ``int`` corresponds
+to the beginning offset. The second ``int`` is the offset's length in bytes.
 
 """
 
@@ -1000,14 +998,15 @@ type HeaderOrSuppNamedOffsets = NamedOffsets[HeaderOrSuppOffsetsName]
 """Segment offsets from *HEADER* or the supplemented *TEXT* offsets"""
 
 
-# TODO error W31
 type SuppTEXTOffsetsOriginType = Literal[
     "empty",
     "unparsed",
+    "half_parsed",
     "malformed",
     "dup_ptext",
     "dup_analysis",
     "ignored",
+    "other",
     "dup_other",
     "valid",
 ]
@@ -1023,6 +1022,7 @@ type TEXTOffsetsOriginType = Literal[
     "empty_text",
     "ignored",
     "unparsed",
+    "half_parsed",
     "malformed",
     "match",
     "mismatch_header",
@@ -1030,7 +1030,7 @@ type TEXTOffsetsOriginType = Literal[
     "empty_header",
 ]
 """The provenance of offsets encoded in the *TEXT* segment.
-
+k
 The meaning of each level is further described in
 :py:class:`~pyreflow.api.TEXTOffsetsOrigin` where they are tightly
 coupled with other adjacent values in this class.

@@ -7,7 +7,5 @@ description = """
 Haskell-like type interfaces.
 """
 
-[dependencies]
-
 [lints]
 workspace = true

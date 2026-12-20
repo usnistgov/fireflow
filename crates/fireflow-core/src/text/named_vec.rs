@@ -22,7 +22,6 @@ use type_families::{
 use derive_more::{Display, From, Into};
 use derive_new::new;
 use hashbrown::HashMap;
-use itertools::Itertools as _;
 use thiserror::Error;
 
 use std::borrow::Cow;
@@ -162,7 +161,8 @@ pub enum RenameError {
 #[derive(Debug, Error, Display, From, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum InsertCenterError {
-    Push(PushCenterError),
+    NonUnique(NamePresentError),
+    Present(CenterPresentError),
     Index(BoundaryIndexError),
 }
 
@@ -342,12 +342,28 @@ pub struct InputLengthError {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct KeyIsOptical(pub(crate) bool);
 
-enum Split2Index {
+/// Index for either the left or right vectors referencing between elements.
+///
+/// This is used for operations like insertion which require an index that
+/// points in between existing elements.
+enum SplitBoundaryIndex {
+    /// Index in between elements in left vector.
+    ///
+    /// A value equal to the length of the left vector references the gap
+    /// between left an center if it exists.
     LeftCenter(usize),
+    /// Index in between elements in right vector.
+    ///
+    /// A value of zero references the gap between the center element and the
+    /// right vector.
     Right(usize),
 }
 
-enum Split3Index {
+/// Index for the left/right vectors or center referencing elements.
+///
+/// This is used for operations like get, remove, and update which require
+/// pointing to an exact element.
+enum SplitElementIndex {
     Left(usize),
     Center,
     Right(usize),
@@ -805,10 +821,12 @@ impl<K, U, V> NamedVec<K, U, V> {
         self.check_element_index(index, true)?;
         let l = &self.left;
         let r = &self.center_right.as_ref();
-        let ret = match self.split3_index(index.into()) {
-            Split3Index::Left(li) => Element::NonCenter(&l[li]),
-            Split3Index::Center => Element::Center(&r.expect("index was checked above").center),
-            Split3Index::Right(ri) => {
+        let ret = match self.split_element_index(index.into()) {
+            SplitElementIndex::Left(li) => Element::NonCenter(&l[li]),
+            SplitElementIndex::Center => {
+                Element::Center(&r.expect("index was checked above").center)
+            }
+            SplitElementIndex::Right(ri) => {
                 Element::NonCenter(&r.expect("index was checked above").right[ri])
             }
         };
@@ -820,17 +838,18 @@ impl<K, U, V> NamedVec<K, U, V> {
     where
         K: MightHave<Shortname>,
     {
-        self.iter()
-            .enumerate()
-            .find_map(|(i, e)| {
-                let x = e.as_ref();
-                x.both(
-                    |t| &t.key == n,
-                    |o| o.key.as_opt().is_some_and(|kn| kn == n),
-                )
-                .then_some((i.into(), e.bimap_once(|p| &p.value, |p| &p.value)))
-            })
-            .ok_or_else(|| NameNotFoundError(n.clone()))
+        let (index, split_index) = self.split_named_index(n)?;
+        macro_rules! center_right {
+            () => {
+                self.center_right.as_ref().expect("index was checked above")
+            };
+        }
+        let val = match split_index {
+            SplitElementIndex::Left(i) => Element::NonCenter(&self.left[i].value),
+            SplitElementIndex::Center => Element::Center(&center_right!().center.value),
+            SplitElementIndex::Right(i) => Element::NonCenter(&center_right!().right[i].value),
+        };
+        Ok((index, val))
     }
 
     /// Check if new name can be pushed
@@ -853,7 +872,7 @@ impl<K, U, V> NamedVec<K, U, V> {
     {
         let a = self.check_boundary_index(index).map_err(InsertError::from);
         let b = self
-            .check_inserted_key(name, index)
+            .check_inserted_key_uniqueness(name, index)
             .map_err(InsertError::from);
         a.zip(b).map_ok_value(|((), k)| k).set_err_value(())
     }
@@ -885,13 +904,13 @@ impl<K, U, V> NamedVec<K, U, V> {
     {
         // only check key here because index will panic if out of bounds
         assert!(
-            self.check_inserted_key(&key, index).is_ok(),
+            self.check_inserted_key_uniqueness(&key, index).is_ok(),
             "Name is not unique"
         );
         let p = Pair::new(key, value);
-        match self.split2_index(usize::from(index)) {
-            Split2Index::LeftCenter(li) => self.left.insert(li, p),
-            Split2Index::Right(ri) => {
+        match self.split_boundary_index(usize::from(index)) {
+            SplitBoundaryIndex::LeftCenter(li) => self.left.insert(li, p),
+            SplitBoundaryIndex::Right(ri) => {
                 let r = self
                     .center_right
                     .as_mut()
@@ -919,38 +938,6 @@ impl<K, U, V> NamedVec<K, U, V> {
         Ok(self.replace_at_nocheck(index, value))
     }
 
-    /// Replace a non-center value with a new value at given position.
-    ///
-    /// Return value that was replaced.
-    ///
-    /// Will panic if index is out of bounds.
-    fn replace_at_nocheck(&mut self, index: MeasIndex, value: V) -> Element<U, V>
-    where
-        K: Pointed<Shortname>,
-    {
-        match self.split3_index(usize::from(index)) {
-            Split3Index::Left(li) => {
-                Element::NonCenter(mem::replace(&mut self.left[li].value, value))
-            }
-            Split3Index::Center => {
-                let r = mem::take(&mut self.center_right)
-                    .expect("caller should have checked the index");
-                let key = K::wrap(r.center.key);
-                self.left.push(Pair::new(key, value));
-                self.left.extend(r.right);
-                Element::Center(r.center.value)
-            }
-            Split3Index::Right(ri) => {
-                let r = self
-                    .center_right
-                    .as_mut()
-                    .expect("caller should have checked the index");
-                let ret = mem::replace(&mut r.right[ri].value, value);
-                Element::NonCenter(ret)
-            }
-        }
-    }
-
     /// Replace a value with a new value with a given name.
     ///
     /// Return value that was replaced.
@@ -964,8 +951,40 @@ impl<K, U, V> NamedVec<K, U, V> {
     where
         K: MightHave<Shortname>,
     {
-        let index = self.find_with_name(name)?;
+        let (index, _) = self.split_named_index(name)?;
         Ok(self.replace_at_nocheck(index, value))
+    }
+
+    /// Replace a non-center value with a new value at given position.
+    ///
+    /// Return value that was replaced.
+    ///
+    /// Will panic if index is out of bounds.
+    fn replace_at_nocheck(&mut self, index: MeasIndex, value: V) -> Element<U, V>
+    where
+        K: Pointed<Shortname>,
+    {
+        match SplitElementIndex::new(index.into(), self.left.len()) {
+            SplitElementIndex::Left(li) => {
+                Element::NonCenter(mem::replace(&mut self.left[li].value, value))
+            }
+            SplitElementIndex::Center => {
+                let r = mem::take(&mut self.center_right)
+                    .expect("caller should have checked the index");
+                let key = K::wrap(r.center.key);
+                self.left.push(Pair::new(key, value));
+                self.left.extend(r.right);
+                Element::Center(r.center.value)
+            }
+            SplitElementIndex::Right(ri) => {
+                let r = self
+                    .center_right
+                    .as_mut()
+                    .expect("caller should have checked the index");
+                let ret = mem::replace(&mut r.right[ri].value, value);
+                Element::NonCenter(ret)
+            }
+        }
     }
 
     /// Rename an element at index.
@@ -993,9 +1012,9 @@ impl<K, U, V> NamedVec<K, U, V> {
         {
             return Err(RenameError::NonUnique(NamePresentError { name }));
         }
-        let old = match self.split3_index(i) {
-            Split3Index::Left(li) => mem::replace(&mut self.left[li].key, key),
-            Split3Index::Center => {
+        let old = match self.split_element_index(i) {
+            SplitElementIndex::Left(li) => mem::replace(&mut self.left[li].key, key),
+            SplitElementIndex::Center => {
                 let ck = &mut self
                     .center_right
                     .as_mut()
@@ -1004,7 +1023,7 @@ impl<K, U, V> NamedVec<K, U, V> {
                     .key;
                 K::wrap(mem::replace(ck, name.clone()))
             }
-            Split3Index::Right(ri) => {
+            SplitElementIndex::Right(ri) => {
                 let rk = &mut self
                     .center_right
                     .as_mut()
@@ -1028,17 +1047,22 @@ impl<K, U, V> NamedVec<K, U, V> {
     where
         K: MightHave<Shortname>,
     {
-        // TODO error W6
-        if self
-            .iter()
-            .any(|e| e.both(|_| false, |v| K::as_opt(&v.key).is_some_and(|n| n == &name)))
+        if self.center_index().is_some()
+            && self.iter().enumerate().any(|(i, e)| {
+                e.both(
+                    |_| false,
+                    |v| Shortname::from_key(&v.key, i.into()).as_ref() == &name,
+                )
+            })
         {
-            return Err(NamePresentError { name });
+            Err(NamePresentError { name })
+        } else {
+            let ret = self
+                .center_right
+                .as_mut()
+                .map(|cr| mem::replace(&mut cr.center.key, name));
+            Ok(ret)
         }
-        Ok(self
-            .center_right
-            .as_mut()
-            .map(|c| mem::replace(&mut c.center.key, name)))
     }
 
     /// Test if new center with name can be pushed
@@ -1049,7 +1073,9 @@ impl<K, U, V> NamedVec<K, U, V> {
     where
         K: MightHave<Shortname>,
     {
-        let a = self.check_name(name).map_err(PushCenterError::from);
+        let a = self
+            .check_name_not_present(name)
+            .map_err(PushCenterError::from);
         let b = self
             .center_right
             .is_some()
@@ -1067,15 +1093,17 @@ impl<K, U, V> NamedVec<K, U, V> {
     where
         K: MightHave<Shortname>,
     {
-        // TODO error W6
         let a = self
-            .check_push_center(name)
-            .map_errors(InsertCenterError::from);
+            .check_name_not_present(name)
+            .map_err(InsertCenterError::from);
         let b = self
+            .check_inserted_name_uniqueness(name, index)
+            .map_err(InsertCenterError::from);
+        let c = self
             .check_boundary_index(index)
             .map_err(InsertCenterError::from)
             .into_nowarn();
-        a.zip_commutative(b).set_ok_value(())
+        a.zip(b).zip_commutative(c).set_ok_value(())
     }
 
     /// Push a new center element to the end of the vector
@@ -1086,7 +1114,10 @@ impl<K, U, V> NamedVec<K, U, V> {
     where
         K: MightHave<Shortname>,
     {
-        assert!(self.check_name(&name).is_ok(), "Name is not unique");
+        assert!(
+            self.check_name_not_present(&name).is_ok(),
+            "Name is not unique"
+        );
         assert!(self.center_right.is_none(), "Center already present");
         self.center_right = Some(CenterRightVec::new(Pair::new(name, value), vec![]));
     }
@@ -1099,7 +1130,10 @@ impl<K, U, V> NamedVec<K, U, V> {
     where
         K: MightHave<Shortname>,
     {
-        assert!(self.check_name(&name).is_ok(), "Name is not unique");
+        assert!(
+            self.check_name_not_present(&name).is_ok(),
+            "Name is not unique"
+        );
         assert!(self.center_right.is_none(), "Center already present");
         let i = usize::from(index);
         let p = Pair::new(name, value);
@@ -1115,16 +1149,16 @@ impl<K, U, V> NamedVec<K, U, V> {
     where
         K: MightHave<Shortname>,
     {
-        self.check_removed_key(index)?;
+        self.check_removed_key_uniqueness(index)?;
         self.check_element_index(index, true)?;
-        let ret = match self.split3_index(index.into()) {
-            Split3Index::Left(li) => Element::NonCenter(self.left.remove(li)),
-            Split3Index::Center => {
+        let ret = match self.split_element_index(index.into()) {
+            SplitElementIndex::Left(li) => Element::NonCenter(self.left.remove(li)),
+            SplitElementIndex::Center => {
                 let r = mem::take(&mut self.center_right).expect("index was checked above");
                 self.left.extend(r.right);
                 Element::Center(r.center)
             }
-            Split3Index::Right(ri) => {
+            SplitElementIndex::Right(ri) => {
                 let r = self.center_right.as_mut().expect("index was checked above");
                 Element::NonCenter(r.right.remove(ri))
             }
@@ -1142,41 +1176,21 @@ impl<K, U, V> NamedVec<K, U, V> {
     where
         K: MightHave<Shortname>,
     {
-        match Self::position_by_name(&self.left, n) {
-            Ok(i) => {
-                self.check_removed_key(i.into())?;
-                let p = self.left.remove(i);
-                Ok((i.into(), Element::NonCenter(p.value)))
+        let (index, split_index) = self.split_named_index(n)?;
+        self.check_removed_key_uniqueness(index)?;
+        let removed = match split_index {
+            SplitElementIndex::Left(i) => Element::NonCenter(self.left.remove(i).value),
+            SplitElementIndex::Center => {
+                let cr = mem::take(&mut self.center_right).expect("index was checked above");
+                self.left.extend(cr.right);
+                Element::Center(cr.center.value)
             }
-            Err(e) => {
-                // TODO error W6
-                let offset = self.left.len().add_yolo(&1);
-                if let Some(mut cr) = mem::take(&mut self.center_right) {
-                    let (new_cr, ret) = if &cr.center.key == n {
-                        // if name matches center, return center and extend the
-                        // left vector with the right vector
-                        let i = self.left.len().into();
-                        self.left.extend(cr.right);
-                        (None, Ok((i, Element::Center(cr.center.value))))
-                    } else if let Ok(i) = Self::position_by_name(&cr.right, n)
-                        && self.check_removed_key((i.add_yolo(&offset)).into()) == Ok(())
-                    {
-                        // if name matches in right vector, remove from right
-                        // and put center+right back on tail of parent struct
-                        let p = cr.right.remove(i);
-                        let ret = Ok(((offset.add_yolo(&i)).into(), Element::NonCenter(p.value)));
-                        (Some(cr), ret)
-                    } else {
-                        // Nothing matched, reset and return error
-                        (Some(cr), Err(e.into()))
-                    };
-                    self.center_right = new_cr;
-                    ret
-                } else {
-                    Err(e.into())
-                }
+            SplitElementIndex::Right(i) => {
+                let r = self.center_right.as_mut().expect("index was checked above");
+                Element::NonCenter(r.right.remove(i).value)
             }
-        }
+        };
+        Ok((index, removed))
     }
 
     /// Set keys to list
@@ -1276,10 +1290,10 @@ impl<K, U, V> NamedVec<K, U, V> {
         RWC: Default,
         K: MightHave<Shortname>,
     {
-        self.find_with_name(n)
+        self.split_named_index(n)
             .map_err(E::from)
             .into_log()
-            .nowarn_and_then(|index| self.replace_center_at_inner(index, value, to_v))
+            .nowarn_and_then(|(index, _)| self.replace_center_at_inner(index, value, to_v))
     }
 
     /// Replace any value with a center value with name.
@@ -1293,7 +1307,7 @@ impl<K, U, V> NamedVec<K, U, V> {
         F: FnOnce(MeasIndex, U) -> V,
         K: MightHave<Shortname>,
     {
-        let index = self.find_with_name(n)?;
+        let (index, _) = self.split_named_index(n)?;
         let res = self.replace_center_at_nofail(index, value, to_v);
         Ok(res.expect("index was found via name above"))
     }
@@ -1449,10 +1463,10 @@ impl<K, U, V> NamedVec<K, U, V> {
         RWC: Default,
         K: MightHave<Shortname>,
     {
-        self.find_with_name(n)
+        self.split_named_index(n)
             .map_err(E::from)
             .into_log()
-            .nowarn_and_then(|index| self.set_center_by_index_inner(index, swap, to_u))
+            .nowarn_and_then(|(index, _)| self.set_center_by_index_inner(index, swap, to_u))
     }
 
     /// Set center to be the element with index if it exists.
@@ -1501,8 +1515,8 @@ impl<K, U, V> NamedVec<K, U, V> {
         LWC: Default,
         K: MightHave<Shortname>,
     {
-        // ASSUME index is valid
         let i = index.into();
+        assert!(i < self.len(), "index is out of bounds");
         let res = match mem::take(self).split_at_index(i) {
             Err(s) => match s {
                 PartialSplit::Left(split) => {
@@ -1617,15 +1631,6 @@ impl<K, U, V> NamedVec<K, U, V> {
         }
     }
 
-    fn position_by_name(xs: &PairedVec<K, V>, n: &Shortname) -> Result<usize, NameNotFoundError>
-    where
-        K: MightHave<Shortname>,
-    {
-        xs.iter()
-            .position(|p| p.key.as_opt().is_some_and(|kn| kn == n))
-            .ok_or(NameNotFoundError(n.to_owned()))
-    }
-
     /// Check that `key` at `index` is not already present.
     ///
     /// If `key` does not contain a name, `index` will be used to generate one.
@@ -1656,7 +1661,7 @@ impl<K, U, V> NamedVec<K, U, V> {
     ///
     /// Return error on failure.
     // TODO the shift logic is only useful for FCS2.0/3.0 which has optional names
-    fn check_inserted_key<'a>(
+    fn check_inserted_key_uniqueness<'a>(
         &self,
         key: &'a K,
         index: MeasIndex,
@@ -1665,10 +1670,25 @@ impl<K, U, V> NamedVec<K, U, V> {
         K: MightHave<Shortname>,
     {
         let name = Shortname::from_key(key, index);
-        if self.iter_all_names_shifted(index.into()).any(|n| n == name) {
-            Err(NamePresentError::new(name.into_owned()))
+        self.check_inserted_name_uniqueness(name.as_ref(), index)
+            .map(|()| name)
+    }
+
+    fn check_inserted_name_uniqueness(
+        &self,
+        name: &Shortname,
+        index: MeasIndex,
+    ) -> Result<(), NamePresentError>
+    where
+        K: MightHave<Shortname>,
+    {
+        if self
+            .iter_all_names_shifted(index.into())
+            .any(|n| n.as_ref() == name)
+        {
+            Err(NamePresentError::new(name.to_owned()))
         } else {
-            Ok(name)
+            Ok(())
         }
     }
 
@@ -1679,7 +1699,7 @@ impl<K, U, V> NamedVec<K, U, V> {
     /// element is removed, the name could also change and collide with an
     /// explicitly named element that was present and unique before the removal.
     // TODO this is only necessary for FCS2.0/3.0
-    fn check_removed_key(&self, index: MeasIndex) -> Result<(), NonUniqueKeysError>
+    fn check_removed_key_uniqueness(&self, index: MeasIndex) -> Result<(), NonUniqueKeysError>
     where
         K: MightHave<Shortname>,
     {
@@ -1706,7 +1726,7 @@ impl<K, U, V> NamedVec<K, U, V> {
     }
 
     /// Return error if `name` is present.
-    fn check_name(&self, name: &Shortname) -> Result<(), NamePresentError>
+    fn check_name_not_present(&self, name: &Shortname) -> Result<(), NamePresentError>
     where
         K: MightHave<Shortname>,
     {
@@ -1793,22 +1813,6 @@ impl<K, U, V> NamedVec<K, U, V> {
         } else {
             Err(NonUniqueKeysError)
         }
-    }
-
-    /// Find index of element with `name`.
-    fn find_with_name(&self, name: &Shortname) -> Result<MeasIndex, NameNotFoundError>
-    where
-        K: MightHave<Shortname>,
-    {
-        self.iter()
-            .find_position(|x| {
-                x.as_ref().both(
-                    |l| &l.key == name,
-                    |r| r.key.as_opt().is_some_and(|k| k == name),
-                )
-            })
-            .map(|(i, _)| i.into())
-            .ok_or(NameNotFoundError(name.to_owned()))
     }
 
     fn new_split(left: PairedVec<K, V>, center: Center<U>, right: PairedVec<K, V>) -> Self {
@@ -1933,12 +1937,53 @@ impl<K, U, V> NamedVec<K, U, V> {
             .map_err(|x| x.split_at_index(index).expect(msg))
     }
 
-    fn split2_index(&self, i: usize) -> Split2Index {
-        Split2Index::new(i, self.left.len())
+    /// Find index associate with name.
+    ///
+    /// Return both absolute index and split index if found.
+    ///
+    /// Only match names that actually exist.
+    fn split_named_index(
+        &self,
+        name: &Shortname,
+    ) -> Result<(MeasIndex, SplitElementIndex), NameNotFoundError>
+    where
+        K: MightHave<Shortname>,
+    {
+        let go = |e: &Pair<K, _>| e.key.as_opt().is_some_and(|n| n == name);
+        let err = || Err(NameNotFoundError(name.clone()));
+        let center_index = self.left.len();
+        if let Some(left_i) = self.left.iter().position(go) {
+            Ok((left_i.into(), SplitElementIndex::Left(left_i)))
+        } else if let Some(cr) = self.center_right.as_ref() {
+            if &cr.center.key == name {
+                Ok((center_index.into(), SplitElementIndex::Center))
+            } else if let Some(right_i) = cr.right.iter().position(go) {
+                let i = right_i.add_yolo(&center_index).add_yolo(&1);
+                Ok((i.into(), SplitElementIndex::Right(right_i)))
+            } else {
+                err()
+            }
+        } else {
+            err()
+        }
     }
 
-    fn split3_index(&self, i: usize) -> Split3Index {
-        Split3Index::new(i, self.left.len())
+    fn split_boundary_index(&self, i: usize) -> SplitBoundaryIndex {
+        assert!(i <= self.len(), "index is out of bounds");
+        SplitBoundaryIndex::new(i, self.left.len())
+    }
+
+    fn split_element_index(&self, i: usize) -> SplitElementIndex {
+        assert!(i < self.len(), "index is out of bounds");
+        SplitElementIndex::new(i, self.left.len())
+    }
+
+    #[cfg(test)]
+    fn assert_unique(&self)
+    where
+        K: MightHave<Shortname>,
+    {
+        self.check_unique().expect("all names are unique");
     }
 }
 
@@ -2232,8 +2277,8 @@ impl<K, U, V> SplitVec<K, U, V> {
         K: MightHave<Shortname>,
     {
         let nleft = self.left.len();
-        match Split3Index::new(index, self.left.len()) {
-            Split3Index::Left(li) => {
+        match SplitElementIndex::new(index, self.left.len()) {
+            SplitElementIndex::Left(li) => {
                 let split_left = PairedSplit::from_paired(self.left, li)?;
                 let stable = LeftSplitStable::new(
                     split_left.left,
@@ -2246,8 +2291,8 @@ impl<K, U, V> SplitVec<K, U, V> {
                 let split = LeftSplit::new(split_left.selected_value, self.center.value, stable);
                 Some(PartialSplit::Left(split))
             }
-            Split3Index::Center => Some(PartialSplit::Center(self)),
-            Split3Index::Right(ri) => {
+            SplitElementIndex::Center => Some(PartialSplit::Center(self)),
+            SplitElementIndex::Right(ri) => {
                 let split_right = PairedSplit::from_paired(self.right, ri)?;
                 let stable = RightSplitStable::new(
                     self.left,
@@ -2283,7 +2328,7 @@ impl<K, V> PairedSplit<K, V> {
 
 // Misc impls
 
-impl Split2Index {
+impl SplitBoundaryIndex {
     fn new(i: usize, left_len: usize) -> Self {
         if let Some(ri) = i.checked_sub(left_len).and_then(|x| x.checked_sub(1)) {
             Self::Right(ri)
@@ -2293,7 +2338,7 @@ impl Split2Index {
     }
 }
 
-impl Split3Index {
+impl SplitElementIndex {
     fn new(i: usize, left_len: usize) -> Self {
         if let Some(c) = i.checked_sub(left_len) {
             if let Some(ri) = c.checked_sub(1) {
@@ -2572,6 +2617,7 @@ mod test {
                             |x| x.value.inner().common.longname.0 == new)
                     })
             );
+            xs.assert_unique();
         }
     }
 
@@ -2593,6 +2639,7 @@ mod test {
             );
             // result should fail
             assert_eq!(res, Err(InputLengthError { this_len: 10, other_len: 11 }));
+            xs.assert_unique();
         }
     }
 
@@ -2619,7 +2666,7 @@ mod test {
                     .unwrap()
                     .both(|(_, _)| false, |(_, x)| x == &new)
             );
-
+            xs.assert_unique();
         }
     }
 
@@ -2649,6 +2696,7 @@ mod test {
                     .unwrap()
                     .both(|(_, _)| false, |(_, x)| x == &new)
             );
+            xs.assert_unique();
         }
     }
 
@@ -2685,6 +2733,7 @@ mod test {
                     .unwrap()
                     .both(|(_, x)| x == &new, |(_, _)| false)
             );
+            xs.assert_unique();
         }
     }
 
@@ -2724,6 +2773,7 @@ mod test {
                     .unwrap()
                     .both(|(_, x)| x == &new, |(_, _)| false)
             );
+            xs.assert_unique();
         }
     }
 
@@ -2747,6 +2797,7 @@ mod test {
             let ret = xs.rename(index.into(), Identity(new.clone()));
             // output should be old name and new name
             prop_assert_eq!(ret, Ok((old, new)));
+            xs.assert_unique();
         }
     }
 
@@ -2764,7 +2815,24 @@ mod test {
             let ret = xs.rename_center(new);
             // output should equal old name
             prop_assert_eq!(ret, Ok(old));
+            xs.assert_unique();
         }
+    }
+
+    #[test]
+    fn rename_center_non_unique() {
+        let center_name0: Shortname = "oops".parse().unwrap();
+        let center_name1: Shortname = "P1".parse().unwrap();
+        let a = Element::NonCenter((None, ()));
+        let b = Element::Center((center_name0, ()));
+        let mut xs = NamedVec::try_new(vec![a, b]).unwrap();
+        let original = xs.clone();
+        let ret = xs.rename_center(center_name1.clone());
+        xs.assert_unique();
+        // should return non-unique
+        assert_eq!(ret, Err(NamePresentError { name: center_name1 }));
+        // vector should not be changed
+        assert_eq!(xs, original);
     }
 
     proptest! {
@@ -2787,6 +2855,7 @@ mod test {
                 .filter_map(|(i, v)| (i != index).then_some(v.cloned()))
                 .collect();
             let ret = xs.remove_at(index.into());
+            xs.assert_unique();
             // output should be the thing we predicted would be removed
             assert_eq!(ret, Ok(to_remove));
             // resulting vector should be the same as the original vector
@@ -2817,6 +2886,7 @@ mod test {
                 .filter_map(|(i, v)| (i != index).then_some(v.cloned()))
                 .collect();
             let ret = xs.remove_by_name(&name);
+            xs.assert_unique();
             // output should be the thing under the index above
             assert_eq!(ret, Ok((index.into(), to_remove)));
             let new_pairs: Vec<_> = xs.iter().map(Element::cloned).collect();
@@ -2855,6 +2925,22 @@ mod test {
         }
     }
 
+    #[test]
+    fn remove_by_name_non_unique() {
+        let center_name: Shortname = "oops".parse().unwrap();
+        let a = Element::NonCenter((Some("P2".parse().unwrap()), ()));
+        let b = Element::Center((center_name.clone(), ()));
+        let c = Element::NonCenter((None, ()));
+        let mut xs = NamedVec::try_new(vec![a, b, c]).unwrap();
+        let original = xs.clone();
+        let ret = xs.remove_by_name(&center_name);
+        xs.assert_unique();
+        // should return non-unique
+        assert_eq!(ret, Err(RemoveByNameError::Unique(NonUniqueKeysError)));
+        // vector should not be changed
+        assert_eq!(xs, original);
+    }
+
     proptest! {
         #[test]
         fn set_names_ok(
@@ -2872,6 +2958,7 @@ mod test {
                 .map(|(_, n)| n.clone())
                 .collect();
             let ret = xs.set_names(new);
+            xs.assert_unique();
             // result should be Ok since the length matched and the new names
             // are unique
             assert!(ret.is_ok());

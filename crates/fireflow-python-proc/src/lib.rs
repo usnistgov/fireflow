@@ -9288,7 +9288,7 @@ impl<E> PyAlias<E> {
     fn stubpath(self, stubpath: impl IntoIterator<Item = impl fmt::Display>) -> Self {
         Self::new(
             self.pyname,
-            self.stubpath,
+            self.docpath,
             stubpath
                 .into_iter()
                 .map(|s| s.to_string())

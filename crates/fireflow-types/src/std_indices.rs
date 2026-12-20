@@ -43,7 +43,6 @@ impl StdIndices {
     }
 }
 
-// TODO error W25
 impl fmt::Display for StdIndices {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
         let (x0, xs) = (&self.0).into_nonempty_iter().next();
@@ -68,7 +67,8 @@ impl fmt::Display for StdIndices {
                 if a == b {
                     a.to_string()
                 } else {
-                    format!("{a}-{b}")
+                    let real_end = b.checked_inc().expect("see next above");
+                    format!("{a}-{real_end}")
                 }
             })
             .join(",");
@@ -82,17 +82,22 @@ mod tests {
 
     use nonempty::nev;
 
+    fn test_round_trip(s: &str, indices: NEVec<IndexFromOne>) {
+        let i = StdIndices(indices);
+        assert_eq!(i.to_string(), s.to_owned());
+        assert_eq!(StdIndices::from_str(s), Some(i));
+    }
+
     #[test]
     fn str_indices1() {
-        assert_eq!(StdIndices::from_str("1"), Some(StdIndices(nev![0.into()])));
+        test_round_trip("1", nev![0.into()])
     }
 
     #[test]
     fn str_indices2() {
-        assert_eq!(
-            StdIndices::from_str("1,2"),
-            Some(StdIndices(nev![0.into(), 1.into()]))
-        );
+        let i = StdIndices(nev![0.into(), 1.into()]);
+        assert_eq!(i.to_string(), "1-3".to_owned());
+        assert_eq!(StdIndices::from_str("1,2"), Some(i));
     }
 
     #[test]
@@ -106,10 +111,7 @@ mod tests {
 
     #[test]
     fn str_indices_range() {
-        assert_eq!(
-            StdIndices::from_str("2-4"),
-            Some(StdIndices(nev![1.into(), 2.into()]))
-        );
+        test_round_trip("2-4", nev![1.into(), 2.into()]);
     }
 
     #[test]
@@ -119,10 +121,7 @@ mod tests {
 
     #[test]
     fn str_indices_single_and_range() {
-        assert_eq!(
-            StdIndices::from_str("2-4,6"),
-            Some(StdIndices(nev![1.into(), 2.into(), 5.into()]))
-        );
+        test_round_trip("2-4,6", nev![1.into(), 2.into(), 5.into()]);
     }
 
     #[test]

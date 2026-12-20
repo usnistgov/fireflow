@@ -80,6 +80,10 @@ impl IndexFromOne {
             Err(BoundaryIndexError::new(self, len))
         }
     }
+
+    pub(crate) fn checked_inc(self) -> Option<Self> {
+        Some(Self(self.0.checked_add(1)?))
+    }
 }
 
 newtype_index!(

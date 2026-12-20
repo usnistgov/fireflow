@@ -3,7 +3,7 @@ use crate::text::keywords::{ByteOrd2_0, ByteOrd3_1, Width};
 use crate::text::lookup::ReqValue;
 use crate::types::ascii_range::{Chars, CharsError};
 
-use fireflow_types::config::NumericByteWidth;
+use fireflow_types::config::{NumericByteWidth, NumericByteWidthFromIntError};
 use nonempty::{
     FromNonEmptyIterator, IntoNonEmptyIterator, NEDelim, NEStr, NEVec, NonEmptyIterator as _,
     ToDisplayNE, ne_str,
@@ -11,7 +11,6 @@ use nonempty::{
 
 use derive_more::{AsRef, Display, From, Into};
 use derive_new::new;
-use num_enum::TryFromPrimitiveError;
 use thiserror::Error;
 
 use std::num::{NonZeroU8, ParseIntError};
@@ -177,11 +176,11 @@ impl TryFrom<u8> for ArgBytes {
 }
 
 /// Error when making new [`ArgBytes`] from [`u8`].
-#[derive(Debug, Error, From)]
-#[error("must be integer 1-8")]
+#[derive(Debug, Display, Error, From)]
+// #[error("must be integer 1-8")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::ConfigError))]
-pub struct NewArgBytesError(TryFromPrimitiveError<NumericByteWidth>);
+pub struct NewArgBytesError(NumericByteWidthFromIntError);
 
 /// The value of $PnB if it is fixed.
 ///

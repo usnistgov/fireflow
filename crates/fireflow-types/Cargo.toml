@@ -21,7 +21,6 @@ fireflow-core-proc = { path = "../fireflow-core-proc", optional = true }
 serde = { workspace = true, features = ["derive"], optional = true }
 proptest = { workspace = true, optional = true }
 proptest-derive = { workspace = true, optional = true }
-num_enum = { workspace = true }
 num-derive = { workspace = true }
 num-traits = { workspace = true }
 regex = { workspace = true }

@@ -18,7 +18,6 @@ use const_format::formatcp;
 use derive_more::{AsRef, Display, From, FromStr, FromStrError, Into};
 use derive_new::new;
 use itertools::Itertools as _;
-use num_enum::{IntoPrimitive, TryFromPrimitive};
 use regex::Regex;
 use thiserror::Error;
 
@@ -1339,9 +1338,7 @@ impl Serialize for ByteordOverride {
     }
 }
 
-#[derive(
-    Clone, Copy, PartialEq, Eq, Hash, TryFromPrimitive, IntoPrimitive, Debug, Display, FromStr,
-)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Display, FromStr)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[repr(u8)]
 #[display("{}", u8::from(*self))]
@@ -1356,34 +1353,90 @@ pub enum NumericByteWidth {
     B8,
 }
 
+#[derive(Debug, Error, PartialEq, Clone)]
+#[error("must be integer 1-8")]
+pub struct NumericByteWidthFromIntError;
+
+impl TryFrom<u8> for NumericByteWidth {
+    type Error = NumericByteWidthFromIntError;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        Self::try_from_u8(value).ok_or(NumericByteWidthFromIntError)
+    }
+}
+
+impl From<NumericByteWidth> for u8 {
+    fn from(value: NumericByteWidth) -> Self {
+        value.to_u8()
+    }
+}
+
+impl From<NumericByteWidth> for NonZeroU8 {
+    fn from(value: NumericByteWidth) -> Self {
+        Self::new(u8::from(value)).expect("value is always 1-8")
+    }
+}
+
 impl From<NumericByteWidth> for &'static str {
     fn from(value: NumericByteWidth) -> Self {
-        match value {
-            NumericByteWidth::B1 => "1",
-            NumericByteWidth::B2 => "2",
-            NumericByteWidth::B3 => "3",
-            NumericByteWidth::B4 => "4",
-            NumericByteWidth::B5 => "5",
-            NumericByteWidth::B6 => "6",
-            NumericByteWidth::B7 => "7",
-            NumericByteWidth::B8 => "8",
-        }
+        value.to_str()
     }
 }
 
 impl NumericByteWidth {
     /// Return number of bytes needed to express the given u64.
     #[must_use]
-    pub fn from_u64(x: u64) -> Self {
+    pub fn from_u64_bits(x: u64) -> Self {
         // find position of most-significant non-zero byte
         Self::try_from(u8::try_from(x.bit_width().div_ceil(8)).unwrap()).unwrap_or(Self::B1)
     }
-}
 
-impl From<NumericByteWidth> for NonZeroU8 {
-    fn from(value: NumericByteWidth) -> Self {
-        // ASSUME this will never fail because Bytes is 1-8
-        Self::new(u8::from(value)).unwrap()
+    #[must_use]
+    pub const fn try_from_u8(value: u8) -> Option<Self> {
+        match value {
+            1 => Some(Self::B1),
+            2 => Some(Self::B2),
+            3 => Some(Self::B3),
+            4 => Some(Self::B4),
+            5 => Some(Self::B5),
+            6 => Some(Self::B6),
+            7 => Some(Self::B7),
+            8 => Some(Self::B8),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn to_u8(self) -> u8 {
+        match self {
+            Self::B1 => 1,
+            Self::B2 => 2,
+            Self::B3 => 3,
+            Self::B4 => 4,
+            Self::B5 => 5,
+            Self::B6 => 6,
+            Self::B7 => 7,
+            Self::B8 => 8,
+        }
+    }
+
+    #[must_use]
+    pub const fn to_nz_u8(self) -> NonZeroU8 {
+        NonZeroU8::new(self.to_u8()).expect("will always be 1-8")
+    }
+
+    #[must_use]
+    pub const fn to_str(&self) -> &'static str {
+        match self {
+            Self::B1 => "1",
+            Self::B2 => "2",
+            Self::B3 => "3",
+            Self::B4 => "4",
+            Self::B5 => "5",
+            Self::B6 => "6",
+            Self::B7 => "7",
+            Self::B8 => "8",
+        }
     }
 }
 
@@ -2491,17 +2544,26 @@ mod tests {
 
     #[test]
     fn bytes_from_u64() {
-        assert_eq!(NumericByteWidth::B1, NumericByteWidth::from_u64(0));
-        assert_eq!(NumericByteWidth::B1, NumericByteWidth::from_u64(0x00FF));
-        assert_eq!(NumericByteWidth::B2, NumericByteWidth::from_u64(0x0100));
-        assert_eq!(NumericByteWidth::B2, NumericByteWidth::from_u64(0xFFFF));
+        assert_eq!(NumericByteWidth::B1, NumericByteWidth::from_u64_bits(0));
+        assert_eq!(
+            NumericByteWidth::B1,
+            NumericByteWidth::from_u64_bits(0x00FF)
+        );
+        assert_eq!(
+            NumericByteWidth::B2,
+            NumericByteWidth::from_u64_bits(0x0100)
+        );
+        assert_eq!(
+            NumericByteWidth::B2,
+            NumericByteWidth::from_u64_bits(0xFFFF)
+        );
         assert_eq!(
             NumericByteWidth::B3,
-            NumericByteWidth::from_u64(0x0001_0000)
+            NumericByteWidth::from_u64_bits(0x0001_0000)
         );
         assert_eq!(
             NumericByteWidth::B8,
-            NumericByteWidth::from_u64(0xFFFF_FFFF_FFFF_FFFF)
+            NumericByteWidth::from_u64_bits(0xFFFF_FFFF_FFFF_FFFF)
         );
     }
 }

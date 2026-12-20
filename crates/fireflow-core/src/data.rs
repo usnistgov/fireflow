@@ -10401,7 +10401,7 @@ impl From<BitmaskValue<u64>> for VariableBitmask {
                 Self::$var(ret)
             }};
         }
-        match NumericByteWidth::from_u64(value.0) {
+        match NumericByteWidth::from_u64_bits(value.0) {
             NumericByteWidth::B1 => go!(Uint08, value),
             NumericByteWidth::B2 => go!(Uint16, value),
             NumericByteWidth::B3 => go!(Uint24, value),

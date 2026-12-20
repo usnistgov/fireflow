@@ -939,7 +939,7 @@ pub trait TriErrorFlag {
         }
     }
 
-    fn from_partial_str(s: &str) -> Result<Self, PartialTriErrorFlagError>
+    fn from_str(s: &str) -> Result<Self, ParseTriErrorFlagError>
     where
         Self: Sized,
         TriFlag: Into<Self>,
@@ -947,16 +947,17 @@ pub trait TriErrorFlag {
         let res = match s {
             "silent" => Ok(TriFlag::Silent),
             "true" => Ok(TriFlag::True),
-            _ => Err(PartialTriErrorFlagError),
+            "false" => Ok(TriFlag::False),
+            _ => Err(ParseTriErrorFlagError),
         };
         res.map(Into::into)
     }
 }
 
-/// Error when parsing a [`TriFlag`] from `"true"` or `"silent"`.
+/// Error when parsing a [`TriFlag`] from string.
 #[derive(Error, Debug)]
-#[error("Must be one of 'silent' or 'true'")]
-pub struct PartialTriErrorFlagError;
+#[error("Must be one of 'false', 'silent', or 'true'")]
+pub struct ParseTriErrorFlagError;
 
 macro_rules! impl_tri_error_flag {
     (true_is_error $n:ident) => {

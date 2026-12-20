@@ -28,7 +28,7 @@ use fireflow_types::timepattern::TimePattern;
 use fireflow_types::{args::dash as ta, config::OpticalOnlyKeys};
 use fireflow_types::{config::TriFlag, keywords as tk};
 use fireflow_types::{
-    config::{PartialTriErrorFlagError, TriErrorFlag},
+    config::{ParseTriErrorFlagError, TriErrorFlag},
     keystring_pairs::KeyPairs,
 };
 use fireflow_types::{datepattern::DatePattern, std_pattern::SubPatterns};
@@ -1020,16 +1020,15 @@ struct MultiDatasetArgs {
 #[derive(Clone, Copy)]
 struct CliTriFlag<T>(T);
 
-// TODO error W17
 impl<T> FromStr for CliTriFlag<T>
 where
     T: TriErrorFlag,
     TriFlag: Into<T>,
 {
-    type Err = PartialTriErrorFlagError;
+    type Err = ParseTriErrorFlagError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        T::from_partial_str(s).map(Self)
+        T::from_str(s).map(Self)
     }
 }
 

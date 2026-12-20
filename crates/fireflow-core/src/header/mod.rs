@@ -35,6 +35,7 @@ use fireflow_types::config::{
     AppendableFlag, ConfigFlag as _, EnumStrIter as _, ReadHeaderInnerConfig, ReadOffsetConfig,
     SelectVersionStrategy, VersionOverride,
 };
+use fireflow_types::identity::PartialZero;
 use fireflow_types::keys::raw_std::{RootKey, ToStd as _};
 use fireflow_types::keywords::{Version, VersionFormatError};
 use fireflow_types::num::{IntExt as _, Usize64Ext as _};
@@ -45,7 +46,6 @@ use nonempty::{IntoIteratorExt as _, NEString, NEVec, NonEmptyIterator as _};
 use derive_more::{Display, From};
 use derive_new::new;
 use itertools::Itertools as _;
-use num_traits::identities::Zero;
 use primary::{InPrimaryHeaderError, PrimaryHeaderOffsets};
 use thiserror::Error;
 use type_families::FunctorOnce as _;
@@ -101,7 +101,7 @@ impl<T> WriteHeaderSegments<T> {
         digest: &mut WriteFCSDigest,
     ) -> io::Result<()>
     where
-        T: Zero + fmt::Display + Copy,
+        T: PartialZero + fmt::Display + Copy,
     {
         // 6+4+16+16+16 bytes
         let mut buf = String::new();
@@ -524,7 +524,7 @@ impl<T> HeaderKeywordsToWrite<T> {
         conf: &WriteHeaderAndTextConfig<'_>,
     ) -> Result<Self, WriteTEXTHeaderError>
     where
-        T: Copy + HeaderString + Into<u64> + Zero,
+        T: Copy + HeaderString + Into<u64> + PartialZero,
         u64: TryInto<T>,
         WriteTEXTHeaderError: From<<u64 as TryInto<T>>::Error>,
     {
@@ -585,7 +585,7 @@ impl<T> HeaderKeywordsToWrite<T> {
         conf: &WriteHeaderAndTextConfig<'_>,
     ) -> Result<Self, WriteTEXTHeaderError>
     where
-        T: Copy + HeaderString + Into<u64> + Zero,
+        T: Copy + HeaderString + Into<u64> + PartialZero,
         u64: TryInto<T>,
         WriteTEXTHeaderError: From<<u64 as TryInto<T>>::Error>,
     {
@@ -715,7 +715,7 @@ impl<T> HeaderKeywordsToWrite<T> {
         digest: &mut WriteFCSDigest,
     ) -> io::Result<()>
     where
-        T: Copy + Zero + fmt::Display,
+        T: Copy + PartialZero + fmt::Display,
     {
         // write HEADER
         self.header.h_write(h, version, digest)?;
@@ -745,7 +745,7 @@ impl<T> HeaderKeywordsToWrite<T> {
     fn other_segments(begin: RelativeOffset, other_lens: &[NBytes]) -> OtherSegmentLenResult<T>
     where
         u64: TryInto<T>,
-        T: Copy + Into<u64> + Zero,
+        T: Copy + Into<u64> + PartialZero,
     {
         let ret = other_lens
             .iter()
@@ -770,7 +770,7 @@ impl<T> HeaderKeywordsToWrite<T> {
         is_2_0: bool,
     ) -> Nextdata
     where
-        T0: Copy + Into<u64> + Zero,
+        T0: Copy + Into<u64> + PartialZero,
     {
         let ret = if flag.is_set() {
             let n = offsets.try_next_byte().unwrap_or(offset_begin);

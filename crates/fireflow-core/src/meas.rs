@@ -52,6 +52,7 @@ use fireflow_types::config::{
     AllowLoss, OpticalOnlyKey, OverBitmaskAction, OverRangeAction, ReadDataKeywordsConfig,
     ReadDatasetConfig,
 };
+use fireflow_types::identity::PartialOne as _;
 use fireflow_types::index::MeasIndex;
 use fireflow_types::keys::StdKey;
 use fireflow_types::keys::raw_std::{MeasKeyId, ToStd as _};

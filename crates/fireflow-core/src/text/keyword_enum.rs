@@ -11,6 +11,7 @@ use crate::text::spillover::NESpillover;
 use crate::text::timestamps::FCSDate;
 use crate::types::shortname::Shortname;
 
+use fireflow_types::identity::PartialOne as _;
 use fireflow_types::index::{BiMeasIndex, GateIndex, MeasIndex, RegionIndex};
 use fireflow_types::keys::nonstd::{DollarWrap, NonStdKey};
 use fireflow_types::keys::raw_std::RawStdKey;

@@ -11,6 +11,7 @@ use fireflow_types::config::{
     KeywordFailureFlag, OpticalOnlyKey, OpticalOnlyKeys, ProcessOpticalOnlyKeys,
     ReadDataKeywordsConfig, TemporalHasOpticalKeyError, TriErrorFlag as _,
 };
+use fireflow_types::identity::PartialOne as _;
 use fireflow_types::index::MeasIndex;
 use fireflow_types::keys::nonstd::{DollarWrap, NonStdKey};
 use fireflow_types::keys::raw_std::{

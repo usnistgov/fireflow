@@ -1,10 +1,14 @@
+use crate::identity::PartialOne;
+
 use nonempty::{ToDisplayNE, ambassador_impl_ToDisplayNE};
 
 use ambassador::Delegate;
 use derive_more::Into;
 use thiserror::Error;
 
-use std::{fmt, num::ParseFloatError, str::FromStr};
+use std::fmt;
+use std::num::ParseFloatError;
+use std::str::FromStr;
 
 #[cfg(feature = "testutil")]
 use proptest::prelude::*;
@@ -36,17 +40,12 @@ pub struct NonNegFloat(f32);
 #[delegate(ToDisplayNE<'a>, generics = "'a")]
 pub struct PositiveFloat(f32);
 
-// Manually implement methods for "one" that already exist in num_traits; the
-// problem with num_traits is that its One trait also requires Mul, which will
-// break the validation of the type (by default) and is not necessary.
-impl PositiveFloat {
-    #[must_use]
-    pub fn one() -> Self {
+impl PartialOne for PositiveFloat {
+    fn one() -> Self {
         Self::try_from(1.0).unwrap()
     }
 
-    #[must_use]
-    pub fn is_one(&self) -> bool {
+    fn is_one(&self) -> bool {
         self == &Self::one()
     }
 }

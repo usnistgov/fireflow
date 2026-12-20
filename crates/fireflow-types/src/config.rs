@@ -1,4 +1,5 @@
 use crate::byteord::ConfigByteOrd;
+use crate::identity::PartialOne as _;
 use crate::index::MeasIndex;
 use crate::keywords::Version;
 use crate::macros::{impl_config_flag, impl_str_enum};

@@ -38,6 +38,7 @@ use fireflow_types::config::{
     ConfigFlag as _, ForceLinearScale, NumericByteWidth, ProcessOptionalFailure,
     ReadDataKeywordsConfig, ReadFlatTEXTInnerConfig, TrimIntraValueWhitespace,
 };
+use fireflow_types::identity::PartialOne as _;
 use fireflow_types::impl_str_enum_kw;
 use fireflow_types::index::{
     BiMeasIndex, GateIndex, IndexFromOne, MeasIndex, RegionIndex, SubsetIndex,
@@ -154,8 +155,9 @@ impl Nextdata {
                 // read and b) beyond the end of the TEXT segment from which it
                 // was read.
                 let res = if let Some(nd) = nextdata {
-                    let n = RelativeOffset::from(u64::from(nd));
-                    if n.is_zero() {
+                    let n64 = u64::from(nd);
+                    let n = RelativeOffset::from(n64);
+                    if n64 == 0 {
                         Ok(reader.into_text_reader_no_nextdata())
                     } else if let Some(ptext_end) = primary_text.as_nonempty().map(|t| t.end())
                         // TODO this should always be some since we know that

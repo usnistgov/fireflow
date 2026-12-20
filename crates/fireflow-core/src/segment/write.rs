@@ -4,6 +4,7 @@ use super::KeyedOffsets;
 use crate::text::keyword_enum::{Keyword0FromValue as _, OffsetKeyword, SplitKeyword};
 use crate::types::ascii_uint::{UintSpacePad8, UintZeroPad20};
 
+use fireflow_types::identity::PartialZero;
 use fireflow_types::num::IntExt as _;
 use fireflow_types::offset::{NBytes, RelativeOffset};
 use fireflow_types::segment::{
@@ -13,7 +14,6 @@ use fireflow_types::segment::{
 
 use derive_more::Display;
 use derive_new::new;
-use num_traits::identities::Zero;
 
 use std::marker::PhantomData;
 
@@ -31,14 +31,13 @@ use std::marker::PhantomData;
 #[display("{begin}{end}")]
 #[new(visibility = "")]
 pub(crate) struct OffsetsToWrite<I, S, T> {
-    // TODO this needs to be validated such that begin < end and end + 1 will not overflow T
     begin: T,
     end: T,
     _id: PhantomData<I>,
     _src: PhantomData<S>,
 }
 
-impl<I, S, T: Zero> Default for OffsetsToWrite<I, S, T> {
+impl<I, S, T: PartialZero> Default for OffsetsToWrite<I, S, T> {
     fn default() -> Self {
         Self::new(T::zero(), T::zero())
     }
@@ -84,7 +83,7 @@ impl<I, S, T> OffsetsToWrite<I, S, T> {
     pub(crate) fn new_with_len(begin: RelativeOffset, length: NBytes) -> Self
     where
         u64: Into<T>,
-        T: Zero,
+        T: PartialZero,
     {
         if let Some(nz) = length.to_semigroup() {
             let fake_length = nz.0.get() - 1;
@@ -98,7 +97,7 @@ impl<I, S, T> OffsetsToWrite<I, S, T> {
     /// Return true if segment has 0 bytes
     pub(crate) fn is_empty(&self) -> bool
     where
-        T: Zero,
+        T: PartialZero,
     {
         self.begin.is_zero() && self.end.is_zero()
     }
@@ -106,7 +105,7 @@ impl<I, S, T> OffsetsToWrite<I, S, T> {
     /// Return byte after end of segment if non-empty.
     pub(crate) fn try_next_byte(&self) -> Option<RelativeOffset>
     where
-        T: Copy + Into<u64> + Zero,
+        T: Copy + Into<u64> + PartialZero,
     {
         (!self.is_empty()).then(|| {
             let next = self

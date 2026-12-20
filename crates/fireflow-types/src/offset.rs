@@ -1,8 +1,8 @@
 use crate::num::ToUsizeExt as _;
 
-use derive_more::{Add, Display, From, FromStr, Into, Sub, Sum};
+use derive_more::{Add, Display, From, FromStr, Into, Sum};
 use nonempty::NESlice;
-use num_derive::Zero;
+use num_traits::Zero;
 
 use std::io;
 use std::num::NonZeroU64;
@@ -15,21 +15,7 @@ use {fireflow_core_proc::FromInnerPyObject, pyo3::prelude::*};
 
 /// An absolute offset from the file.
 #[derive(
-    From,
-    Into,
-    Clone,
-    Copy,
-    Display,
-    Debug,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Default,
-    FromStr,
-    Zero,
-    Add,
-    Sub,
+    From, Into, Clone, Copy, Display, Debug, PartialEq, Eq, PartialOrd, Ord, Default, FromStr,
 )]
 #[from(u64, u8)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
@@ -38,21 +24,7 @@ pub struct AbsoluteOffset(pub u64);
 
 /// An offset that is relative to another absolute offset in the file.
 #[derive(
-    From,
-    Into,
-    Clone,
-    Copy,
-    Display,
-    Debug,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Default,
-    FromStr,
-    Zero,
-    Add,
-    Sub,
+    From, Into, Clone, Copy, Display, Debug, PartialEq, Eq, PartialOrd, Ord, Default, FromStr,
 )]
 #[from(u64, u8)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
@@ -73,9 +45,7 @@ pub struct RelativeOffset(pub u64);
     Ord,
     Default,
     FromStr,
-    Zero,
     Add,
-    Sub,
     Sum,
 )]
 #[from(u64, u8)]
@@ -296,5 +266,15 @@ impl NonZeroNBytes {
             Some(x) => Some(Self(x)),
             None => None,
         }
+    }
+}
+
+impl Zero for NBytes {
+    fn zero() -> Self {
+        Self(0)
+    }
+
+    fn is_zero(&self) -> bool {
+        self.0.is_zero()
     }
 }

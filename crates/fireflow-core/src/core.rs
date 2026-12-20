@@ -127,6 +127,7 @@ use fireflow_types::config::{
     TriErrorFlag as _, WriteDatasetInnerConfig, WriteMultiConfig, WriteTEXTInnerConfig,
 };
 use fireflow_types::datepattern::DatePattern;
+use fireflow_types::identity::PartialZero;
 use fireflow_types::index::MeasIndex;
 use fireflow_types::keys::{PseudoStdKey, StdKey};
 use fireflow_types::keywords::{
@@ -149,7 +150,6 @@ use derive_more::{AsMut, AsRef, Display, From};
 use derive_new::new;
 use hashbrown::{HashMap, hash_map::Entry};
 use itertools::Itertools as _;
-use num_traits::identities::Zero;
 use thiserror::Error;
 
 use std::borrow::Cow;
@@ -4222,7 +4222,7 @@ where
     ) -> Result<Nextdata, ImpureError<WriteCoreTEXTError>>
     where
         L: LayoutKeywords + LayoutOptMeasKeywords,
-        T: Copy + Zero + fmt::Display + HeaderString + Into<u64>,
+        T: Copy + PartialZero + fmt::Display + HeaderString + Into<u64>,
         u64: TryInto<T>,
         WriteTEXTHeaderError: From<<u64 as TryInto<T>>::Error>,
     {
@@ -4252,7 +4252,7 @@ where
     ) -> Result<Nextdata, ImpureError<WriteTEXTHeaderError>>
     where
         L: LayoutKeywords + LayoutOptMeasKeywords,
-        T: Copy + Zero + fmt::Display + HeaderString + Into<u64>,
+        T: Copy + PartialZero + fmt::Display + HeaderString + Into<u64>,
         u64: TryInto<T>,
         WriteTEXTHeaderError: From<<u64 as TryInto<T>>::Error>,
     {
@@ -5506,7 +5506,7 @@ where
     ) -> Result<HeaderKeywordsToWrite<T>, WriteTEXTHeaderError>
     where
         L: LayoutKeywords + LayoutOptMeasKeywords,
-        T: Copy + Zero + HeaderString + Into<u64>,
+        T: Copy + PartialZero + HeaderString + Into<u64>,
         u64: TryInto<T>,
         WriteTEXTHeaderError: From<<u64 as TryInto<T>>::Error>,
     {

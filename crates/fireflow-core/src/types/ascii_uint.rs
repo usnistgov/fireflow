@@ -2,11 +2,10 @@
 
 use crate::header::MAX_HEADER_OFFSET;
 
+use fireflow_types::identity::PartialZero;
 use nonempty::{PaddedU64, ToDisplayNE};
 
-use derive_more::{Add, Display, From, FromStr, Into, Mul, Sub};
-use num_derive::{One, Zero};
-use num_traits::ops::checked::CheckedSub;
+use derive_more::{Display, From, FromStr, Into};
 use std::num::{NonZeroU64, ParseIntError, TryFromIntError};
 use std::str;
 use thiserror::Error;
@@ -27,29 +26,22 @@ use {
 ///
 /// This is used for the offsets in TEXT which must be formatted in a fixed
 /// width.
-#[derive(
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    FromStr,
-    Into,
-    From,
-    Add,
-    Sub,
-    Mul,
-    Zero,
-    One,
-    Debug,
-)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, FromStr, Into, From, Debug)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(feature = "python", derive(IntoPyObject, FromInnerPyObject))]
 #[into(u64, i128)]
-#[mul(forward)]
 #[from(u64, NonZeroU64)]
 pub struct UintZeroPad20(pub u64);
+
+impl PartialZero for UintZeroPad20 {
+    fn zero() -> Self {
+        Self(0)
+    }
+
+    fn is_zero(&self) -> bool {
+        self.0 == 0
+    }
+}
 
 impl ToDisplayNE<'_> for UintZeroPad20 {
     type NE = PaddedU64<20, '0'>;
@@ -65,12 +57,6 @@ impl TryFrom<i128> for UintZeroPad20 {
     }
 }
 
-impl CheckedSub for UintZeroPad20 {
-    fn checked_sub(&self, v: &Self) -> Option<Self> {
-        self.0.checked_sub(v.0).map(Self)
-    }
-}
-
 /// An unsigned int which may only be 20 digits.
 ///
 /// This will always be formatted as a right-aligned space-padded integer 20
@@ -79,42 +65,28 @@ impl CheckedSub for UintZeroPad20 {
 ///
 /// This is used for the OTHER offsets in HEADER which can be up to 20 chars
 /// wide.
-#[derive(
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    FromStr,
-    Into,
-    From,
-    Add,
-    Sub,
-    Mul,
-    Zero,
-    One,
-    Debug,
-    Display,
-)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, FromStr, Into, From, Debug, Display)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(feature = "python", derive(FromInnerPyObject))]
 #[into(u64, i128)]
-#[mul(forward)]
 #[from(NonZeroU64, UintSpacePad8, u64)]
 #[display("{_0:>20}")]
 pub struct UintSpacePad20(pub u64);
+
+impl PartialZero for UintSpacePad20 {
+    fn zero() -> Self {
+        Self(0)
+    }
+
+    fn is_zero(&self) -> bool {
+        self.0 == 0
+    }
+}
 
 impl TryFrom<i128> for UintSpacePad20 {
     type Error = TryFromIntError;
     fn try_from(value: i128) -> Result<Self, Self::Error> {
         value.try_into().map(Self)
-    }
-}
-
-impl CheckedSub for UintSpacePad20 {
-    fn checked_sub(&self, v: &Self) -> Option<Self> {
-        self.0.checked_sub(v.0).map(Self)
     }
 }
 
@@ -138,34 +110,21 @@ impl HeaderString for UintSpacePad20 {
 ///
 /// This is used as-is for HEADER offsets, and used in a wrapper for $NEXTDATA,
 /// both of which have this constraint.
-#[derive(
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Into,
-    From,
-    Add,
-    Mul,
-    Sub,
-    Zero,
-    One,
-    Debug,
-    Display,
-)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Into, From, Debug, Display, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(feature = "python", derive(FromInnerPyObject))]
 #[into(u32, u64, i128)]
 #[from(u8, u16)] // ASSUME these will never fail
-#[mul(forward)]
 #[display("{_0:>8}")]
 pub struct UintSpacePad8(u32);
 
-impl CheckedSub for UintSpacePad8 {
-    fn checked_sub(&self, v: &Self) -> Option<Self> {
-        self.0.checked_sub(v.0).map(Self)
+impl PartialZero for UintSpacePad8 {
+    fn zero() -> Self {
+        Self(0)
+    }
+
+    fn is_zero(&self) -> bool {
+        self.0 == 0
     }
 }
 

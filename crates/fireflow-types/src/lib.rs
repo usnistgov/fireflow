@@ -2,6 +2,7 @@ pub mod args;
 pub mod byteord;
 pub mod config;
 pub mod datepattern;
+pub mod identity;
 pub mod index;
 pub mod keys;
 pub mod keystring_pairs;

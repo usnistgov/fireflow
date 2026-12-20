@@ -4083,7 +4083,7 @@ class TestApiFunctions:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "nonempty_dataset.fcs"
-        dataset2_3_2.write_text(p)
+        dataset2_3_2.write_text(p, allow_non_std_time_name=True)
         conf = pfp.PyreflowReadHeaderConfig()
         _ = pf.api.fcs_read_header(p, **conf.model_dump(), dataset_offset=0)
 
@@ -4094,7 +4094,7 @@ class TestApiFunctions:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "nonempty_dataset.fcs"
-        dataset2_3_2.write_text(p)
+        dataset2_3_2.write_text(p, allow_non_std_time_name=True)
         _ = pfp.PyreflowReadHeaderConfig().read_header(p)
 
     @pytest.mark.parametrize("mmap", [False, True])
@@ -4108,7 +4108,7 @@ class TestApiFunctions:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "nonempty_dataset.fcs"
-        dataset2_3_2.write_text(p)
+        dataset2_3_2.write_text(p, allow_non_std_time_name=True)
         conf = pfp.PyreflowReadFlatTEXTConfig()
         _ = pf.api.fcs_read_flat_text(
             p, **conf.model_dump(), dataset_offset=0, mmap=mmap
@@ -4126,7 +4126,7 @@ class TestApiFunctions:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "nonempty_dataset.fcs"
-        dataset2_3_2.write_text(p)
+        dataset2_3_2.write_text(p, allow_non_std_time_name=True)
         conf = pfp.PyreflowReadFlatTEXTConfig()
         _ = conf.read_flat_text(p, mmap=mmap)
         _ = conf.read_flat_texts(p, mmap=mmap)
@@ -4139,7 +4139,7 @@ class TestApiFunctions:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "nonempty_dataset.fcs"
-        dataset2_3_2.write_text(p)
+        dataset2_3_2.write_text(p, allow_non_std_time_name=True)
         conf = pfp.PyreflowReadStdTEXTConfig()
         with pytest.RaisesGroup(pf.RelationalError):
             _ = pf.api.fcs_read_std_text(
@@ -4156,7 +4156,7 @@ class TestApiFunctions:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "nonempty_dataset.fcs"
-        dataset2_3_2.write_text(p)
+        dataset2_3_2.write_text(p, allow_non_std_time_name=True)
         conf = pfp.PyreflowReadStdTEXTConfig()
         with pytest.RaisesGroup(pf.RelationalError):
             _ = conf.read_std_text(p, mmap=mmap)
@@ -4171,7 +4171,7 @@ class TestApiFunctions:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "nonempty_dataset.fcs"
-        dataset2_3_2.write_text(p)
+        dataset2_3_2.write_text(p, allow_non_std_time_name=True)
         conf = pfp.PyreflowReadFlatDatasetConfig()
         _ = pf.api.fcs_read_flat_dataset(
             p, **conf.model_dump(), dataset_offset=0, mmap=mmap
@@ -4186,7 +4186,7 @@ class TestApiFunctions:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "nonempty_dataset.fcs"
-        dataset2_3_2.write_text(p)
+        dataset2_3_2.write_text(p, allow_non_std_time_name=True)
         conf = pfp.PyreflowReadFlatDatasetConfig()
         _ = conf.read_flat_dataset(p, mmap=mmap)
         _ = conf.read_flat_datasets(p, mmap=mmap)
@@ -4199,7 +4199,7 @@ class TestApiFunctions:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "nonempty_dataset.fcs"
-        dataset2_3_2.write_text(p)
+        dataset2_3_2.write_text(p, allow_non_std_time_name=True)
         conf = pfp.PyreflowReadStdDatasetConfig()
         with pytest.RaisesGroup(pf.RelationalError):
             _ = pf.api.fcs_read_std_dataset(
@@ -4216,7 +4216,7 @@ class TestApiFunctions:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "nonempty_dataset.fcs"
-        dataset2_3_2.write_text(p)
+        dataset2_3_2.write_text(p, allow_non_std_time_name=True)
         conf = pfp.PyreflowReadStdDatasetConfig()
         with pytest.RaisesGroup(pf.RelationalError):
             _ = conf.read_std_dataset(p, mmap=mmap)
@@ -4231,7 +4231,7 @@ class TestApiFunctions:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "nonempty_dataset.fcs"
-        dataset2_3_2.write_text(p)
+        dataset2_3_2.write_text(p, allow_non_std_time_name=True)
         _ = pf.api.fcs_read_header(p, other_width=8)
         _ = pf.api.fcs_read_header(p, other_width=20)
         with pytest.raises(pf.ConfigError):
@@ -4250,7 +4250,7 @@ class TestApiFunctions:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "nonempty_dataset.fcs"
-        dataset2_3_2.write_text(p)
+        dataset2_3_2.write_text(p, allow_non_std_time_name=True)
         _ = pf.api.fcs_read_flat_dataset(p, ignore_standard_keys=["$INST"])
         _ = pf.api.fcs_read_flat_dataset(p, ignore_standard_keys=["/$P[1-10]N/"])
         with pytest.raises(pf.ParseKeyError):
@@ -4271,7 +4271,7 @@ class TestApiFunctions:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "nonempty_dataset.fcs"
-        dataset2_3_2.write_text(p)
+        dataset2_3_2.write_text(p, allow_non_std_time_name=True)
         _ = pf.api.fcs_read_flat_dataset(p, rename_standard_keys={"$EXP": "$INST"})
         _ = pf.api.fcs_read_flat_dataset(p, rename_standard_keys={"$EXP": "$INST"})
         with pytest.raises(pf.ParseKeyError):
@@ -4293,7 +4293,7 @@ class TestApiFunctions:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "nonempty_dataset.fcs"
-        dataset2_3_2.write_text(p)
+        dataset2_3_2.write_text(p, allow_non_std_time_name=True)
         _ = pf.api.fcs_read_flat_dataset(
             p, replace_standard_key_values={"$INST": "666"}
         )
@@ -4320,7 +4320,7 @@ class TestApiFunctions:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "nonempty_dataset.fcs"
-        dataset2_3_2.write_text(p)
+        dataset2_3_2.write_text(p, allow_non_std_time_name=True)
         _ = pf.api.fcs_read_flat_dataset(p, append_standard_keywords={"$EXP": "42"})
         with pytest.raises(ValueError):
             _ = pf.api.fcs_read_flat_dataset(p, append_standard_keywords={"$EXP": ""})
@@ -4348,7 +4348,7 @@ class TestApiFunctions:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "nonempty_dataset.fcs"
-        dataset2_3_2.write_text(p)
+        dataset2_3_2.write_text(p, allow_non_std_time_name=True)
         _ = pf.api.fcs_read_flat_dataset(
             p, substitute_standard_key_values={"$CELLS": ("T cells", "Tea Sells", True)}
         )
@@ -7600,7 +7600,7 @@ class TestReadWrite:
             "((NOT R1) AND R2)",
         )
         core.applied_gates = test
-        core.write_text(p)
+        core.write_text(p, allow_non_std_time_name=True)
         nu_core, un_core = pf.api.fcs_read_std_text(p, mmap=mmap, time_meas_pattern="")
         assert nu_core.applied_gates == test
 
@@ -7640,7 +7640,7 @@ class TestReadWrite:
             "((NOT R1) AND R2)",
         )
         core.applied_gates = test
-        core.write_text(p)
+        core.write_text(p, allow_non_std_time_name=True)
         nu_core, un_core = pf.api.fcs_read_std_text(
             p, mmap=mmap, time_meas_pattern=LINK_NAME2
         )
@@ -7669,7 +7669,7 @@ class TestReadWrite:
         )
         test: pt.AppliedGates3_2 = ({0: ur, 1: br}, "((NOT R1) AND R2)")
         core.applied_gates = test
-        core.write_text(p)
+        core.write_text(p, allow_non_std_time_name=True)
         nu_core, un_core = pf.api.fcs_read_std_text(
             p, mmap=mmap, time_meas_pattern=LINK_NAME2
         )
@@ -7702,7 +7702,7 @@ class TestReadWrite:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "text1.fcs"
-        core.write_text(p)
+        core.write_text(p, allow_non_std_time_name=True)
         nu_core, un_core = pf.api.fcs_read_std_text(p, time_meas_pattern="", mmap=mmap)
         self._assert_uncore_text_empty(un_core)
         assert core == nu_core
@@ -7719,7 +7719,7 @@ class TestReadWrite:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "text2.fcs"
-        core.write_text(p)
+        core.write_text(p, allow_non_std_time_name=True)
         nu_core, un_core = pf.api.fcs_read_std_text(
             p, time_meas_pattern=LINK_NAME2, mmap=mmap
         )
@@ -7755,7 +7755,7 @@ class TestReadWrite:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "dataset1.fcs"
-        core.write_dataset(p)
+        core.write_dataset(p, allow_non_std_time_name=True)
         nu_core, un_core = pf.api.fcs_read_std_dataset(
             p,
             time_meas_pattern="",
@@ -7777,7 +7777,7 @@ class TestReadWrite:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "dataset2.fcs"
-        core.write_dataset(p)
+        core.write_dataset(p, allow_non_std_time_name=True)
         nu_core, un_core = pf.api.fcs_read_std_dataset(
             p,
             time_meas_pattern=LINK_NAME2,
@@ -7834,7 +7834,7 @@ class TestReadWrite:
         core2 = deepcopy(core0)
         core1.sys = "Windows i^2"
         core2.sys = "Windows 9"
-        type(core0).write_texts(p, [core0, core1, core2])  # type: ignore
+        type(core0).write_texts(p, [core0, core1, core2], allow_non_std_time_name=True)  # type: ignore
         datasets = pf.api.fcs_read_std_texts(p, time_meas_pattern=LINK_NAME2, mmap=mmap)
         assert len(datasets) == 3
         nu_core0, un_core0 = datasets[0]
@@ -7863,7 +7863,9 @@ class TestReadWrite:
         core2 = deepcopy(core0)
         core1.sys = "Windows i^2"
         core2.sys = "Windows 9"
-        pf.api.fcs_write_datasets(p, [core0, core1, core2])  # type: ignore
+        pf.api.fcs_write_datasets(
+            p, [core0, core1, core2], allow_non_std_time_name=True
+        )  # type: ignore
         datasets = pf.api.fcs_read_std_datasets(
             p, time_meas_pattern=LINK_NAME2, mmap=mmap
         )
@@ -7893,7 +7895,9 @@ class TestReadWrite:
         core2 = deepcopy(core0)
         core1.sys = "Windows i^2"
         core2.sys = "Windows 9"
-        pf.api.fcs_write_datasets(p, [core0, core1, core2])  # type: ignore
+        pf.api.fcs_write_datasets(
+            p, [core0, core1, core2], allow_non_std_time_name=True
+        )  # type: ignore
         conf = pfp.PyreflowReadFlatDatasetConfig()
         smry = conf.summarize(p, mmap=mmap)
         assert len(smry) == 3
@@ -7910,7 +7914,9 @@ class TestReadWrite:
         core1 = deepcopy(core0)
         core2 = deepcopy(core0)
         version = core0.version
-        pf.api.fcs_write_datasets(p, [core0, core1, core2])  # type: ignore
+        pf.api.fcs_write_datasets(
+            p, [core0, core1, core2], allow_non_std_time_name=True
+        )  # type: ignore
         offsets = pf.api.fcs_scan_dataset_boundaries(p, mmap)
         if version == "FCS2.0":
             dataset_len = 258
@@ -7950,9 +7956,9 @@ class TestReadWrite:
         d.mkdir(exist_ok=True)
         p0 = d / "dataset_ascii_wrong.fcs"
         p1 = d / "dataset_ascii_right.fcs"
-        core.write_dataset(p0)
+        core.write_dataset(p0, allow_non_std_time_name=True)
         core.data_schema = data_schema
-        core.write_dataset(p1)
+        core.write_dataset(p1, allow_non_std_time_name=True)
         new_core0, _ = pf.api.fcs_read_std_dataset(
             p0, time_meas_pattern=LINK_NAME2, mmap=mmap
         )
@@ -7991,9 +7997,9 @@ class TestReadWrite:
         d.mkdir(exist_ok=True)
         p0 = d / "dataset_mixed_wrong.fcs"
         p1 = d / "dataset_mixed_right.fcs"
-        core.write_dataset(p0)
+        core.write_dataset(p0, allow_non_std_time_name=True)
         core.data_schema = pf.OrderedUintDataSchema([1023, 1023], byteord=byteord)
-        core.write_dataset(p1)
+        core.write_dataset(p1, allow_non_std_time_name=True)
         new_core0, _ = pf.api.fcs_read_std_dataset(
             p0, time_meas_pattern=LINK_NAME2, mmap=mmap
         )
@@ -8020,7 +8026,7 @@ class TestReadWrite:
         k = "info_dump"
         v = "I am a puppet." * 7500000
         core.nonstandard_keywords = {k: v}
-        core.write_dataset(p)
+        core.write_dataset(p, allow_non_std_time_name=True)
         nu_core, un_core = pf.api.fcs_read_std_dataset(
             p,
             time_meas_pattern=LINK_NAME2,

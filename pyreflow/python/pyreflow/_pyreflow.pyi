@@ -229,6 +229,7 @@ class CoreTEXT2_0:
         big_other: bool = False,
         compute_crc: bool = False,
         override_fil: bool = False,
+        allow_non_std_time_name: bool = False,
     ) -> int | None: ...
     def write_text(
         self,
@@ -237,6 +238,7 @@ class CoreTEXT2_0:
         big_other: bool = False,
         compute_crc: bool = False,
         override_fil: bool = False,
+        allow_non_std_time_name: bool = False,
         appendable: bool = False,
         append: bool = False,
     ) -> int: ...
@@ -488,6 +490,7 @@ class CoreTEXT3_0:
         big_other: bool = False,
         compute_crc: bool = False,
         override_fil: bool = False,
+        allow_non_std_time_name: bool = False,
     ) -> int | None: ...
     def write_text(
         self,
@@ -496,6 +499,7 @@ class CoreTEXT3_0:
         big_other: bool = False,
         compute_crc: bool = False,
         override_fil: bool = False,
+        allow_non_std_time_name: bool = False,
         appendable: bool = False,
         append: bool = False,
     ) -> int: ...
@@ -771,6 +775,7 @@ class CoreTEXT3_1:
         big_other: bool = False,
         compute_crc: bool = False,
         override_fil: bool = False,
+        allow_non_std_time_name: bool = False,
     ) -> int | None: ...
     def write_text(
         self,
@@ -779,6 +784,7 @@ class CoreTEXT3_1:
         big_other: bool = False,
         compute_crc: bool = False,
         override_fil: bool = False,
+        allow_non_std_time_name: bool = False,
         appendable: bool = False,
         append: bool = False,
     ) -> int: ...
@@ -1074,6 +1080,7 @@ class CoreTEXT3_2:
         big_other: bool = False,
         compute_crc: bool = False,
         override_fil: bool = False,
+        allow_non_std_time_name: bool = False,
     ) -> int | None: ...
     def write_text(
         self,
@@ -1082,6 +1089,7 @@ class CoreTEXT3_2:
         big_other: bool = False,
         compute_crc: bool = False,
         override_fil: bool = False,
+        allow_non_std_time_name: bool = False,
         appendable: bool = False,
         append: bool = False,
     ) -> int: ...
@@ -1351,6 +1359,7 @@ class CoreDataset2_0:
         big_other: bool = False,
         compute_crc: bool = False,
         override_fil: bool = False,
+        allow_non_std_time_name: bool = False,
         appendable: bool = False,
         append: bool = False,
     ) -> int: ...
@@ -1361,6 +1370,7 @@ class CoreDataset2_0:
         big_other: bool = False,
         compute_crc: bool = False,
         override_fil: bool = False,
+        allow_non_std_time_name: bool = False,
         allow_over_bitmask: pft.TriFlag = "false",
         disallow_over_range: pft.TriFlag = "false",
         row_buffer_size: int = 28000,
@@ -1665,6 +1675,7 @@ class CoreDataset3_0:
         big_other: bool = False,
         compute_crc: bool = False,
         override_fil: bool = False,
+        allow_non_std_time_name: bool = False,
         appendable: bool = False,
         append: bool = False,
     ) -> int: ...
@@ -1675,6 +1686,7 @@ class CoreDataset3_0:
         big_other: bool = False,
         compute_crc: bool = False,
         override_fil: bool = False,
+        allow_non_std_time_name: bool = False,
         allow_over_bitmask: pft.TriFlag = "false",
         disallow_over_range: pft.TriFlag = "false",
         row_buffer_size: int = 28000,
@@ -2002,6 +2014,7 @@ class CoreDataset3_1:
         big_other: bool = False,
         compute_crc: bool = False,
         override_fil: bool = False,
+        allow_non_std_time_name: bool = False,
         appendable: bool = False,
         append: bool = False,
     ) -> int: ...
@@ -2012,6 +2025,7 @@ class CoreDataset3_1:
         big_other: bool = False,
         compute_crc: bool = False,
         override_fil: bool = False,
+        allow_non_std_time_name: bool = False,
         allow_over_bitmask: pft.TriFlag = "false",
         disallow_over_range: pft.TriFlag = "false",
         row_buffer_size: int = 28000,
@@ -2363,6 +2377,7 @@ class CoreDataset3_2:
         big_other: bool = False,
         compute_crc: bool = False,
         override_fil: bool = False,
+        allow_non_std_time_name: bool = False,
         appendable: bool = False,
         append: bool = False,
     ) -> int: ...
@@ -2373,6 +2388,7 @@ class CoreDataset3_2:
         big_other: bool = False,
         compute_crc: bool = False,
         override_fil: bool = False,
+        allow_non_std_time_name: bool = False,
         allow_over_bitmask: pft.TriFlag = "false",
         disallow_over_range: pft.TriFlag = "false",
         row_buffer_size: int = 28000,
@@ -3511,6 +3527,7 @@ def fcs_write_datasets(
     big_other: bool = False,
     compute_crc: bool = False,
     override_fil: bool = False,
+    allow_non_std_time_name: bool = False,
     allow_over_bitmask: pft.TriFlag = "false",
     disallow_over_range: pft.TriFlag = "false",
     row_buffer_size: int = 28000,

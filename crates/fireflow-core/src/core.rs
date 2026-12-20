@@ -120,11 +120,11 @@ use crate::types::shortname::Shortname;
 use crate::types::string_or_bytes::StringOrBytes;
 
 use fireflow_types::config::{
-    AllowLoss, AppendFlag, AppendableFlag, ComputeWriteCRC, ConfigFlag as _, IncludeReqOrOpt,
-    IncludeRootOrMeas, OverBitmaskAction, OverRangeAction, OverlapCorrectionLimit,
+    AllowLoss, AllowNonStdTimeName, AppendFlag, AppendableFlag, ComputeWriteCRC, ConfigFlag as _,
+    IncludeReqOrOpt, IncludeRootOrMeas, OverBitmaskAction, OverRangeAction, OverlapCorrectionLimit,
     ProcessOptionalFailure, ReadDataKeywordsConfig, ReadDatasetConfig, ReadFlatTEXTInnerConfig,
-    ReadOffsetConfig, ReadSharedConfig, TemporalHasOpticalKeyError, TriErrorFlag as _,
-    WriteDatasetInnerConfig, WriteMultiConfig, WriteTEXTInnerConfig,
+    ReadOffsetConfig, ReadSharedConfig, TIME_MEAS_NAME_STD, TemporalHasOpticalKeyError,
+    TriErrorFlag as _, WriteDatasetInnerConfig, WriteMultiConfig, WriteTEXTInnerConfig,
 };
 use fireflow_types::datepattern::DatePattern;
 use fireflow_types::index::MeasIndex;
@@ -1249,13 +1249,22 @@ pub enum ConvertWarning {
 type MetarootConvertResult<M> =
     WarningsAndErrorsResult<M, (), MetarootConvertWarning, MetarootConvertError>;
 
+/// Error when writing [`CoreTEXT`] to file
+#[derive(From, Display, Debug, Error, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
+pub enum WriteCoreTEXTError {
+    Inner(WriteTEXTHeaderError),
+    NonStdTimeName(WriteNonStdTimeNameError),
+}
+
 /// Error when writing [`CoreDataset`] to file
 #[derive(From, Display, Debug, Error, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
-pub enum StdWriterError {
+pub enum WriteCoreDatasetError {
     Layout(NewDataSchemaError),
     Check(EventOverRangeError),
     HeaderText(WriteTEXTHeaderError),
+    NonStdTimeName(WriteNonStdTimeNameError),
 }
 
 /// Link error when setting new measurements
@@ -1792,6 +1801,37 @@ def_summary!(
 
 type SetOpticalError = SetElementsError<ErrorGroup<MeasMismatchError, SetOpticalSummary>>;
 
+/// Error when temporal type is assigned to optical measurement and vice versa.
+#[derive(Debug, Error, new, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(feature = "python", pyerr(py::RelationalError))]
+pub struct MeasMismatchError {
+    key_is_optical: KeyIsOptical,
+    index: MeasIndex,
+}
+
+// TODO this error is confusing for any temporal type which is not unit
+impl fmt::Display for MeasMismatchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
+        let k = self.index;
+        if self.key_is_optical.0 {
+            write!(f, "optical index {k} must not be assigned temporal type")
+        } else {
+            write!(f, "temporal index {k} must be assigned empty tuple")
+        }
+    }
+}
+
+/// Error when writing a file with non-standard time name.
+#[derive(Debug, Error, new, PartialEq, Clone)]
+#[error(
+    "could not write file with time measurement named '{0}', \
+     must be named '{TIME_MEAS_NAME_STD}'"
+)]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(feature = "python", pyerr(py::RelationalError))]
+pub struct WriteNonStdTimeNameError(Shortname);
+
 def_summary!(
     pub SetOpticalSummary,
     "attempted to assign incompatible optical measurement values"
@@ -1813,27 +1853,6 @@ def_summary!(
     pub SetTemporalByIndexSummary,
     "could not assign temporal measurement at index"
 );
-
-/// Error when temporal type is assigned to optical measurement and vice versa.
-#[derive(Debug, Error, new, PartialEq, Clone)]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
-#[cfg_attr(feature = "python", pyerr(py::RelationalError))]
-pub struct MeasMismatchError {
-    key_is_optical: KeyIsOptical,
-    index: MeasIndex,
-}
-
-// TODO this error is confusing for any temporal type which is not unit
-impl fmt::Display for MeasMismatchError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
-        let k = self.index;
-        if self.key_is_optical.0 {
-            write!(f, "optical index {k} must not be assigned temporal type")
-        } else {
-            write!(f, "temporal index {k} must be assigned empty tuple")
-        }
-    }
-}
 
 #[cfg(feature = "python")]
 def_summary!(pub NewCoreTEXTSummary, "could not make new CoreTEXT");
@@ -4122,7 +4141,7 @@ where
         path: &PathBuf,
         cores: &[Self],
         conf: &WriteTEXTInnerConfig,
-    ) -> Result<Option<Nextdata>, ImpureError<WriteTEXTHeaderError>>
+    ) -> Result<Option<Nextdata>, ImpureError<WriteCoreTEXTError>>
     where
         L: LayoutKeywords + LayoutOptMeasKeywords,
     {
@@ -4155,7 +4174,7 @@ where
         &self,
         path: &PathBuf,
         conf: &WriteMultiTEXTConfig,
-    ) -> Result<Nextdata, ImpureError<WriteTEXTHeaderError>>
+    ) -> Result<Nextdata, ImpureError<WriteCoreTEXTError>>
     where
         L: LayoutKeywords + LayoutOptMeasKeywords,
     {
@@ -4178,16 +4197,17 @@ where
         conf: &WriteTEXTInnerConfig,
         has_nextdata: AppendableFlag,
         fil: Option<NEString>,
-    ) -> Result<Nextdata, ImpureError<WriteTEXTHeaderError>>
+    ) -> Result<Nextdata, ImpureError<WriteCoreTEXTError>>
     where
         L: LayoutKeywords + LayoutOptMeasKeywords,
     {
         let d = conf.delim;
         let c = conf.compute_crc;
+        let t = conf.allow_non_std_time_name;
         if conf.big_other.is_set() {
-            self.h_write_text_inner1::<_, UintSpacePad20>(h, d, has_nextdata, c, fil)
+            self.h_write_text_inner1::<_, UintSpacePad20>(h, d, has_nextdata, c, fil, t)
         } else {
-            self.h_write_text_inner1::<_, UintSpacePad8>(h, d, has_nextdata, c, fil)
+            self.h_write_text_inner1::<_, UintSpacePad8>(h, d, has_nextdata, c, fil, t)
         }
     }
 
@@ -4198,7 +4218,8 @@ where
         has_nextdata: AppendableFlag,
         compute_crc: ComputeWriteCRC,
         fil: Option<NEString>,
-    ) -> Result<Nextdata, ImpureError<WriteTEXTHeaderError>>
+        allow_non_std_time_name: AllowNonStdTimeName,
+    ) -> Result<Nextdata, ImpureError<WriteCoreTEXTError>>
     where
         L: LayoutKeywords + LayoutOptMeasKeywords,
         T: Copy + Zero + fmt::Display + HeaderString + Into<u64>,
@@ -4207,7 +4228,18 @@ where
     {
         let conf = WriteHeaderAndTextConfig::new_nodata(delim, has_nextdata, fil);
         let mut digest = WriteFCSDigest::new(compute_crc, V::as_version());
-        let nextdata = self.h_write_text_inner::<_, T>(h, &conf, &mut digest)?;
+        let nextdata = self
+            .h_write_text_inner::<_, T>(h, &conf, &mut digest)
+            .map_err(|e| e.fmap_once(WriteCoreTEXTError::from))?;
+
+        // Don't write file if time measurement is misnamed unless we allow it.
+        if let Some(time_name) = self.non_std_temporal_name()
+            && !allow_non_std_time_name.is_set()
+        {
+            let e = WriteNonStdTimeNameError(time_name.to_owned());
+            return Err(ImpureError::Pure(e.into()));
+        }
+
         digest.write_final(h)?;
         Ok(nextdata)
     }
@@ -5949,6 +5981,16 @@ where
         let diag = MeasurementDiagnostics::new(scale_fixes, trimmed, tmp_opt_pairs, timestep_added);
         LogResult::new_from_err_iter(errors, (meas, diag), ()).set_commutative_warnings(warnings)
     }
+
+    fn non_std_temporal_name(&self) -> Option<&Shortname> {
+        if let Some(n) = self.temporal().map(|t| t.key)
+            && n.as_str() != TIME_MEAS_NAME_STD
+        {
+            Some(n)
+        } else {
+            None
+        }
+    }
 }
 
 impl<V: VersionSet> VersionedCoreTEXT<V> {
@@ -6549,8 +6591,12 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         &self,
         path: &PathBuf,
         conf: &WriteMultiDatasetConfig,
-    ) -> WarningsAndIOGroupResult<Nextdata, EventOverRangeError, StdWriterError, WriteDatasetSummary>
-    {
+    ) -> WarningsAndIOGroupResult<
+        Nextdata,
+        EventOverRangeError,
+        WriteCoreDatasetError,
+        WriteDatasetSummary,
+    > {
         let opts = conf.multi.append.file_options();
         let f = io_to_log!(opts.open(path));
         let mut h = BufWriter::new(f);
@@ -6571,8 +6617,12 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         conf: &WriteDatasetInnerConfig,
         has_nextdata: AppendableFlag,
         fil: Option<NEString>,
-    ) -> WarningsAndIOGroupResult<Nextdata, EventOverRangeError, StdWriterError, WriteDatasetSummary>
-    {
+    ) -> WarningsAndIOGroupResult<
+        Nextdata,
+        EventOverRangeError,
+        WriteCoreDatasetError,
+        WriteDatasetSummary,
+    > {
         let df = self.meas.data();
         let delim = conf.text.delim;
         let tot = Tot(df.nrows());
@@ -6580,8 +6630,16 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         let other_segs = &self.others.0[..];
         let mut digest = WriteFCSDigest::new(conf.text.compute_crc, V::as_version());
 
+        // Don't write file if time measurement is misnamed unless we allow it.
+        if let Some(time_name) = self.non_std_temporal_name()
+            && !conf.text.allow_non_std_time_name.is_set()
+        {
+            let e = WriteNonStdTimeNameError(time_name.to_owned());
+            return LogResult::new_err(IOErrorGroup::new_pure_one(e.into())).deanonymize();
+        }
+
         df.check_ranges(conf.allow_over_bitmask, conf.disallow_over_range)
-            .map_errors(StdWriterError::from)
+            .map_errors(WriteCoreDatasetError::from)
             .group()
             .map_error(IOErrorGroup::Pure)
             // write HEADER+TEXT+OTHER(s) first
@@ -6601,7 +6659,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
                 } else {
                     self.h_write_text_inner::<_, UintSpacePad8>(h, &ht_conf, &mut digest)
                 };
-                res.map_err(|e| e.fmap_once(StdWriterError::from))
+                res.map_err(|e| e.fmap_once(WriteCoreDatasetError::from))
                     .map_err(IOErrorGroup::from)
                     .into_log()
             })
@@ -7148,8 +7206,12 @@ impl AnyCoreDataset {
         &self,
         path: &PathBuf,
         conf: &WriteMultiDatasetConfig,
-    ) -> WarningsAndIOGroupResult<Nextdata, EventOverRangeError, StdWriterError, WriteDatasetSummary>
-    {
+    ) -> WarningsAndIOGroupResult<
+        Nextdata,
+        EventOverRangeError,
+        WriteCoreDatasetError,
+        WriteDatasetSummary,
+    > {
         match_many_to_one!(self, Self, [FCS2_0, FCS3_0, FCS3_1, FCS3_2], x, {
             x.write_dataset(path, conf)
         })

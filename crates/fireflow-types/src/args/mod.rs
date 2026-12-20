@@ -186,6 +186,7 @@ macro_rules! make_args {
         pub const BIG_OTHER: &str = write_text_arg!(big_other);
         pub const W_COMPUTE_CRC: &str = write_text_arg!(compute_crc);
         pub const OVERRIDE_FIL: &str = write_text_arg!(override_fil);
+        pub const ALLOW_NON_STD_TIME_NAME: &str = write_text_arg!(allow_non_std_time_name);
 
         // write dataset inner args
 

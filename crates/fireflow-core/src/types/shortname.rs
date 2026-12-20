@@ -83,6 +83,10 @@ impl Shortname {
     pub(crate) fn from_opt(opt: Option<&Self>, i: MeasIndex) -> Cow<'_, Self> {
         opt.map_or_else(|| Cow::Owned(Self::prefixed_from_index(i)), Cow::Borrowed)
     }
+
+    pub(crate) fn as_str(&self) -> &str {
+        self.as_ref()
+    }
 }
 
 impl NoCommaNEString {

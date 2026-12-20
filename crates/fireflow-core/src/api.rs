@@ -12,7 +12,7 @@ use crate::core::{
     AnyStdDatasetFromKeywordsWarning, AnyStdTEXTFromKeywordsError, AnyStdTEXTFromKeywordsWarning,
     CRCOutput, DatasetDiagnostics, DatasetOffsets, LookupAndReadDataAnalysisError,
     LookupAndReadDataAnalysisWarning, Others, PrivVersionSet as _, StdDatasetFromKwsOutput,
-    StdTEXTDiagnostics, StdWriterError, WriteDatasetSummary,
+    StdTEXTDiagnostics, WriteCoreDatasetError, WriteDatasetSummary,
 };
 use crate::data::{DataSchemaDiagnostics, EventOverRangeError};
 use crate::fixed_vec::OneOrTwo;
@@ -372,7 +372,7 @@ pub fn fcs_write_datasets(
 ) -> WarningsAndIOGroupResult<
     Option<Nextdata>,
     EventOverRangeError,
-    StdWriterError,
+    WriteCoreDatasetError,
     WriteDatasetSummary,
 > {
     let go = |c: &AnyCoreDataset, is_first: bool, is_last: bool| {

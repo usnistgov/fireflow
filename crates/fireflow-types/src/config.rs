@@ -60,6 +60,11 @@ pub struct WriteTEXTInnerConfig {
 
     /// If `true`, overwrite $FIL with the supplied file name when writing.
     pub override_fil: OverrideFIL,
+
+    /// If `true` allow the time measurement to be something other than "Time".
+    ///
+    /// As of FCS 3.2, this is the recommended name for this measurement.
+    pub allow_non_std_time_name: AllowNonStdTimeName,
 }
 
 /// Specific configuration for writing one dataset
@@ -871,6 +876,7 @@ _impl_config_flag!(OverrideFIL);
 _impl_config_flag!(ComputeWriteCRC);
 _impl_config_flag!(AppendableFlag);
 _impl_config_flag!(AppendFlag);
+_impl_config_flag!(AllowNonStdTimeName);
 
 impl AppendFlag {
     #[must_use]
@@ -2261,7 +2267,15 @@ impl_str_enum!(
 // Declare other useful constants used for configuration
 
 /// The default value for [`ReadStdKeywordsConfig_::time_meas_pattern`].
+///
+/// As recommended by the standard (as of FCS3.2) this matches "Time"
+/// case-insenstively.
 pub const TIME_MEAS_NAME_PATTERN_DEFAULT: &str = "^(?i)TIME$";
+
+/// The name of the time measurement to be used when writing a file.
+///
+/// As of FCS 3.2, this is set to a single value.
+pub const TIME_MEAS_NAME_STD: &str = "Time";
 
 /// Used as a separator to disambiguate $PnN that were duplicated
 pub const DEDUP_PNN_SEP: char = '~';

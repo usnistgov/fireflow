@@ -2181,8 +2181,12 @@ impl OtherOffsets20 {
                     .by_ref()
                     .take(usize::from(m))
                     .all(|zs| is_offset(&zs[..w_]) && is_offset(&zs[w_..]));
-                // TODO error W10
-                all_valid && !(ys.next().is_some() || ys.remainder().is_empty())
+                // Return true if all desired offsets are valid and either a) we
+                // have offsets left to parse with a remainder or b) no offsets
+                // left and no remainder. For the former, the logic is that the
+                // user wants to avoid all characters after max_offsets, so we
+                // don't care what comes after the selected offsets.
+                all_valid && (ys.next().is_none() == ys.remainder().is_empty())
             } else if n.is_multiple_of(ww.get()) {
                 xs.as_slice().chunks_exact(w_).all(is_offset)
             } else {

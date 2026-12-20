@@ -90,7 +90,7 @@ mod tests {
 
     #[test]
     fn str_indices1() {
-        test_round_trip("1", nev![0.into()])
+        test_round_trip("1", nev![0.into()]);
     }
 
     #[test]

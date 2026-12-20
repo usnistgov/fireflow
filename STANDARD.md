@@ -239,6 +239,9 @@ measurements:
 4. *$TIMESTEP* must be greater than zero
 5. Only *$PnN*, *$PnS*, *$PnD*, *$PnTYPE*, *$PKn*, and *PKNn* are allowed since
    all other keywords describe some aspect of an optical measurement
+6. The time measurement is expected to be present by default. As of FCS 3.2 it
+   is merely recommended "if applicable." This is always applicable because all
+   events in an FCS file were collected at a knowable time.
    
 For (1), some vendors store data in 32-bit but will "hack" a 64-bit time
 measurement by spreading the 64-bit values across two 32-bit measurements.

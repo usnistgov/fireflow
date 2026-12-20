@@ -2261,7 +2261,7 @@ impl_str_enum!(
 // Declare other useful constants used for configuration
 
 /// The default value for [`ReadStdKeywordsConfig_::time_meas_pattern`].
-pub const TIME_MEAS_NAME_PATTERN_DEFAULT: &str = "^(TIME|Time)$";
+pub const TIME_MEAS_NAME_PATTERN_DEFAULT: &str = "^(?i)TIME$";
 
 /// Used as a separator to disambiguate $PnN that were duplicated
 pub const DEDUP_PNN_SEP: char = '~';

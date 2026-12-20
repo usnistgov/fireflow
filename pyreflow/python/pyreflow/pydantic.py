@@ -76,7 +76,7 @@ class _ReadFlatTEXTConfig(BaseModel):
 class _ReadStdKeywordsConfig(BaseModel):
     dedup_measurement_names: bool = False
     trim_intra_value_whitespace: bool = False
-    time_meas_pattern: pft.Selector[str] = "^(TIME|Time)$"
+    time_meas_pattern: pft.Selector[str] = "^(?i)TIME$"
     allow_missing_time: pft.TriFlag = _DEFAULT_TRIFLAG
     add_missing_timestep: pft.Timestep | None = None
     force_linear_scale: pft.ForceLinearScale = "none"

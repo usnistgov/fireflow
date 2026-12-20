@@ -1,5 +1,4 @@
 use fireflow_types::keys::raw_std::RawStdKey;
-use itertools::{EitherOrBoth, Itertools as _};
 use nonempty::NEStr;
 
 use derive_new::new;
@@ -354,21 +353,25 @@ impl<K, S: Default, M> Default for SparseString_<K, S, M> {
     }
 }
 
-impl<K, S, M> PartialEq for SparseString_<K, S, M>
+impl<K, S> PartialEq for SparseString_<K, S, ()>
 where
-    K: PartialEq,
+    K: PartialEq + Hash + Eq,
     S: PartialEq + AsRef<[u8]>,
-    M: PartialEq,
 {
     // TODO error W15
     fn eq(&self, other: &Self) -> bool {
-        self.iter().zip_longest(other.iter()).all(|e| {
-            if let EitherOrBoth::Both(x, y) = e {
-                x == y
+        if !self.offsets.keys().all(|k| other.offsets.contains_key(k)) {
+            return false;
+        }
+        for (k, (rng1, ())) in &other.offsets {
+            if let Some((rng0, ())) = self.offsets.get(k)
+                && self.get_range_unchecked(rng0) == other.get_range_unchecked(rng1)
+            {
             } else {
-                false
+                return false;
             }
-        })
+        }
+        true
     }
 }
 

@@ -3,10 +3,10 @@ use nonempty::{DisplayableNE as _, NESlice, NEStr, NEString, ToDisplayNE};
 
 use derive_more::{AsRef, Display, From};
 use thiserror::Error;
-use unicase::Ascii;
 
 use std::borrow::Borrow;
-use std::hash::Hash;
+use std::cmp::Ordering;
+use std::hash::{Hash, Hasher};
 use std::str::FromStr;
 
 #[cfg(feature = "serde")]
@@ -27,14 +27,52 @@ use {
 /// * it will only include ASCII bytes 32-126 (printable characters).
 /// * it will not have any character sequences that are also standard keys
 ///   (ie it can never be `"P1N"` or `"OP"`).
-#[derive(Clone, Debug, AsRef, Display, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Debug, AsRef, Display)]
 #[as_ref(str)]
 #[cfg_attr(feature = "python", derive(FromPyString, IntoPyString))]
-pub struct KeyString(Ascii<NEString>);
+pub struct KeyString(NEString);
+
+// All eq/ord/hash instances compare without considering case.
+
+impl PartialEq for KeyString {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.as_str().eq_ignore_ascii_case(other.0.as_str())
+    }
+}
+
+impl Eq for KeyString {}
+
+impl PartialOrd for KeyString {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for KeyString {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let self_chars = self.as_str().bytes().map(|c| c.to_ascii_lowercase());
+        let other_chars = other.as_str().bytes().map(|c| c.to_ascii_lowercase());
+        self_chars.cmp(other_chars)
+    }
+}
+
+impl Hash for KeyString {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        for byte in self.as_str().bytes().map(|b| b.to_ascii_lowercase()) {
+            state.write_u8(byte);
+        }
+        // Make all values prefix-free; this value is not a valid ASCII byte
+        // so it will never appear in the input and including it will guarantee
+        // that all possible streams of bytes into the state will be unique.
+        // Another way of thinking about this is that it delimits the inputs
+        // so they are distinguishable and don't cause collisions.
+        state.write_u8(0xFF);
+    }
+}
 
 impl From<KeyString> for NEString {
     fn from(value: KeyString) -> Self {
-        value.0.into_inner()
+        value.0
     }
 }
 
@@ -98,7 +136,7 @@ impl<'a> ToDisplayNE<'a> for KeyString {
 
 impl AsRef<NEStr> for KeyString {
     fn as_ref(&self) -> &NEStr {
-        (*self.0).as_ref()
+        self.0.as_ref()
     }
 }
 
@@ -160,7 +198,7 @@ impl KeyString {
     }
 
     fn new_unchecked(s: NEString) -> Self {
-        Self(Ascii::new(s))
+        Self(s)
     }
 
     #[must_use]
@@ -184,9 +222,10 @@ impl KeyString {
     ///
     /// # Safety
     ///
-    /// Caller must guarantee that bytes are valid UTF-8 characters.
+    /// Caller must guarantee that bytes are valid printable UTF-8 characters
+    /// from 32 to 126.
     unsafe fn from_bytes_unchecked(xs: &NESlice<u8>) -> Self {
-        // SAFETY: this function is marked unsafe since the caller must check
+        // SAFETY: this function is marked unsafe since the caller must k
         Self::new_unchecked(unsafe { NEString::from_utf8_unchecked(xs.to_ne_vec()) })
     }
 }

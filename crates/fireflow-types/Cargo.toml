@@ -14,7 +14,6 @@ derive-where = { workspace = true }
 thiserror = { workspace = true }
 const_format = { workspace = true }
 pyo3 = { workspace = true, optional = true, features = ["macros", "hashbrown"] }
-unicase = { workspace = true }
 bigdecimal = { workspace = true }
 ambassador = { workspace = true }
 derive-new = { workspace = true }

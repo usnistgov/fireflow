@@ -125,9 +125,8 @@ pub trait MightHave<A>: Pointed<A> + Sized {
     fn as_opt(&self) -> Option<&A>;
 }
 
-// TODO error W27
 impl<A> MightHave<A> for Option<A> {
-    const INFALLIBLE: bool = true;
+    const INFALLIBLE: bool = false;
 
     fn unwrap(self) -> Result<A, Self> {
         self.ok_or(None)

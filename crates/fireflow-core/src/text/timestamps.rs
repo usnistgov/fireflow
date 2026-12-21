@@ -12,7 +12,7 @@ use fireflow_types::timepattern::{ParseWithTimePatternError, TimePattern};
 use nonempty::{NEStr, NEString, ToDisplayNE, ambassador_impl_ToDisplayNE};
 
 use ambassador::Delegate;
-use chrono::{NaiveDate, NaiveTime, Timelike as _};
+use chrono::{Datelike as _, NaiveDate, NaiveTime, Timelike as _};
 use derive_more::{AsRef, Display, From, FromStr, Into};
 use derive_new::New;
 use num_traits::cast::ToPrimitive as _;
@@ -218,11 +218,16 @@ impl FCSDate {
 impl FromStr for FCSDate {
     type Err = FCSDateError;
 
-    // TODO error W22
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        NaiveDate::parse_from_str(s, DEFAULT_DATE_FORMAT)
-            .or(Err(FCSDateError::Std(StdFCSDateError)))
-            .map(Self)
+        if let Ok(d) = NaiveDate::parse_from_str(s, DEFAULT_DATE_FORMAT)
+            // make sure year is 4 digits, for some reason chrono doesn't check
+            // this
+            &&  d.year() > 999
+        {
+            Ok(Self(d))
+        } else {
+            Err(FCSDateError::Std(StdFCSDateError))
+        }
     }
 }
 
@@ -605,10 +610,60 @@ mod tests {
     use crate::test::*;
 
     use proptest::prelude::*;
+    use proptest::sample::select;
+
+    const MONTHS31: [&str; 7] = ["Jan", "Mar", "May", "Jul", "Aug", "Oct", "Dec"];
+    const MONTHS30: [&str; 4] = ["Apr", "Jun", "Sep", "Nov"];
 
     proptest! {
         #[test]
-        fn str_timestamps2_0(
+        fn str_date31(
+            d in 1_usize..32,
+            m in select(&MONTHS31),
+            y in 1000_usize..9999
+        ) {
+            let ss = format!("{d:02}-{m}-{y:04}");
+            assert_from_to_str::<FCSDate>(ss.as_str());
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn str_date30(
+            d in 1_usize..31,
+            m in select(&MONTHS30),
+            y in 1000_usize..9999
+        ) {
+            let ss = format!("{d:02}-{m}-{y:04}");
+            assert_from_to_str::<FCSDate>(ss.as_str());
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn str_date_feb(
+            d in 1_usize..28,
+            y in 1000_usize..9999
+        ) {
+            let ss = format!("{d:02}-Feb-{y:04}");
+            assert_from_to_str::<FCSDate>(ss.as_str());
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn str_date_smallyear(
+            d in 1_usize..31,
+            y in 0_usize..1000
+        ) {
+            let ss = format!("{d:02}-Jan-{y:04}");
+            assert_eq!(ss.parse::<FCSDate>(), Err(FCSDateError::Std(StdFCSDateError)));
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn str_time2_0(
             h in 0_usize..24,
             m in 0_usize..60,
             s in 0_usize..60
@@ -620,7 +675,7 @@ mod tests {
 
     proptest! {
         #[test]
-        fn str_timestamps2_0_leap_seconds(
+        fn str_time2_0_leap_seconds(
             h in 0_usize..24,
             m in 0_usize..60
         ) {
@@ -631,7 +686,7 @@ mod tests {
 
     proptest! {
         #[test]
-        fn str_timestamps3_0(
+        fn str_time3_0(
             h in 0_usize..24,
             m in 0_usize..60,
             s in 0_usize..60,
@@ -644,7 +699,7 @@ mod tests {
 
     proptest! {
         #[test]
-        fn str_timestamps3_0_too_few_digits(
+        fn str_time3_0_too_few_digits(
             h in 0_usize..24,
             m in 0_usize..60,
             s in 0_usize..60,
@@ -656,7 +711,7 @@ mod tests {
 
     proptest! {
         #[test]
-        fn str_timestamps3_0_overflow_subseconds(
+        fn str_time3_0_overflow_subseconds(
             h in 0_usize..24,
             m in 0_usize..60,
             s in 0_usize..60,
@@ -667,7 +722,7 @@ mod tests {
 
     proptest! {
         #[test]
-        fn str_timestamps3_0_leap_seconds_long(h in 0_usize..24, m in 0_usize..24) {
+        fn str_time3_0_leap_seconds_long(h in 0_usize..24, m in 0_usize..24) {
             assert_eq!(format!("{h:02}:{m:02}:60").parse::<FCSTime60>(), Err(FCSTime60Error));
             assert_eq!(format!("{h:02}:{m:02}:60:00").parse::<FCSTime60>(), Err(FCSTime60Error));
         }
@@ -675,21 +730,21 @@ mod tests {
 
     proptest! {
         #[test]
-        fn str_timestamps3_0_overflow_minutes_long(h in 0_usize..24) {
+        fn str_time3_0_overflow_minutes_long(h in 0_usize..24) {
             assert_eq!(format!("{h:02}:60:00").parse::<FCSTime60>(), Err(FCSTime60Error));
             assert_eq!(format!("{h:02}:60:00:00").parse::<FCSTime60>(), Err(FCSTime60Error));
         }
     }
 
     #[test]
-    fn str_timestamps3_0_overflow_hours() {
+    fn str_time3_0_overflow_hours() {
         assert_eq!("24:00:00".parse::<FCSTime60>(), Err(FCSTime60Error));
         assert_eq!("24:00:00:00".parse::<FCSTime60>(), Err(FCSTime60Error));
     }
 
     proptest! {
         #[test]
-        fn str_timestamps3_1(
+        fn str_time3_1(
             h in 0_usize..24,
             m in 0_usize..60,
             s in 0_usize..60,
@@ -702,7 +757,7 @@ mod tests {
 
     proptest! {
         #[test]
-        fn str_timestamps3_1_too_few_digits(
+        fn str_time3_1_too_few_digits(
             h in 0_usize..24,
             m in 0_usize..60,
             s in 0_usize..60,
@@ -714,7 +769,7 @@ mod tests {
 
     proptest! {
         #[test]
-        fn str_timestamps3_1_overflow(
+        fn str_time3_1_overflow(
             h in 0_usize..24,
             m in 0_usize..60,
             s in 0_usize..60,
@@ -725,7 +780,7 @@ mod tests {
 
     proptest! {
         #[test]
-        fn str_timestamps3_1_leap_seconds_long(h in 0_usize..24, m in 0_usize..24) {
+        fn str_time3_1_leap_seconds_long(h in 0_usize..24, m in 0_usize..24) {
             assert_eq!(format!("{h:02}:{m:02}:60").parse::<FCSTime100>(), Err(FCSTime100Error));
             assert_eq!(format!("{h:02}:{m:02}:60.00").parse::<FCSTime100>(), Err(FCSTime100Error));
         }
@@ -733,14 +788,14 @@ mod tests {
 
     proptest! {
         #[test]
-        fn str_timestamps3_1_overflow_minutes_long(h in 0_usize..24) {
+        fn str_time3_1_overflow_minutes_long(h in 0_usize..24) {
             assert_eq!(format!("{h:02}:60:00").parse::<FCSTime100>(), Err(FCSTime100Error));
             assert_eq!(format!("{h:02}:60:00.00").parse::<FCSTime100>(), Err(FCSTime100Error));
         }
     }
 
     #[test]
-    fn str_timestamps3_1_overflow_hours() {
+    fn str_time3_1_overflow_hours() {
         assert_eq!("24:00:00".parse::<FCSTime100>(), Err(FCSTime100Error));
         assert_eq!("24:00:00.00".parse::<FCSTime100>(), Err(FCSTime100Error));
     }

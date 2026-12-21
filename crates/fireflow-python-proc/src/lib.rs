@@ -7,7 +7,7 @@ use fireflow_types::row_buffer_size::RowBufferSize;
 use fireflow_types::std_pattern::PATTERN_DELIMITER;
 use fireflow_types::{keywords as tk, python as tp};
 
-use nonempty::{IntoNonEmptyIterator as _, NEStr, NEVec, NonEmptyIterator as _};
+use nonempty::{NEStr, NEVec};
 
 use const_format::formatcp;
 use derive_more::{AsRef, Display, From};
@@ -23,7 +23,6 @@ use syn::{
     parse_quote,
 };
 
-use std::cmp::Ordering;
 use std::fmt;
 use std::hash::Hash;
 use std::iter::{empty, once, repeat_n};
@@ -4067,7 +4066,8 @@ pub fn impl_core_get_set_timestep(input: TokenStream) -> TokenStream {
         "Set the {TIMESTEP} if time measurement is present."
     ))
     .arg(param)
-    .returns(DocReturn::new(t.map_exc(|_| ())).desc(format!("Previous {TIMESTEP} if present.")));
+    // .returns(DocReturn::new(t.map_exc(|_| ())).desc(format!("Previous {TIMESTEP} if present.")));
+    .returns(DocReturn::new(t).desc(format!("Previous {TIMESTEP} if present.")));
 
     let set_ret = set_doc.ret_path();
     let set_fun_arg = set_doc.fun_args();
@@ -4302,7 +4302,11 @@ pub fn impl_core_all_transforms_attr(input: TokenStream) -> TokenStream {
 
     let linear = code("0,0");
 
-    let exc = PyreflowError::Relational.fmt_ref();
+    let rel_exc = PyreflowError::Relational.fmt_ref();
+    let kw_exc = PyreflowError::InvalidKeywordValue.fmt_ref();
+
+    let log_exc_msg =
+        format!("Raise {kw_exc} if scale is logarithmic and floats are not both positive.");
 
     if version == Version::FCS2_0 {
         let s0 = format!(
@@ -4311,13 +4315,13 @@ pub fn impl_core_all_transforms_attr(input: TokenStream) -> TokenStream {
         );
         let s1 = format!(
             "The temporal measurement must always be {UNIT}. \
-             Setting it to another value will raise {exc}."
+             Setting it to another value will raise {rel_exc}."
         );
         let doc = DocString::new_ivar(
             format!("The value for {PNE} for all measurements."),
             PyList::new1(PyOpt::new_scale2_0()),
         )
-        .paras([s0, s1]);
+        .paras([s0, s1, log_exc_msg]);
 
         doc.into_impl_get_set(
             &i,
@@ -4339,10 +4343,11 @@ pub fn impl_core_all_transforms_attr(input: TokenStream) -> TokenStream {
         let s3 = format!(
             "The temporal measurement will always be {unity}, corresponding \
              to an identity transform. Setting it to another value will \
-             raise {exc}.",
+             raise {rel_exc}.",
             unity = code("1.0"),
         );
-        let ss = [s0.into(), s1, s2.into(), s3];
+        let s4 = format!("Raise {kw_exc} if scale is linear and float is not positive.");
+        let ss = [s0.into(), s1, s2.into(), s3, s4, log_exc_msg];
         let doc = DocString::new_ivar(sum, PyList::new1(PyAlias::new_scale3_0())).paras(ss);
 
         doc.into_impl_get_set(
@@ -5124,7 +5129,7 @@ pub fn impl_coretext_from_kws(input: TokenStream) -> TokenStream {
                     PyClass::new_py(["api"], "StdTEXTDiagnostics"),
                 ]
                 .into_iter()
-                .collect::<PyTuple<_>>(),
+                .collect::<PyTuple>(),
             )
             .exc(xs),
         );
@@ -5230,7 +5235,7 @@ pub fn impl_coredataset_from_kws(input: TokenStream) -> TokenStream {
                     PyClass::new_py(["api"], "NewStdDatasetFromKwsOutput"),
                 ]
                 .into_iter()
-                .collect::<PyTuple<_>>(),
+                .collect::<PyTuple>(),
             )
             .exc(xs),
         );
@@ -6228,12 +6233,15 @@ pub fn impl_gated_meas(input: TokenStream) -> TokenStream {
     let path: Path = syn::parse(input).unwrap();
     let name = path.segments.last().unwrap().ident.clone();
 
+    let exc = PyreflowError::InvalidKeywordValue.fmt_ref();
+
     let scale = DocArg::new_opt_ivar_rw(
         "scale",
         PyUnion::new_gate_scale(),
         format!(
             "The {gme} keyword. {UNIT} means linear scaling and 2-tuple \
-             specifies decades and offset for log scaling.",
+             specifies decades and offset for log scaling. Raise {exc} if \
+             scale is logarithmic and both floats are not positive.",
             gme = fcs_kw("$GmE")
         ),
         false,
@@ -6258,7 +6266,7 @@ pub fn impl_gated_meas(input: TokenStream) -> TokenStream {
     let longname = make_arg_str("longname", "S", "GateLongname");
     let detector_type = make_arg_str("detector_type", "T", "GateDetectorType");
 
-    let make_arg_opt = |kw_name: &str, kw_sym: &str, pytype: ArgPyType| {
+    let make_arg_opt = |kw_name: &str, kw_sym: &str, pytype: PyType| {
         DocArg::new_opt_ivar_rw(
             kw_name,
             pytype,
@@ -6765,46 +6773,44 @@ fn make_gate_region(path: &Path, is_uni: bool) -> TokenStream {
     let index_pair = keyword_path("IndexPair");
 
     let (summary_version, suffix, index_desc, index_pytype_inner) = match index_rsname.as_str() {
-        "GateIndex" => (
-            "2.0",
-            "2_0",
-            format!(
+        "GateIndex" => {
+            let desc = format!(
                 "The {index_name} corresponding to a gating measurement \
                  (the {m} in the {GM_ANY} keywords).",
                 m = fcs_kw("m")
-            ),
-            PyInt::new_gate_index().into(),
-        ),
+            );
+            ("2.0", "2_0", desc, PyInt::new_gate_index().into())
+        }
         "MeasOrGateIndex" => {
             let k = if is_uni { "Must" } else { "Each must" };
+            let exc = PyreflowError::ParseKeywordValue.fmt_ref();
+            let desc = format!(
+                "The {index_name} corresponding to either a gating or a physical \
+                 measurement (the {m} and {n} in the {GM_ANY} or {PN_ANY} \
+                 keywords). {k} be a string like either {gi} or {pi} where \
+                 {i} is an integer and the prefix corresponds to a gating or \
+                 physical measurement respectively; raise {exc} otherwise.",
+                m = fcs_kw("m"),
+                n = fcs_kw("n"),
+                gi = code_str("G<I>"),
+                pi = code_str("P<I>"),
+                i = code("<I>"),
+            );
             (
                 "3.0/3.1",
                 "3_0",
-                format!(
-                    "The {index_name} corresponding to either a gating or a physical \
-                     measurement (the {m} and {n} in the {GM_ANY} or {PN_ANY} \
-                     keywords). {k} be a string like either {gi} or {pi} where \
-                     {i} is an integer and the prefix corresponds to a gating or \
-                     physical measurement respectively.",
-                    m = fcs_kw("m"),
-                    n = fcs_kw("n"),
-                    gi = code_str("G<I>"),
-                    pi = code_str("P<I>"),
-                    i = code("<I>"),
-                ),
+                desc,
                 PyType::from(PyStr::new_meas_or_gate_index()),
             )
         }
-        "PrefixedMeasIndex" => (
-            "3.2",
-            "3_2",
-            format!(
+        "PrefixedMeasIndex" => {
+            let desc = format!(
                 "The {index_name} corresponding to a physical measurement \
                  (the {n} in the {PN_ANY} keywords).",
                 n = fcs_kw("n"),
-            ),
-            PyInt::new_prefixed_meas_index().into(),
-        ),
+            );
+            ("3.2", "3_2", desc, PyInt::new_prefixed_meas_index().into())
+        }
         _ => panic!("unknown index type"),
     };
 
@@ -6820,12 +6826,13 @@ fn make_gate_region(path: &Path, is_uni: bool) -> TokenStream {
         (
             "bivariate",
             repeat_n(index_pytype_inner, 2)
-                .collect::<PyTuple<_>>()
+                .collect::<PyTuple>()
                 .rstype(parse_quote!(#index_pair<#index_path_inner>))
                 .into(),
             "vertices",
             PyList::new_vertices().into(),
-            "The vertices of a polygon gate. Must not be empty.",
+            // TODO this should include 3+ vertices
+            "The vertices of a polygon gate.",
         )
     };
 
@@ -6991,9 +6998,9 @@ struct DocString<A, R, S> {
 }
 
 type ClassDocString = DocString<Vec<AnyDocArg>, (), NoSelf>;
-type MethodDocString = DocString<Vec<DocArgParam>, Option<DocReturn<RetPyType>>, SelfArg>;
-type FunDocString = DocString<Vec<DocArgParam>, Option<DocReturn<RetPyType>>, NoSelf>;
-type IvarDocString = DocString<(), DocReturn<ArgPyType>, SelfArg>;
+type MethodDocString = DocString<Vec<DocArgParam>, Option<DocReturn<PyType>>, SelfArg>;
+type FunDocString = DocString<Vec<DocArgParam>, Option<DocReturn<PyType>>, NoSelf>;
+type IvarDocString = DocString<(), DocReturn<PyType>, SelfArg>;
 
 /// Represents a method which does not have a self arg
 struct NoSelf;
@@ -7028,9 +7035,9 @@ struct DocArg<T> {
     argname: String,
 
     /// Python type of the arg
-    #[as_ref(ArgPyType)]
+    #[as_ref(PyType)]
     #[new(into)]
-    pytype: ArgPyType,
+    pytype: PyType,
 
     /// Description of the arg as to be shown in docs
     #[new(into)]
@@ -7077,12 +7084,9 @@ struct DocReturn<T> {
 }
 
 // this is equivalent to returning `()` in Rust and `None` in Python
-impl<T> Default for DocReturn<PyType<T>>
-where
-    PyTuple<T>: Into<PyType<T>>,
-{
+impl Default for DocReturn<PyType> {
     fn default() -> Self {
-        Self::new(PyTuple::default().into())
+        Self::new(PyTuple::default())
     }
 }
 
@@ -7127,83 +7131,51 @@ impl PyreflowError {
 #[derive(Clone, PartialEq, Eq, Hash, From)]
 struct ReturnPyException(PyException);
 
-/// A Python exceptiion thrown when an argument value is converted into Rust
-#[derive(Clone, PartialEq, Eq, Hash, new)]
-struct ArgPyException {
-    inner: PyException,
-    argmod: ExcNameMod,
-}
-
-/// A wrapper that modifies the origin name of an exception
-#[derive(Clone, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
-enum ExcNameMod {
-    #[default]
-    NoMod,
-    /// For tuples, adds "field 1 in {}"
-    Field(NEVec<usize>, Box<Self>),
-    /// For lists, adds "any in {}"
-    List(Box<Self>),
-    /// For dict keys, adds "dict key in {}"
-    DictKey(Box<Self>),
-    /// For dict keys, adds "dict value in {}"
-    DictVal(Box<Self>),
-}
-
-/// A Python exception attached to at least one argmenent
-#[derive(new)]
-struct NamedPyException {
-    names: NEVec<String>,
-    inner: ArgPyException,
-}
-
 /// A Python type associated with an argument or return value
 #[derive(Clone, From, Display, PartialEq, Hash, Eq)]
-enum PyType<E> {
+enum PyType {
     #[from]
-    Str(PyStr<E>),
+    Str(PyStr),
     #[from]
-    Bool(PyBool<E>),
+    Bool(PyBool),
     #[from]
-    Bytes(PyBytes<E>),
+    Bytes(PyBytes),
     #[from(RsInt)]
-    #[from(PyInt<E>)]
-    Int(PyInt<E>),
+    #[from(PyInt)]
+    Int(PyInt),
     #[from(RsFloat)]
-    #[from(PyFloat<E>)]
-    Float(PyFloat<E>),
+    #[from(PyFloat)]
+    Float(PyFloat),
     #[from]
-    Decimal(PyDecimal<E>),
+    Decimal(PyDecimal),
     #[from]
-    Datetime(PyDatetime<E>),
+    Datetime(PyDatetime),
     #[from]
-    Date(PyDate<E>),
+    Date(PyDate),
     #[from]
-    Time(PyTime<E>),
-    #[from(PyOpt<E>)]
-    Option(Box<PyOpt<E>>),
-    #[from(PyDict<E>)]
-    Dict(Box<PyDict<E>>),
+    Time(PyTime),
+    #[from(PyOpt)]
+    Option(Box<PyOpt>),
+    #[from(PyDict)]
+    Dict(Box<PyDict>),
     #[from]
-    Tuple(PyTuple<E>),
-    #[from(PyList<E>)]
-    List(Box<PyList<E>>),
+    Tuple(PyTuple),
+    #[from(PyList)]
+    List(Box<PyList>),
     #[from]
     StrLiteral(PyStrLiteral),
     #[from]
     IntLiteral(PyIntLiteral),
     #[from]
-    PyClass(PyClass<E>),
-    #[from(PyAlias<E>)]
-    PyAlias(Box<PyAlias<E>>),
-    #[from(PyUnion<E>)]
-    Union(Box<PyUnion<E>>),
+    PyClass(PyClass),
+    #[from(PyAlias)]
+    PyAlias(Box<PyAlias>),
+    #[from(PyUnion)]
+    Union(Box<PyUnion>),
     // used as a a placefholder when this struct is used to define defaults for
     // complex types (something like a "([], {})")
     Dummy,
 }
-
-type ArgPyType = PyType<ArgPyException>;
-type RetPyType = PyType<()>;
 
 /// A "broken-down" python type.
 ///
@@ -7211,7 +7183,7 @@ type RetPyType = PyType<()>;
 /// "Option" (in rust) as "X | None" (in Python) and the ugly implications this
 /// has with Enums and Unions.
 #[derive(PartialEq, Hash, Eq, Clone)]
-enum PyAtom<R> {
+enum PyAtom {
     Str,
     Bool,
     Bytes,
@@ -7227,76 +7199,66 @@ enum PyAtom<R> {
     List(Box<Self>),
     StrLiteral(PyStrLiteral),
     IntLiteral(PyIntLiteral),
-    PyClass(PyClass<R>),
-    PyAlias(PyAlias<R>),
+    PyClass(PyClass),
+    PyAlias(PyAlias),
     Union(Box<Self>, Box<Self>, Vec<Self>),
 }
 
 /// A Python 'int'
 #[derive(Clone, new, PartialEq, Hash, Eq)]
-struct PyInt<E> {
+struct PyInt {
     rs: RsInt,
     rstype: Option<Path>,
-    exc: Option<E>,
 }
 
 /// A Python 'float'
 #[derive(Clone, From, new, PartialEq, Hash, Eq)]
-struct PyFloat<E> {
+struct PyFloat {
     #[from]
     rs: RsFloat,
     rstype: Option<Path>,
-    exc: Option<E>,
 }
 
 /// A Python 'str'
 #[derive(Clone, Default, new, PartialEq, Hash, Eq)]
-struct PyStr<E> {
+struct PyStr {
     rstype: Option<Path>,
-    exc: Option<E>,
 }
 
 /// A Python 'bool'
 #[derive(Clone, Default, new, PartialEq, Hash, Eq)]
-struct PyBool<E> {
+struct PyBool {
     rstype: Option<Path>,
-    exc: Option<E>,
 }
 
 /// A Python 'bytes'
 #[derive(Clone, Default, new, PartialEq, Hash, Eq)]
-struct PyBytes<E> {
+struct PyBytes {
     rstype: Option<Path>,
-    exc: Option<E>,
 }
 
-// TODO what is the point of this? Decimal isn't used anywhere
 /// A Python 'Decimal' class
 #[derive(Clone, Default, new, PartialEq, Hash, Eq)]
-struct PyDecimal<E> {
+struct PyDecimal {
     rstype: Option<Path>,
-    exc: Option<E>,
 }
 
 /// A Python 'datetime.time' class
 #[derive(Clone, Default, new, PartialEq, Hash, Eq)]
-struct PyTime<E> {
+struct PyTime {
     rstype: Option<Path>,
-    exc: Option<E>,
 }
 
 /// A Python 'datetime.date' class
 #[derive(Clone, Default, new, PartialEq, Hash, Eq)]
-struct PyDate<E> {
+struct PyDate {
     rstype: Option<Path>,
-    exc: Option<E>,
 }
 
 /// A Python 'datetime.datetime' class
 #[derive(Clone, Default, new, PartialEq, Hash, Eq)]
-struct PyDatetime<E> {
+struct PyDatetime {
     rstype: Option<Path>,
-    exc: Option<E>,
 }
 
 /// A Python 'typing.Literal'
@@ -7313,9 +7275,9 @@ type PyIntLiteral = PyLiteral<u32>;
 
 /// A Python 'Optional[X]' aka 'X | None'
 #[derive(Clone, new, PartialEq, Hash, Eq)]
-struct PyOpt<R> {
+struct PyOpt {
     #[new(into)]
-    inner: PyType<R>,
+    inner: PyType,
     #[new(into)]
     rstype: Option<Path>,
     // hack to get the inner default if the rust type above defaults to it
@@ -7325,29 +7287,27 @@ struct PyOpt<R> {
 
 /// A Python 'dict[X, Y]'
 #[derive(Clone, new, PartialEq, Hash, Eq)]
-struct PyDict<E> {
+struct PyDict {
     #[new(into)]
-    key: PyType<E>,
+    key: PyType,
     #[new(into)]
-    value: PyType<E>,
+    value: PyType,
     #[new(into)]
     rstype: Option<Path>,
-    exc: Option<E>,
 }
 
 /// A Python 'list[X]'
 #[derive(Clone, new, PartialEq, Hash, Eq)]
-struct PyList<E> {
+struct PyList {
     #[new(into)]
-    inner: PyType<E>,
+    inner: PyType,
     #[new(into)]
     rstype: Option<Path>,
-    exc: Option<E>,
 }
 
 /// An arbitrary Python class
 #[derive(Clone, new, PartialEq, Hash, Eq)]
-struct PyClass<E> {
+struct PyClass {
     #[new(into)]
     pyname: String,
     #[new(into)]
@@ -7356,44 +7316,40 @@ struct PyClass<E> {
     stubpath: Vec<String>,
     #[new(into)]
     rstype: Option<Path>,
-    exc: Option<E>,
 }
 
 /// A type alias, possibly with generics
 #[derive(Clone, new, PartialEq, Hash, Eq)]
-struct PyAlias<E> {
+struct PyAlias {
     #[new(into)]
     pyname: String,
     #[new(into)]
     docpath: Vec<String>,
     #[new(into)]
     stubpath: Vec<String>,
-    generics: Vec<PyType<E>>,
+    generics: Vec<PyType>,
     #[new(into)]
     rstype: Option<Path>,
     #[new(into)]
-    default_pytype: Option<PyType<E>>,
-    exc: Option<E>,
+    default_pytype: Option<PyType>,
 }
 
 /// A Python 'Union[...]' aka 'A | B | ...'
 #[derive(Clone, new, PartialEq, Hash, Eq)]
-struct PyUnion<E> {
+struct PyUnion {
     #[new(into)]
-    head0: PyType<E>,
+    head0: PyType,
     #[new(into)]
-    head1: PyType<E>,
-    tail: Vec<PyType<E>>,
+    head1: PyType,
+    tail: Vec<PyType>,
     rstype: Option<Path>,
-    exc: Option<E>,
 }
 
 /// A Python 'tuple[...]'
 #[derive(Clone, new, PartialEq, Hash, Eq)]
-struct PyTuple<E> {
-    inner: Vec<PyType<E>>,
+struct PyTuple {
+    inner: Vec<PyType>,
     rstype: Option<Path>,
-    exc: Option<E>,
 }
 
 /// A rust integer type for use in making a python int more specific
@@ -7529,7 +7485,7 @@ trait IsArgType {
 trait IsDocArg {
     fn argname(&self) -> &str;
 
-    fn pytype(&self) -> &ArgPyType;
+    fn pytype(&self) -> &PyType;
 
     // fn desc(&self) -> &str;
 
@@ -7547,8 +7503,8 @@ trait IsDocArg {
 }
 
 /// A pytype which may be converted to a pyatom
-trait AsPyAtom<R> {
-    fn as_atom(&self) -> PyAtom<R>;
+trait AsPyAtom {
+    fn as_atom(&self) -> PyAtom;
 }
 
 impl IsSelfArg for NoSelf {
@@ -7598,7 +7554,7 @@ impl IsMethods for AnyDocArg {
     }
 }
 
-impl<E> HasRustPath for PyType<E> {
+impl HasRustPath for PyType {
     fn as_rust_type(&self) -> Type {
         match self {
             Self::Str(x) => x.as_rust_type(),
@@ -7626,7 +7582,7 @@ impl<E> HasRustPath for PyType<E> {
 
 macro_rules! impl_has_rust_path {
     ($t:ident, $p:path) => {
-        impl<E> HasRustPath for $t<E> {
+        impl HasRustPath for $t {
             fn as_rust_type(&self) -> Type {
                 if let Some(x) = self.rstype.as_ref() {
                     parse_quote!(#x)
@@ -7646,7 +7602,7 @@ impl_has_rust_path!(PyDate, chrono::NaiveDate);
 impl_has_rust_path!(PyTime, chrono::NaiveTime);
 impl_has_rust_path!(PyDatetime, chrono::DateTime<chrono::FixedOffset>);
 
-impl<E> HasRustPath for PyOpt<E> {
+impl HasRustPath for PyOpt {
     fn as_rust_type(&self) -> Type {
         if let Some(x) = self.rstype.as_ref() {
             parse_quote!(#x)
@@ -7657,7 +7613,7 @@ impl<E> HasRustPath for PyOpt<E> {
     }
 }
 
-impl<E> HasRustPath for PyDict<E> {
+impl HasRustPath for PyDict {
     fn as_rust_type(&self) -> Type {
         if let Some(x) = self.rstype.as_ref() {
             parse_quote!(#x)
@@ -7669,7 +7625,7 @@ impl<E> HasRustPath for PyDict<E> {
     }
 }
 
-impl<E> HasRustPath for PyTuple<E> {
+impl HasRustPath for PyTuple {
     fn as_rust_type(&self) -> Type {
         if let Some(x) = self.rstype.as_ref() {
             parse_quote!(#x)
@@ -7680,7 +7636,7 @@ impl<E> HasRustPath for PyTuple<E> {
     }
 }
 
-impl<E> HasRustPath for PyList<E> {
+impl HasRustPath for PyList {
     fn as_rust_type(&self) -> Type {
         if let Some(x) = self.rstype.as_ref() {
             parse_quote!(#x)
@@ -7691,7 +7647,7 @@ impl<E> HasRustPath for PyList<E> {
     }
 }
 
-impl<E> HasRustPath for PyClass<E> {
+impl HasRustPath for PyClass {
     fn as_rust_type(&self) -> Type {
         let x = self
             .rstype
@@ -7701,7 +7657,7 @@ impl<E> HasRustPath for PyClass<E> {
     }
 }
 
-impl<E> HasRustPath for PyAlias<E> {
+impl HasRustPath for PyAlias {
     fn as_rust_type(&self) -> Type {
         let x = self
             .rstype
@@ -7721,7 +7677,7 @@ impl<T> HasRustPath for PyLiteral<T> {
     }
 }
 
-impl<E> HasRustPath for PyUnion<E> {
+impl HasRustPath for PyUnion {
     fn as_rust_type(&self) -> Type {
         let x = &self
             .rstype
@@ -7733,7 +7689,7 @@ impl<E> HasRustPath for PyUnion<E> {
 
 macro_rules! impl_prim_num {
     ($t:ident) => {
-        impl<E> HasRustPath for $t<E> {
+        impl HasRustPath for $t {
             fn as_rust_type(&self) -> Type {
                 if let Some(x) = self.rstype.as_ref() {
                     parse_quote!(#x)
@@ -7807,7 +7763,7 @@ impl<T> IsDocArg for DocArg<T> {
         self.argname.as_str()
     }
 
-    fn pytype(&self) -> &ArgPyType {
+    fn pytype(&self) -> &PyType {
         &self.pytype
     }
 
@@ -7867,7 +7823,7 @@ impl IsDocArg for AnyDocArg {
         }
     }
 
-    fn pytype(&self) -> &ArgPyType {
+    fn pytype(&self) -> &PyType {
         match self {
             Self::RWIvar(x) => x.pytype(),
             Self::ROIvar(x) => x.pytype(),
@@ -7942,8 +7898,8 @@ impl AnyDocArg {
     }
 }
 
-impl<R: Clone> AsPyAtom<R> for PyType<R> {
-    fn as_atom(&self) -> PyAtom<R> {
+impl AsPyAtom for PyType {
+    fn as_atom(&self) -> PyAtom {
         match self {
             Self::Bool(_) => PyAtom::Bool,
             Self::Bytes(_) => PyAtom::Bytes,
@@ -7968,32 +7924,32 @@ impl<R: Clone> AsPyAtom<R> for PyType<R> {
     }
 }
 
-impl<R: Clone> AsPyAtom<R> for PyList<R> {
-    fn as_atom(&self) -> PyAtom<R> {
+impl AsPyAtom for PyList {
+    fn as_atom(&self) -> PyAtom {
         PyAtom::List(self.inner.as_atom().into())
     }
 }
 
-impl<R: Clone> AsPyAtom<R> for PyDict<R> {
-    fn as_atom(&self) -> PyAtom<R> {
+impl AsPyAtom for PyDict {
+    fn as_atom(&self) -> PyAtom {
         PyAtom::Dict(self.key.as_atom().into(), self.value.as_atom().into())
     }
 }
 
-impl<R: Clone> AsPyAtom<R> for PyOpt<R> {
-    fn as_atom(&self) -> PyAtom<R> {
+impl AsPyAtom for PyOpt {
+    fn as_atom(&self) -> PyAtom {
         PyAtom::Union(self.inner.as_atom().into(), PyAtom::None.into(), vec![])
     }
 }
 
-impl<R: Clone> AsPyAtom<R> for PyTuple<R> {
-    fn as_atom(&self) -> PyAtom<R> {
+impl AsPyAtom for PyTuple {
+    fn as_atom(&self) -> PyAtom {
         PyAtom::Tuple(self.inner.iter().map(AsPyAtom::as_atom).collect())
     }
 }
 
-impl<R: Clone> AsPyAtom<R> for PyUnion<R> {
-    fn as_atom(&self) -> PyAtom<R> {
+impl AsPyAtom for PyUnion {
+    fn as_atom(&self) -> PyAtom {
         let x0 = self.head0.as_atom();
         let x1 = self.head1.as_atom();
         let xs = self.tail.iter().map(AsPyAtom::as_atom).collect();
@@ -8039,8 +7995,8 @@ impl<T> DocArg<T> {
 impl GetMethod {
     fn from_pytype(
         name: &str,
-        pytype: &ArgPyType,
-        f: impl FnOnce(&Ident, &ArgPyType) -> TokenStream2,
+        pytype: &PyType,
+        f: impl FnOnce(&Ident, &PyType) -> TokenStream2,
     ) -> Self {
         let get = format_ident!("{name}");
         let ret = pytype.as_rust_type();
@@ -8056,10 +8012,10 @@ impl GetMethod {
 impl GetSetMethods {
     fn from_pytype(
         name: &str,
-        pytype: &ArgPyType,
+        pytype: &PyType,
         fallible: bool,
-        f: impl FnOnce(&Ident, &ArgPyType) -> TokenStream2,
-        g: impl FnOnce(&Ident, &ArgPyType) -> TokenStream2,
+        f: impl FnOnce(&Ident, &PyType) -> TokenStream2,
+        g: impl FnOnce(&Ident, &PyType) -> TokenStream2,
     ) -> Self {
         let i = format_ident!("{name}");
         let set = format_ident!("set_{name}");
@@ -8110,138 +8066,14 @@ impl<T> DocReturn<T> {
     }
 }
 
-impl DocReturn<PyType<()>> {
+impl DocReturn<PyType> {
     fn stub_type(&self) -> String {
         self.rtype.stub_type()
     }
 }
 
-impl From<PyException> for ArgPyException {
-    fn from(value: PyException) -> Self {
-        Self::new(value, ExcNameMod::default())
-    }
-}
-
 impl From<PyException> for () {
     fn from(_: PyException) {}
-}
-
-impl ExcNameMod {
-    fn add_field(self, f: usize) -> Self {
-        Self::Field(NEVec::new(f), self.into())
-    }
-
-    fn add_list(self) -> Self {
-        Self::List(self.into())
-    }
-
-    fn add_dict_key(self) -> Self {
-        Self::DictKey(self.into())
-    }
-
-    fn add_dict_val(self) -> Self {
-        Self::DictVal(self.into())
-    }
-
-    fn fmt(&self, s: &str) -> String {
-        match self {
-            Self::NoMod => s.to_owned(),
-            Self::Field(fs, i) => {
-                let xs: Vec<_> = fs.into_iter().map(|x| x.checked_add(1).unwrap()).collect();
-                let x = fmt_comma_sep_list(&xs[..], "or");
-                format!("field {x} in {}", i.fmt(s))
-            }
-            Self::List(i) => format!("any in {}", i.fmt(s)),
-            Self::DictKey(i) => format!("dict key in {}", i.fmt(s)),
-            Self::DictVal(i) => format!("dict value in {}", i.fmt(s)),
-        }
-    }
-
-    fn merge(xs: impl IntoIterator<Item = Self>) -> Vec<Self> {
-        // group by top-level types taking field number into account
-        let mut has_nomod = false;
-        let mut field_trees = vec![];
-        let mut list_trees = vec![];
-        let mut dict_key_trees = vec![];
-        let mut dict_val_trees = vec![];
-        for x in xs {
-            match x {
-                Self::Field(f, t) => field_trees.push((f.into_nonempty_iter().next().0, *t)),
-                Self::List(t) => list_trees.push(*t),
-                Self::DictKey(t) => dict_key_trees.push(*t),
-                Self::DictVal(t) => dict_val_trees.push(*t),
-                Self::NoMod => has_nomod = true,
-            }
-        }
-
-        // if we only have leaves, return early to avoid recursion
-        if field_trees.is_empty()
-            && list_trees.is_empty()
-            && dict_key_trees.is_empty()
-            && dict_val_trees.is_empty()
-        {
-            return has_nomod.then_some(Self::NoMod).into_iter().collect();
-        }
-
-        // split trees apart by field number, and group everything underneath
-        let mut grouped_field_trees = vec![];
-
-        for (i, ys) in field_trees.into_iter().into_group_map() {
-            grouped_field_trees.extend(Self::merge(ys).into_iter().map(|x| (x, i)));
-        }
-
-        // now group field by the underlying tree and collect indices
-        let grouped_field_trees_ = grouped_field_trees
-            .into_iter()
-            .into_group_map()
-            .into_iter()
-            .map(|(tree, fs)| {
-                // TODO this could probably be cleaned up
-                let fs_ = NEVec::try_from_vec(fs.into_iter().sorted().collect()).unwrap();
-                Self::Field(fs_, tree.into())
-            });
-
-        // the others are easy, just recurse and collect
-        let list_trees_ = Self::merge(list_trees)
-            .into_iter()
-            .map(Box::new)
-            .map(Self::List);
-        let dict_key_trees_ = Self::merge(dict_key_trees)
-            .into_iter()
-            .map(Box::new)
-            .map(Self::DictKey);
-        let dict_val_trees_ = Self::merge(dict_val_trees)
-            .into_iter()
-            .map(Box::new)
-            .map(Self::DictVal);
-
-        // glue everything together
-        has_nomod
-            .then_some(Self::NoMod)
-            .into_iter()
-            .chain(grouped_field_trees_)
-            .chain(list_trees_)
-            .chain(dict_key_trees_)
-            .chain(dict_val_trees_)
-            .sorted()
-            .collect()
-    }
-}
-
-impl ArgPyException {
-    fn map_mod<F>(self, f: F) -> Self
-    where
-        F: FnOnce(ExcNameMod) -> ExcNameMod,
-    {
-        Self::new(self.inner, f(self.argmod))
-    }
-
-    fn into_named(self, name: impl Into<String>) -> NamedPyException {
-        NamedPyException {
-            inner: self,
-            names: NEVec::new(name.into()),
-        }
-    }
 }
 
 impl PyException {
@@ -8250,10 +8082,6 @@ impl PyException {
             pyname: pyname.to_string(),
             desc: None,
         }
-    }
-
-    fn new_value() -> Self {
-        Self::new("ValueError")
     }
 
     fn new_key() -> Self {
@@ -8303,14 +8131,6 @@ impl PyException {
         Self::new(format!("~pyreflow.{p}"))
     }
 
-    fn new_invalid_keyword() -> Self {
-        Self::new_pyreflow(PyreflowError::InvalidKeywordValue)
-    }
-
-    fn new_config() -> Self {
-        Self::new_pyreflow(PyreflowError::Config)
-    }
-
     fn new_extra() -> Self {
         Self::new_pyreflow(PyreflowError::ExtraKeyword)
             .desc("If any standard keys are unused and not dropped by some other option")
@@ -8326,13 +8146,6 @@ impl PyException {
             .desc(format!("If values in {DATA} cannot be read"))
     }
 
-    // fn new_existing() -> Self {
-    //     Self::new_pyreflow(PyreflowError::Relational).desc(
-    //         "If keywords are set which refer to measurements and would be \
-    //          invalidated if measurements were removed",
-    //     )
-    // }
-
     fn desc(self, desc: impl fmt::Display) -> Self {
         Self {
             desc: Some(desc.to_string()),
@@ -8341,42 +8154,9 @@ impl PyException {
     }
 }
 
-impl NamedPyException {
-    // TODO keep arg order when sorting names
-    fn merge(xs: impl IntoIterator<Item = Self>) -> Vec<Self> {
-        xs.into_iter()
-            .map(|x| {
-                (
-                    (x.names.into_nonempty_iter().next().0, x.inner.inner),
-                    x.inner.argmod,
-                )
-            })
-            .into_group_map()
-            .into_iter()
-            .flat_map(|((name, exc), argmod)| {
-                ExcNameMod::merge(argmod)
-                    .into_iter()
-                    .sorted()
-                    .map(|a| ((a, exc.clone()), name.clone()))
-                    .collect::<Vec<_>>()
-            })
-            .into_group_map()
-            .into_iter()
-            .sorted()
-            .map(|((argmod, exc), names)| {
-                Self::new(
-                    // TODO this could probably be cleaned up
-                    NEVec::try_from_vec(names.into_iter().sorted().collect()).unwrap(),
-                    ArgPyException::new(exc, argmod),
-                )
-            })
-            .collect()
-    }
-}
-
-impl<R: Clone + PartialEq + Eq + Hash> PyAtom<R> {
+impl PyAtom {
     fn flatten_unions(self) -> Self {
-        fn go<Q: Clone + PartialEq + Eq + Hash>(x: PyAtom<Q>) -> NEVec<PyAtom<Q>> {
+        fn go(x: PyAtom) -> NEVec<PyAtom> {
             match x {
                 PyAtom::Union(x0, x1, xs) => {
                     let mut ys = go(*x0);
@@ -8482,23 +8262,23 @@ impl<R: Clone + PartialEq + Eq + Hash> PyAtom<R> {
     }
 }
 
-impl<R> From<RsInt> for PyInt<R> {
+impl From<RsInt> for PyInt {
     fn from(rs: RsInt) -> Self {
-        Self::new(rs, None, None)
+        Self::new(rs, None)
     }
 }
 
-impl<R> From<RsFloat> for PyFloat<R> {
+impl From<RsFloat> for PyFloat {
     fn from(rs: RsFloat) -> Self {
-        Self::new(rs, None, None)
+        Self::new(rs, None)
     }
 }
 
 macro_rules! impl_py_prim_default {
     ($t:ident) => {
-        impl<E> $t<E> {
+        impl $t {
             fn default() -> Self {
-                Self::new(None, None)
+                Self::new(None)
             }
         }
     };
@@ -8515,15 +8295,7 @@ impl_py_prim_default!(PyDatetime);
 macro_rules! impl_py_prim_rstype {
     () => {
         fn rstype(self, rstype: Path) -> Self {
-            Self::new(Some(rstype), self.exc)
-        }
-    };
-}
-
-macro_rules! impl_py_prim_exc {
-    () => {
-        fn exc(self, exc: impl Into<E>) -> Self {
-            Self::new(self.rstype, Some(exc.into()))
+            Self::new(Some(rstype))
         }
     };
 }
@@ -8538,14 +8310,6 @@ macro_rules! impl_py_prim_doc_default {
             self.rstype
                 .as_ref()
                 .map_or(quote!($rs::default()), |y| quote!(#y::default()))
-        }
-    };
-}
-
-macro_rules! impl_py_prim_map_exc {
-    ($t:ident) => {
-        fn map_exc<F: FnOnce(E) -> E1, E1>(self, f: F) -> $t<E1> {
-            $t::new(self.rstype, self.exc.map(f))
         }
     };
 }
@@ -8568,30 +8332,13 @@ macro_rules! impl_py_num_defaults {
     };
 }
 
-impl<E> PyInt<E> {
+impl PyInt {
     fn rstype(self, rstype: Path) -> Self {
-        Self::new(self.rs, Some(rstype), self.exc)
-    }
-
-    fn exc(self, exc: impl Into<E>) -> Self {
-        Self::new(self.rs, self.rstype, Some(exc.into()))
-    }
-
-    fn no_exc(self) -> Self {
-        Self::new(self.rs, self.rstype, None)
-    }
-
-    fn map_exc<F, E1>(self, f: F) -> PyInt<E1>
-    where
-        F: FnOnce(E) -> E1,
-    {
-        PyInt::new(self.rs, self.rstype, self.exc.map(f))
+        Self::new(self.rs, Some(rstype))
     }
 
     impl_py_num_defaults!("0".into());
-}
 
-impl<E: From<PyException>> PyInt<E> {
     fn new_nextdata() -> Self {
         let p = keyword_path("Nextdata");
         Self::new_int(RsInt::U64).rstype(p)
@@ -8614,17 +8361,17 @@ impl<E: From<PyException>> PyInt<E> {
 
     fn new_dataset_offset() -> Self {
         let p = parse_quote!(fireflow_core::types::read_state::DatasetOffset);
-        Self::new_int(RsInt::U64).rstype(p).no_exc()
+        Self::new_int(RsInt::U64).rstype(p)
     }
 
     fn new_gate_index() -> Self {
         let p = parse_quote!(fireflow_types::index::GateIndex);
-        Self::new_nonzero_usize().rstype(p).no_exc()
+        Self::new_nonzero_usize().rstype(p)
     }
 
     fn new_prefixed_meas_index() -> Self {
         let p = parse_quote!(fireflow_core::text::keywords::PrefixedMeasIndex);
-        Self::new_nonzero_usize().rstype(p).no_exc()
+        Self::new_nonzero_usize().rstype(p)
     }
 
     fn new_u32() -> Self {
@@ -8645,49 +8392,23 @@ impl<E: From<PyException>> PyInt<E> {
 
     fn new_other_width() -> Self {
         let path = parse_quote!(fireflow_types::other_width::OtherWidth);
-        let d = format!(
-            "if {ARG_TOKEN} is less than {min} and greater than {max}",
-            min = code("8"),
-            max = code("20")
-        );
-        let e = PyException::new_config().desc(d);
-        Self::new_int(RsInt::NonZeroU8).rstype(path).exc(e)
+        Self::new_int(RsInt::NonZeroU8).rstype(path)
     }
 }
 
-impl<E> PyFloat<E> {
+impl PyFloat {
     fn rstype(self, rstype: Path) -> Self {
-        Self::new(self.rs, Some(rstype), self.exc)
-    }
-
-    fn exc(self, exc: impl Into<E>) -> Self {
-        Self::new(self.rs, self.rstype, Some(exc.into()))
-    }
-
-    fn map_exc<F, E1>(self, f: F) -> PyFloat<E1>
-    where
-        F: FnOnce(E) -> E1,
-    {
-        PyFloat::new(self.rs, self.rstype, self.exc.map(f))
+        Self::new(self.rs, Some(rstype))
     }
 
     impl_py_num_defaults!("0.0".into());
-}
 
-impl<E: From<PyException>> PyFloat<E> {
     fn new_non_negative_float() -> Self {
-        let d = format!("if {ARG_TOKEN} is negative, {NAN}, {INF}, or {NEG_INF}");
-        let e = PyException::new_invalid_keyword().desc(d);
-        Self::from(RsFloat::F32).exc(e)
+        Self::from(RsFloat::F32)
     }
 
     fn new_positive_float() -> Self {
-        let d = format!(
-            "if {ARG_TOKEN} is negative, {zero}, {NAN}, {INF}, or {NEG_INF}",
-            zero = code("0.0")
-        );
-        let e = PyException::new_invalid_keyword().desc(d);
-        Self::from(RsFloat::F32).exc(e)
+        Self::from(RsFloat::F32)
     }
 
     fn new_text_range() -> Self {
@@ -8701,133 +8422,66 @@ impl<E: From<PyException>> PyFloat<E> {
     }
 }
 
-impl<E> PyStr<E> {
+impl PyStr {
     impl_py_prim_rstype!();
-    impl_py_prim_exc!();
     impl_py_prim_doc_default!("\"\"".into(), String);
-    impl_py_prim_map_exc!(PyStr);
-}
-
-impl<E: From<PyException>> PyStr<E> {
-    fn new_regexp() -> Self {
-        let desc = format!(
-            "if {ARG_TOKEN} is not a valid regular expression \
-             as described in {REGEXP_REF}"
-        );
-        let exc = PyException::new_config().desc(desc);
-        Self::default().exc(exc)
-    }
 
     fn new_meas_or_gate_index() -> Self {
         let path = parse_quote!(fireflow_core::text::keywords::MeasOrGateIndex);
-        let d = format!(
-            "if {ARG_TOKEN} is not like {px} or {gx} \
-             where {x} is an integer one or greater",
-            px = code("P<X>"),
-            gx = code("P<X>"),
-            x = code("X"),
-        );
-        let e = PyException::new_pyreflow(PyreflowError::ParseKeywordValue).desc(d);
-        Self::default().rstype(path).exc(e)
+        Self::default().rstype(path)
     }
 
     fn new_ne_str_inner(path: Path) -> Self {
-        let d = format!("if {ARG_TOKEN} is empty");
-        let e = PyException::new_invalid_keyword().desc(d);
-        Self::default().rstype(path).exc(e)
+        Self::default().rstype(path)
     }
 
     fn new_time_pattern() -> Self {
-        let exc_desc = format!(
-            "if {ARG_TOKEN} does not have specifiers for hours, minutes, \
-             seconds, and optionally sub-seconds (where {b60} and {b100} \
-             correspond to {TIMEPATTERN_NAME3_0} and {TIMEPATTERN_NAME3_1} \
-             respectively) as outlined in {CHRONO_REF}",
-            b60 = code_str(tc::BASE60_SECOND_SPEC),
-            b100 = code_str(tc::BASE100_SECOND_SPEC),
-        );
-        let exc = PyException::new_config().desc(exc_desc);
         let path = parse_quote!(fireflow_types::timepattern::TimePattern);
-        Self::default().rstype(path).exc(exc)
+        Self::default().rstype(path)
     }
 
     fn new_date_pattern() -> Self {
         let path = parse_quote!(fireflow_types::datepattern::DatePattern);
-        let desc = format!(
-            "if {ARG_TOKEN} does not have year, month, and day specifiers \
-             as outlined in {CHRONO_REF}"
-        );
-        let exc = PyException::new_config().desc(desc);
-        Self::default().rstype(path).exc(exc)
+        Self::default().rstype(path)
     }
 }
 
-impl<E> PyBool<E> {
+impl PyBool {
     impl_py_prim_rstype!();
     impl_py_prim_doc_default!("False".into(), bool);
-    impl_py_prim_map_exc!(PyBool);
 }
 
-impl<E> PyBytes<E> {
-    // impl_py_prim_rstype!();
+impl PyBytes {
     impl_py_prim_doc_default!("b\"\"".into(), Vec);
-    impl_py_prim_map_exc!(PyBytes);
 }
 
-impl<E: From<PyException>> PyBytes<E> {}
-
-impl<E> PyDecimal<E> {
+impl PyDecimal {
     impl_py_prim_doc_default!("0".into(), bigdecimal::BigDecimal);
-    impl_py_prim_map_exc!(PyDecimal);
 }
 
-impl<E> PyDate<E> {
-    impl_py_prim_map_exc!(PyDate);
-}
-
-impl<E> PyTime<E> {
-    impl_py_prim_map_exc!(PyTime);
-}
-
-impl<E> PyDatetime<E> {
+impl PyDatetime {
     impl_py_prim_rstype!();
-    impl_py_prim_map_exc!(PyDatetime);
 }
 
-impl<E> PyDict<E> {
-    fn new1(key: impl Into<PyType<E>>, value: impl Into<PyType<E>>) -> Self {
-        Self::new(key.into(), value.into(), None, None)
+impl PyDict {
+    fn new1(key: impl Into<PyType>, value: impl Into<PyType>) -> Self {
+        Self::new(key.into(), value.into(), None)
     }
 
     fn new_dummy() -> Self {
         Self::new1(PyType::Dummy, PyType::Dummy)
     }
 
-    // fn rstype(self, rstype: Path) -> Self {
-    //     Self::new(self.key, self.value, Some(rstype), self.exc)
-    // }
-
     impl_py_prim_doc_default!("{}".into(), hashbrown::HashMap);
 
-    fn map_exc<F: Clone + Fn(E) -> E1, E1>(self, f: F) -> PyDict<E1> {
-        PyDict::new(
-            self.key.map_exc(f.clone()),
-            self.value.map_exc(f.clone()),
-            self.rstype,
-            self.exc.map(f),
-        )
-    }
-}
-
-impl<E: From<PyException>> PyDict<E> {
     fn new_keywords() -> Self {
         Self::new1(PyAlias::new_ne_str(), PyAlias::new_ne_str())
     }
 }
 
-impl<E> PyList<E> {
-    fn new1(inner: impl Into<PyType<E>>) -> Self {
-        Self::new(inner, None, None)
+impl PyList {
+    fn new1(inner: impl Into<PyType>) -> Self {
+        Self::new(inner, None)
     }
 
     fn new_dummy() -> Self {
@@ -8839,28 +8493,20 @@ impl<E> PyList<E> {
     // }
 
     fn rstype(self, rstype: Path) -> Self {
-        Self::new(self.inner, Some(rstype), self.exc)
+        Self::new(self.inner, Some(rstype))
     }
 
     impl_py_prim_doc_default!("[]".into(), Vec);
 
-    fn map_exc<F: Clone + Fn(E) -> E1, E1>(self, f: F) -> PyList<E1> {
-        PyList::new(self.inner.map_exc(f.clone()), self.rstype, self.exc.map(f))
-    }
-}
-
-impl<E: From<PyException>> PyList<E> {
-    fn new_non_empty(inner: impl Into<PyType<E>>, inner_path: Option<&Path>) -> Self {
+    fn new_non_empty(inner: impl Into<PyType>, inner_path: Option<&Path>) -> Self {
         let nonempty = quote!(nonempty::NEVec);
-        let d = format!("if {ARG_TOKEN} is empty");
-        let e = PyException::new_invalid_keyword().desc(d);
         let path: Option<Path> = inner_path.map(|p| parse_quote!(#nonempty<#p>));
-        Self::new(inner, path, Some(e.into()))
+        Self::new(inner, path)
     }
 
     fn new_others() -> Self {
         let path: Path = parse_quote!(fireflow_core::core::Others);
-        Self::new(PyAlias::new_other(), path, None)
+        Self::new(PyAlias::new_other(), path)
     }
 
     fn new_vertices() -> Self {
@@ -8954,8 +8600,8 @@ impl PyStrLiteral {
     }
 }
 
-impl<E> PyOpt<E> {
-    fn new1(x: impl Into<PyType<E>>) -> Self {
+impl PyOpt {
+    fn new1(x: impl Into<PyType>) -> Self {
         Self::new(x, None, false)
     }
 
@@ -8990,70 +8636,44 @@ impl<E> PyOpt<E> {
         }
     }
 
-    fn map_exc<F: Clone + Fn(E) -> E1, E1>(self, f: F) -> PyOpt<E1> {
-        PyOpt::new(self.inner.map_exc(f), self.rstype, self.default_from_inner)
-    }
-}
-
-impl<E: From<PyException>> PyOpt<E> {
     fn new_scale2_0() -> Self {
         let path: Path = parse_quote!(fireflow_core::meas::OpticalScale2_0);
-        let d = format!("if {ARG_TOKEN} has log scale floats which are not both positive");
-        let exc = PyException::new_invalid_keyword().desc(d);
         let inner = PyAlias::new_py(["typing"], "OpticalScale2_0")
-            .exc(exc)
             .rstype(path.clone())
             .set_default(PyTuple::default());
         Self::new1(inner).rstype(path).default_from_inner()
     }
 }
 
-impl<E> Default for PyTuple<E> {
+impl Default for PyTuple {
     fn default() -> Self {
-        Self::new(vec![], None, None)
+        Self::new(vec![], None)
     }
 }
 
-impl<T, E> FromIterator<T> for PyTuple<E>
+impl<T> FromIterator<T> for PyTuple
 where
-    T: Into<PyType<E>>,
+    T: Into<PyType>,
 {
     fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
-        Self::new(iter.into_iter().map(Into::into).collect(), None, None)
+        Self::new(iter.into_iter().map(Into::into).collect(), None)
     }
 }
 
-impl<E> PyTuple<E> {
-    fn new1(x: impl Into<PyType<E>>) -> Self {
-        Self::new(vec![x.into()], None, None)
+impl PyTuple {
+    fn new1(x: impl Into<PyType>) -> Self {
+        Self::new(vec![x.into()], None)
     }
 
-    fn add(mut self, x: impl Into<PyType<E>>) -> Self {
+    fn add(mut self, x: impl Into<PyType>) -> Self {
         self.inner.push(x.into());
         self
     }
 
     fn rstype(self, rstype: Path) -> Self {
-        Self::new(self.inner, Some(rstype), self.exc)
+        Self::new(self.inner, Some(rstype))
     }
 
-    // fn exc(self, exc: impl Into<E>) -> Self {
-    //     Self::new(self.inner, self.rstype, Some(exc.into()))
-    // }
-
-    fn map_exc<F: Clone + Fn(E) -> E1, E1>(self, f: F) -> PyTuple<E1> {
-        PyTuple::new(
-            self.inner
-                .into_iter()
-                .map(|x| x.map_exc(f.clone()))
-                .collect(),
-            self.rstype,
-            self.exc.map(f),
-        )
-    }
-}
-
-impl<E: From<PyException>> PyTuple<E> {
     fn new_unigate() -> Self {
         [PyDecimal::default(), PyDecimal::default()]
             .into_iter()
@@ -9062,25 +8682,25 @@ impl<E: From<PyException>> PyTuple<E> {
     }
 }
 
-impl<T, E> FromIterator<T> for PyUnion<E>
+impl<T> FromIterator<T> for PyUnion
 where
-    T: Into<PyType<E>>,
+    T: Into<PyType>,
 {
     fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
         let mut it = iter.into_iter();
         let x0 = it.next().expect("Union cannot be empty");
         let x1 = it.next().expect("Union must have at least 2 types");
         let xs = it.map(Into::into).collect();
-        Self::new(x0, x1, xs, None, None)
+        Self::new(x0, x1, xs, None)
     }
 }
 
-impl<E> PyUnion<E> {
-    fn new2(x: impl Into<PyType<E>>, y: impl Into<PyType<E>>) -> Self {
-        Self::new(x, y, vec![], None, None)
+impl PyUnion {
+    fn new2(x: impl Into<PyType>, y: impl Into<PyType>) -> Self {
+        Self::new(x, y, vec![], None)
     }
 
-    // fn add(mut self, x: impl Into<PyType<E>>) -> Self {
+    // fn add(mut self, x: impl Into<PyType>) -> Self {
     //     self.tail.push(x.into());
     //     self
     // }
@@ -9090,36 +8710,11 @@ impl<E> PyUnion<E> {
         self
     }
 
-    fn exc(self, exc: impl Into<E>) -> Self {
-        Self::new(
-            self.head0,
-            self.head1,
-            self.tail,
-            self.rstype,
-            Some(exc.into()),
-        )
-    }
-
     fn doc_rs_default(&self) -> TokenStream2 {
         let rt = &self.rstype;
         quote!(#rt::default())
     }
 
-    fn map_exc<F: Clone + Fn(E) -> E1, E1>(self, f: F) -> PyUnion<E1> {
-        PyUnion::new(
-            self.head0.map_exc(f.clone()),
-            self.head1.map_exc(f.clone()),
-            self.tail
-                .into_iter()
-                .map(|x| x.map_exc(f.clone()))
-                .collect(),
-            self.rstype,
-            self.exc.map(f),
-        )
-    }
-}
-
-impl<E: From<PyException>> PyUnion<E> {
     fn new_measurement(version: Version) -> Self {
         let element_path = element_path(version);
         Self::new2(
@@ -9144,14 +8739,11 @@ impl<E: From<PyException>> PyUnion<E> {
     }
 
     fn new_gate_scale() -> Self {
-        let d = format!("if {ARG_TOKEN} has log scale floats which are not both positive");
-        let exc = PyException::new_invalid_keyword().desc(d);
         Self::new2(
             PyTuple::default(),
-            repeat_n(RsFloat::F32, 2).collect::<PyTuple<_>>(),
+            repeat_n(RsFloat::F32, 2).collect::<PyTuple>(),
         )
         .rstype(keyword_path("GateScale"))
-        .exc(exc)
     }
 
     fn new_anycoretext() -> Self {
@@ -9176,13 +8768,13 @@ impl<E: From<PyException>> PyUnion<E> {
     }
 }
 
-impl<E> PyClass<E> {
+impl PyClass {
     fn new1(pyname: impl fmt::Display) -> Self {
-        Self::new(pyname.to_string(), vec![], vec![], None, None)
+        Self::new(pyname.to_string(), vec![], vec![], None)
     }
 
     fn rstype(self, rstype: Path) -> Self {
-        Self::new(self.pyname, self.docpath, self.stubpath, Some(rstype), None)
+        Self::new(self.pyname, self.docpath, self.stubpath, Some(rstype))
     }
 
     fn docpath(self, docpath: impl IntoIterator<Item = impl fmt::Display>) -> Self {
@@ -9194,7 +8786,6 @@ impl<E> PyClass<E> {
                 .collect::<Vec<_>>(),
             self.stubpath,
             self.rstype,
-            self.exc,
         )
     }
 
@@ -9220,28 +8811,6 @@ impl<E> PyClass<E> {
         Self::new1(name).docpath(ds).rstype(parse_quote!(#pyname))
     }
 
-    fn exc(self, e: impl Into<E>) -> Self {
-        Self::new(
-            self.pyname,
-            self.docpath,
-            self.stubpath,
-            self.rstype,
-            Some(e.into()),
-        )
-    }
-
-    fn map_exc<F: FnOnce(E) -> E1, E1>(self, f: F) -> PyClass<E1> {
-        PyClass::new(
-            self.pyname,
-            self.docpath,
-            self.stubpath,
-            self.rstype,
-            self.exc.map(f),
-        )
-    }
-}
-
-impl<E: From<PyException>> PyClass<E> {
     fn new_optical(version: Version) -> Self {
         let n = format!("Optical{}", version.short_underscore());
         Self::new_py([""; 0], n)
@@ -9279,9 +8848,9 @@ impl<E: From<PyException>> PyClass<E> {
     }
 }
 
-impl<E> PyAlias<E> {
+impl PyAlias {
     fn new1(pyname: impl fmt::Display) -> Self {
-        Self::new(pyname.to_string(), vec![], vec![], vec![], None, None, None)
+        Self::new(pyname.to_string(), vec![], vec![], vec![], None, None)
     }
 
     fn new_py(
@@ -9304,7 +8873,6 @@ impl<E> PyAlias<E> {
             self.generics,
             self.rstype,
             self.default_pytype,
-            self.exc,
         )
     }
 
@@ -9319,11 +8887,10 @@ impl<E> PyAlias<E> {
             self.generics,
             self.rstype,
             self.default_pytype,
-            self.exc,
         )
     }
 
-    fn add_generics(mut self, generics: impl IntoIterator<Item = PyType<E>>) -> Self {
+    fn add_generics(mut self, generics: impl IntoIterator<Item = PyType>) -> Self {
         self.generics = generics.into_iter().collect();
         self
     }
@@ -9336,23 +8903,10 @@ impl<E> PyAlias<E> {
             self.generics,
             Some(rstype),
             self.default_pytype,
-            None,
         )
     }
 
-    fn exc(self, e: impl Into<E>) -> Self {
-        Self::new(
-            self.pyname,
-            self.docpath,
-            self.stubpath,
-            self.generics,
-            self.rstype,
-            self.default_pytype,
-            Some(e.into()),
-        )
-    }
-
-    fn set_default(mut self, pt: impl Into<PyType<E>>) -> Self {
+    fn set_default(mut self, pt: impl Into<PyType>) -> Self {
         self.default_pytype = Some(pt.into());
         self
     }
@@ -9374,26 +8928,9 @@ impl<E> PyAlias<E> {
         self.rs_default()
     }
 
-    fn map_exc<F: Clone + Fn(E) -> E1, E1>(self, f: F) -> PyAlias<E1> {
-        PyAlias::new(
-            self.pyname,
-            self.docpath,
-            self.stubpath,
-            self.generics
-                .into_iter()
-                .map(|p| p.map_exc(f.clone()))
-                .collect(),
-            self.rstype,
-            self.default_pytype.map(|d| d.map_exc(f.clone())),
-            self.exc.map(f),
-        )
-    }
-}
-
-impl<E: From<PyException>> PyAlias<E> {
     fn new_correction(seg: AnySegment, is_header: bool) -> Self {
         let path = seg.correction_path(is_header);
-        let inner: PyTuple<_> = [RsInt::I32, RsInt::I32].into_iter().collect();
+        let inner: PyTuple = [RsInt::I32, RsInt::I32].into_iter().collect();
         Self::new_py(["typing"], "OffsetCorrection")
             .rstype(path)
             .set_default(inner)
@@ -9419,10 +8956,7 @@ impl<E: From<PyException>> PyAlias<E> {
         Self::new_py(["typing"], "VersionOverride").rstype(path)
     }
 
-    fn new_selector(inner: impl Into<PyType<E>>) -> Self
-    where
-        PyType<E>: Clone,
-    {
+    fn new_selector(inner: impl Into<PyType>) -> Self {
         let inner_pt = inner.into();
         let outer_path = quote!(fireflow_core::selector::Selector);
         let inner_path = inner_pt.as_rust_type();
@@ -9433,10 +8967,7 @@ impl<E: From<PyException>> PyAlias<E> {
             .set_default(inner_pt)
     }
 
-    fn new_appendable_selector(inner: impl Into<PyType<E>>) -> Self
-    where
-        PyType<E>: Clone,
-    {
+    fn new_appendable_selector(inner: impl Into<PyType>) -> Self {
         let inner_pt = inner.into();
         let outer_path = quote!(fireflow_core::selector::AppendableSelector);
         let inner_path = inner_pt.as_rust_type();
@@ -9449,12 +8980,7 @@ impl<E: From<PyException>> PyAlias<E> {
 
     fn new_scale3_0() -> Self {
         let path = parse_quote! {fireflow_core::meas::OpticalScale3_0};
-        let d = format!("if {ARG_TOKEN} has log scale floats which are not both positive");
-        let exc = PyException::new_invalid_keyword().desc(d);
-        // TODO the linear gain should also be positive
-        Self::new_py(["typing"], "OpticalScale3_0")
-            .rstype(path)
-            .exc(exc)
+        Self::new_py(["typing"], "OpticalScale3_0").rstype(path)
     }
 
     fn new_arg_bytes() -> Self {
@@ -9522,12 +9048,7 @@ impl<E: From<PyException>> PyAlias<E> {
 
     fn new_shortname() -> Self {
         let path = parse_quote!(fireflow_core::types::shortname::Shortname);
-        let d = format!(
-            "if {ARG_TOKEN} is {blank} or contains commas",
-            blank = code_str("")
-        );
-        let e = PyException::new_parse_keyval().desc(d);
-        Self::new_py(["typing"], "Shortname").rstype(path).exc(e)
+        Self::new_py(["typing"], "Shortname").rstype(path)
     }
 
     fn new_timestep() -> Self {
@@ -9541,38 +9062,21 @@ impl<E: From<PyException>> PyAlias<E> {
     }
 
     fn new_py_byteord(nbytes: Option<usize>) -> Self {
-        let (path, exc_desc) = if let Some(n) = nbytes {
+        let path = if let Some(n) = nbytes {
             let sizedbyteord_path: Path = parse_quote!(PyByteOrder);
             // the weird colon is needed because we need the default rust
             // expression to go like "Type::<X>::default()"
-            let p = parse_quote!(#sizedbyteord_path::<#n>);
-            let d = format!(
-                "if {ARG_TOKEN} is not {BYTEORD_LITTLE_STR}, {BYTEORD_BIG_STR}, \
-                 or a list of all integers from 1 to {n} in any order"
-            );
-            (p, d)
+            parse_quote!(#sizedbyteord_path::<#n>)
         } else {
-            let p = parse_quote!(fireflow_core::text::byteord::AnyByteOrder);
-            let d = format!(
-                "if {ARG_TOKEN} is not {BYTEORD_LITTLE_STR}, {BYTEORD_BIG_STR}, \
-                 or a list of unique integers in any order"
-            );
-            (p, d)
+            parse_quote!(fireflow_core::text::byteord::AnyByteOrder)
         };
-        let exc = PyException::new_invalid_keyword().desc(exc_desc);
-        Self::new_py(["typing"], "ByteOrd").rstype(path).exc(exc)
+        Self::new_py(["typing"], "ByteOrd").rstype(path)
     }
 
     fn new_float_range(nbytes: usize) -> Self {
         let i = format_ident!("F{:02}Range", nbytes.checked_mul(8).unwrap());
-        let msg = format!(
-            "if {ARG_TOKEN} is {NAN}, {INF}, {NEG_INF}, \
-             or outside the bounds of a {}-bit float",
-            nbytes.checked_mul(8).unwrap(),
-        );
-        let e = PyException::new_invalid_keyword().desc(msg);
         let path = parse_quote!(fireflow_core::data::#i);
-        Self::new_py(["typing"], "FloatRange").rstype(path).exc(e)
+        Self::new_py(["typing"], "FloatRange").rstype(path)
     }
 
     fn new_std_keywords() -> Self {
@@ -9677,15 +9181,12 @@ impl<E: From<PyException>> PyAlias<E> {
             .set_default(PyDict::new_dummy())
     }
 
-    fn new_meas_with_name_and_scale(version: Version) -> Self
-    where
-        E: Clone,
-    {
-        let name_pytype = PyType::<PyException>::new_versioned_shortname(version);
+    fn new_meas_with_name_and_scale(version: Version) -> Self {
+        let name_pytype = PyType::new_versioned_shortname(version);
         let name_rstype = name_pytype.as_rust_type();
         let meas_opt_pyname = pyoptical(version);
         let meas_tmp_pyname = pytemporal(version);
-        let scale_pytype = PyType::<PyException>::new_scale(version);
+        let scale_pytype = PyType::new_scale(version);
         let scale_rstype = scale_pytype.as_rust_type();
         let meas_argtype = parse_quote!(PyEithers<#name_rstype, #meas_tmp_pyname, #meas_opt_pyname, #scale_rstype>);
         let vsu = version.short_underscore();
@@ -9809,31 +9310,7 @@ impl<E: From<PyException>> PyAlias<E> {
     }
 }
 
-impl<E> PyType<E> {
-    fn map_exc<F: Clone + Fn(E) -> E1, E1>(self, f: F) -> PyType<E1> {
-        match self {
-            Self::Bool(x) => x.map_exc(f).into(),
-            Self::Bytes(x) => x.map_exc(f).into(),
-            Self::Str(x) => x.map_exc(f).into(),
-            Self::Int(x) => x.map_exc(f).into(),
-            Self::Float(x) => x.map_exc(f).into(),
-            Self::Decimal(x) => x.map_exc(f).into(),
-            Self::List(x) => x.map_exc(f).into(),
-            Self::Dict(x) => x.map_exc(f).into(),
-            Self::Date(x) => x.map_exc(f).into(),
-            Self::Time(x) => x.map_exc(f).into(),
-            Self::Datetime(x) => x.map_exc(f).into(),
-            Self::PyClass(x) => x.map_exc(f).into(),
-            Self::PyAlias(x) => x.map_exc(f).into(),
-            Self::Option(x) => x.map_exc(f).into(),
-            Self::Union(x) => x.map_exc(f).into(),
-            Self::Tuple(xs) => xs.map_exc(f).into(),
-            Self::StrLiteral(x) => x.into(),
-            Self::IntLiteral(x) => x.into(),
-            Self::Dummy => PyType::Dummy,
-        }
-    }
-
+impl PyType {
     fn doc_text_default(&self) -> String {
         match self {
             Self::Bool(x) => x.doc_text_default(),
@@ -9891,15 +9368,10 @@ impl<E> PyType<E> {
         }
     }
 
-    fn stub_type(&self) -> String
-    where
-        E: Clone + PartialEq + Eq + Hash,
-    {
+    fn stub_type(&self) -> String {
         self.as_atom().flatten_unions().stub_type()
     }
-}
 
-impl<E: From<PyException>> PyType<E> {
     fn new_versioned_shortname(version: Version) -> Self {
         if version < Version::FCS3_1 {
             PyOpt::new1(PyAlias::new_shortname()).into()
@@ -9919,119 +9391,25 @@ impl<E: From<PyException>> PyType<E> {
     }
 }
 
-impl ArgPyType {
-    fn as_exceptions(&self) -> Vec<ArgPyException> {
-        let go = |e: &Option<ArgPyException>| e.iter().cloned().collect();
-        let walk = |mut acc: Vec<ArgPyException>, pt: &Self| {
-            acc.extend(pt.as_exceptions());
-            acc
-        };
-        // TODO clean this up
-        match self {
-            Self::Bool(x) => go(&x.exc),
-            Self::Bytes(x) => go(&x.exc),
-            Self::Str(x) => go(&x.exc),
-            Self::Int(x) => go(&x.exc),
-            Self::Float(x) => go(&x.exc),
-            Self::Decimal(x) => go(&x.exc),
-            Self::Date(x) => go(&x.exc),
-            Self::Time(x) => go(&x.exc),
-            Self::Datetime(x) => go(&x.exc),
-            Self::PyClass(x) => go(&x.exc),
-            Self::PyAlias(x) => go(&x.exc),
-            Self::Option(x) => walk(vec![], &x.inner),
-            Self::Union(x) => {
-                let acc0 = x.exc.iter().cloned().collect();
-                let acc1 = walk(walk(acc0, &x.head0), &x.head1);
-                x.tail.iter().fold(acc1, walk)
-            }
-            Self::List(x) => {
-                let y = x
-                    .inner
-                    .clone()
-                    .map_exc(|e| e.map_mod(ExcNameMod::add_list))
-                    .as_exceptions();
-                x.exc.iter().cloned().chain(y).collect()
-            }
-            Self::Dict(x) => {
-                let k = x
-                    .key
-                    .clone()
-                    .map_exc(|e| e.map_mod(ExcNameMod::add_dict_key))
-                    .as_exceptions();
-                let v = x
-                    .value
-                    .clone()
-                    .map_exc(|e| e.map_mod(ExcNameMod::add_dict_val))
-                    .as_exceptions();
-                x.exc.iter().cloned().chain(k).chain(v).collect()
-            }
-            Self::Tuple(xs) => {
-                let fmt = |i, x: Self| x.map_exc(|e| e.map_mod(|m| ExcNameMod::add_field(m, i)));
-                let mut ys = xs.inner.iter().cloned().enumerate().map(|(i, x)| fmt(i, x));
-                let acc0 = xs.exc.clone().into_iter().collect();
-                if let Some(y) = ys.next() {
-                    let acc = walk(acc0, &y);
-                    ys.fold(acc, |a, x| walk(a, &x))
-                } else {
-                    acc0
-                }
-            }
-            Self::StrLiteral(_) | Self::IntLiteral(_) | Self::Dummy => vec![],
-        }
-    }
-}
-
-// impl RsInt {
-//     fn lower(&self) -> &'static str {
-//         match self {
-//             Self::U8 | Self::U16 | Self::U32 | Self::U64 | Self::Usize => "0",
-//             Self::NonZeroU8 | Self::NonZeroUsize => "1",
-//             Self::I32 => "-2**31",
-//             Self::I128 => "-2**127",
-//         }
-//     }
-
-//     fn upper(&self) -> String {
-//         match self {
-//             Self::U8 | Self::NonZeroU8 => "255".into(),
-//             Self::U16 => "2**16-1".into(),
-//             Self::U32 => "2**32-1".into(),
-//             Self::I32 => "2**31-1".into(),
-//             Self::I128 => "2**127-1".into(),
-//             Self::U64 => "2**64-1".into(),
-//             Self::Usize | Self::NonZeroUsize => format!("2**{}-1", usize::BITS),
-//         }
-//     }
-
-//     fn exc_desc(&self) -> String {
-//         format!(
-//             "if {ARG_TOKEN} is less than {} or greater than {}",
-//             code(self.lower()),
-//             code(self.upper())
-//         )
-//     }
-// }
-
 impl DocArgRWIvar {
     fn new_ivar_rw(
         argname: impl fmt::Display,
-        pytype: impl Into<ArgPyType>,
+        pytype: impl Into<PyType>,
         desc: impl fmt::Display,
         fallible: bool,
-        f: impl FnOnce(&Ident, &ArgPyType) -> TokenStream2,
-        g: impl FnOnce(&Ident, &ArgPyType) -> TokenStream2,
+        f: impl FnOnce(&Ident, &PyType) -> TokenStream2,
+        g: impl FnOnce(&Ident, &PyType) -> TokenStream2,
     ) -> Self {
         DocArgParam::new_param(argname, pytype, desc).into_rw(fallible, f, g)
     }
 
     fn new_opt_ivar_rw(
         argname: impl fmt::Display,
-        pytype: impl Into<ArgPyType>,
+        pytype: impl Into<PyType>,
         desc: impl fmt::Display,
         fallible: bool,
-        f: impl FnOnce(&Ident, &ArgPyType) -> TokenStream2,
-        g: impl FnOnce(&Ident, &ArgPyType) -> TokenStream2,
+        f: impl FnOnce(&Ident, &PyType) -> TokenStream2,
+        g: impl FnOnce(&Ident, &PyType) -> TokenStream2,
     ) -> Self {
         let pt = PyOpt::new1(pytype.into());
         Self::new_ivar_rw(argname, pt, desc, fallible, f, g).def_auto()
@@ -10040,13 +9418,13 @@ impl DocArgRWIvar {
     fn new_kw_ivar(kw: Kw, def: bool) -> Self {
         let path = kw.type_name();
 
-        let get_f = |_: &Ident, pt: &ArgPyType| {
+        let get_f = |_: &Ident, pt: &PyType| {
             let optional = matches!(pt, PyType::Option(_));
             let get_inner = format_ident!("{}", if optional { "metaroot_opt" } else { "metaroot" });
             let clone_inner = format_ident!("{}", if optional { "cloned" } else { "clone" });
             quote!(self.0.#get_inner::<#path>().#clone_inner())
         };
-        let set_f = |n: &Ident, _: &ArgPyType| quote!(self.0.set_metaroot(#n));
+        let set_f = |n: &Ident, _: &PyType| quote!(self.0.set_metaroot(#n));
 
         DocArgParam::new_kw_param(kw, None, def).into_rw(false, get_f, set_f)
     }
@@ -10065,7 +9443,7 @@ impl DocArgRWIvar {
             Some(d) => format!("{preamble} {d}"),
         };
 
-        let get_f = |_: &Ident, pt: &ArgPyType| {
+        let get_f = |_: &Ident, pt: &PyType| {
             if matches!(pt, PyType::Option(_)) {
                 quote! {
                     let x: &#full_path = self.0.as_ref();
@@ -10078,7 +9456,7 @@ impl DocArgRWIvar {
                 }
             }
         };
-        let set_f = |n: &Ident, _: &ArgPyType| quote!(*self.0.as_mut() = #n);
+        let set_f = |n: &Ident, _: &PyType| quote!(*self.0.as_mut() = #n);
 
         Self::new_ivar_rw(kw.fun_singular_name(), pytype, d, false, get_f, set_f).def_auto()
     }
@@ -10103,7 +9481,7 @@ impl DocArgRWIvar {
 
         let data_schema_pytype = match version {
             Version::FCS3_2 => {
-                let u: PyUnion<_> = ascii_schema
+                let u: PyUnion = ascii_schema
                     .into_iter()
                     .chain(non_mixed_schema)
                     .chain(["MixedDataSchema"])
@@ -10112,7 +9490,7 @@ impl DocArgRWIvar {
                 u.rstype(parse_quote!(PyDataSchema3_2))
             }
             Version::FCS3_1 => {
-                let u: PyUnion<_> = ascii_schema
+                let u: PyUnion = ascii_schema
                     .into_iter()
                     .chain(non_mixed_schema)
                     .map(PyClass::new1)
@@ -10120,7 +9498,7 @@ impl DocArgRWIvar {
                 u.rstype(parse_quote!(PyNonMixedDataSchema))
             }
             _ => {
-                let u: PyUnion<_> = ascii_schema
+                let u: PyUnion = ascii_schema
                     .into_iter()
                     .chain(ordered_schema)
                     .map(PyClass::new1)
@@ -10331,7 +9709,7 @@ impl DocArgRWIvar {
         let inner = gm_pytype
             .into_iter()
             .chain([reg_pytype, gtype])
-            .collect::<PyTuple<_>>();
+            .collect::<PyTuple>();
 
         let pytype = PyAlias::new_py(["typing"], format!("AppliedGates{vsu}"))
             .rstype(parse_quote!(#rstype))
@@ -10412,8 +9790,8 @@ impl DocArgRWIvar {
 
     fn new_pseudo_nonstandard_keywords_ivar(
         desc: &str,
-        f: impl FnOnce(&Ident, &ArgPyType) -> TokenStream2,
-        g: impl FnOnce(&Ident, &ArgPyType) -> TokenStream2,
+        f: impl FnOnce(&Ident, &PyType) -> TokenStream2,
+        g: impl FnOnce(&Ident, &PyType) -> TokenStream2,
     ) -> Self {
         let p = PyAlias::new_pnonstd_keywords();
         Self::new_ivar_rw("pseudo_nonstandard_keywords", p, desc, false, f, g).def_auto()
@@ -10421,8 +9799,8 @@ impl DocArgRWIvar {
 
     fn new_nonstandard_keywords_ivar(
         desc: &str,
-        f: impl FnOnce(&Ident, &ArgPyType) -> TokenStream2,
-        g: impl FnOnce(&Ident, &ArgPyType) -> TokenStream2,
+        f: impl FnOnce(&Ident, &PyType) -> TokenStream2,
+        g: impl FnOnce(&Ident, &PyType) -> TokenStream2,
     ) -> Self {
         let p = PyAlias::new_nonstd_keywords();
         Self::new_ivar_rw("nonstandard_keywords", p, desc, false, f, g).def_auto()
@@ -10436,9 +9814,9 @@ impl DocArgRWIvar {
 impl DocArgROIvar {
     fn new_ivar_ro(
         argname: impl fmt::Display + Clone,
-        pytype: impl Into<ArgPyType>,
+        pytype: impl Into<PyType>,
         desc: impl fmt::Display,
-        f: impl FnOnce(&Ident, &ArgPyType) -> TokenStream2,
+        f: impl FnOnce(&Ident, &PyType) -> TokenStream2,
     ) -> Self {
         DocArgParam::new_param(argname, pytype, desc).into_ro(f)
     }
@@ -10564,7 +9942,7 @@ impl DocArgROIvar {
 impl DocArgParam {
     fn new_param(
         argname: impl fmt::Display,
-        pytype: impl Into<ArgPyType>,
+        pytype: impl Into<PyType>,
         desc: impl fmt::Display,
     ) -> Self {
         let pt = pytype.into();
@@ -10618,13 +9996,13 @@ impl DocArgParam {
 
     fn new_opt_param(
         name: impl fmt::Display,
-        pytype: impl Into<ArgPyType>,
+        pytype: impl Into<PyType>,
         desc: impl fmt::Display,
     ) -> Self {
         Self::new_param(name, PyOpt::new1(pytype), desc).def_auto()
     }
 
-    fn into_ro(self, f: impl FnOnce(&Ident, &ArgPyType) -> TokenStream2) -> DocArgROIvar {
+    fn into_ro(self, f: impl FnOnce(&Ident, &PyType) -> TokenStream2) -> DocArgROIvar {
         let methods = GetMethod::from_pytype(self.argname.as_str(), &self.pytype, f);
         DocArgROIvar::new(self.argname, self.pytype, self.desc, self.default, methods)
     }
@@ -10632,8 +10010,8 @@ impl DocArgParam {
     fn into_rw(
         self,
         fallible: bool,
-        f: impl FnOnce(&Ident, &ArgPyType) -> TokenStream2,
-        g: impl FnOnce(&Ident, &ArgPyType) -> TokenStream2,
+        f: impl FnOnce(&Ident, &PyType) -> TokenStream2,
+        g: impl FnOnce(&Ident, &PyType) -> TokenStream2,
     ) -> DocArgRWIvar {
         let methods =
             GetSetMethods::from_pytype(self.argname.as_str(), &self.pytype, fallible, f, g);
@@ -10825,10 +10203,12 @@ impl DocArgParam {
 
     fn new_textdelim_param() -> Self {
         let path = parse_quote!(fireflow_types::textdelim::TEXTDelim);
-        let d = format!("if {ARG_TOKEN} is not between 1 and 126");
-        let exc = PyException::new_config().desc(d);
-        let pytype = PyInt::from(RsInt::U8).rstype(path).exc(exc);
-        let desc = format!("Delimiter to use when writing {TEXT}.");
+        let exc = PyreflowError::Config.fmt_ref();
+        let pytype = PyInt::from(RsInt::U8).rstype(path);
+        let desc = format!(
+            "Delimiter to use when writing {TEXT}. \
+             Raise {exc} if not between 1 and 126"
+        );
         Self::new_param(ta::DELIM, pytype, desc).def(DocDefault::Int(30))
     }
 
@@ -10956,8 +10336,13 @@ impl DocArgParam {
 
     fn new_scale_param(version: Version) -> Self {
         let pt = PyType::new_scale(version);
-        let desc = "The scale to insert. Must be compatible with the \
-                    datatype of the column to be inserted.";
+        let rel_exc = PyreflowError::Relational.fmt_ref();
+        let log_exc = PyreflowError::InvalidKeywordValue.fmt_ref();
+        let desc = format!(
+            "The scale to insert. Raise {rel_exc} if not compatible with the \
+             datatype of the column to be inserted. Also raise {log_exc} if \
+             scale is logarithmic and both floats are not positive."
+        );
         let ret = Self::new_param("scale", pt, desc);
         if version == Version::FCS2_0 {
             ret.def_auto()
@@ -10972,18 +10357,16 @@ impl DocArgParam {
     }
 
     fn new_data_param(polars_type: bool) -> Self {
+        let exc = PyreflowError::EventData.fmt_ref();
         let desc = format!(
             "A dataframe encoding the contents of {DATA}. Number of \
              columns must match number of measurements. May be empty. \
              Types do not necessarily need to correspond to those in the \
-             data schema but mismatches may result in truncation."
-        );
-        let d = format!(
-            "If {ARG_TOKEN} contains columns which are not \
+             data schema but mismatches may result in truncation. \
+             Raise {exc} if dataframe contains columns which are not \
              unsigned 8/16/32/64-bit integers or 32/64-bit floats"
         );
-        let exc = PyException::new_pyreflow(PyreflowError::EventData).desc(d);
-        let pt = PyClass::new_dataframe(polars_type).exc(exc);
+        let pt = PyClass::new_dataframe(polars_type);
         Self::new_param("data", pt, desc)
     }
 
@@ -11267,10 +10650,13 @@ impl DocArgParam {
 
     fn new_time_meas_pattern_param(evaled: bool) -> Self {
         let path = types_config_path("TimeMeasNamePattern");
-        let inner_pytype = PyStr::new_regexp().rstype(path);
+        let exc = PyreflowError::Config.fmt_ref();
+        let inner_pytype = PyStr::default().rstype(path);
         let d = format!(
             "A pattern to match the {PNN} of the time measurement. \
-             A blank string will be interpreted as 'no pattern'."
+             A blank string will be interpreted as 'no pattern'. \
+             Raises {exc} if not a valid regular expression \
+             as described in {REGEXP_REF}"
         );
         let pytype = if evaled {
             PyType::from(inner_pytype)
@@ -11311,7 +10697,6 @@ impl DocArgParam {
         let p = PyList::new(
             PyAlias::new_optical_only_key(),
             Some(types_config_path("OpticalOnlyKeys")),
-            None,
         );
         let d = format!(
             "Ignore optical keys in temporal measurement. These keys are \
@@ -11353,10 +10738,12 @@ impl DocArgParam {
     }
 
     fn new_date_pattern_param(evaled: bool) -> Self {
+        let exc = PyreflowError::Config.fmt_ref();
         let d = format!(
             "If supplied, will be used as an alternative pattern when parsing \
              {DATE}. If not supplied, {DATE} will be parsed according to \
-             the standard pattern which is {pat}.",
+             the standard pattern which is {pat}. Raise {exc} if month, day, \
+             and year are not specified. See {CHRONO_REF} for details.",
             pat = code_str(tc::DEFAULT_DATE_FORMAT),
         );
 
@@ -11423,21 +10810,18 @@ impl DocArgParam {
             Some(Version::FCS3_0) => fmt3_0,
             _ => fmt3_1,
         };
-        let line1 = format!(
-            "If supplied, will be used as an alternative pattern when \
-             parsing {BTIM} and {ETIM}."
-        );
-        let line2 = format!(
-            "The values {b60} or {b100} may be used to match \
-             {TIMEPATTERN_NAME3_0} or {TIMEPATTERN_NAME3_1} respectively.",
+        let exc = PyreflowError::Config.fmt_ref();
+        let arg_desc = format!(
+            "If supplied, will be used as an alternative pattern when parsing \
+             {BTIM} and {ETIM}. The values {b60} or {b100} may be used to match \
+             {TIMEPATTERN_NAME3_0} or {TIMEPATTERN_NAME3_1} respectively. \
+             If not supplied, {BTIM} and {ETIM} will be parsed according to the \
+             standard pattern which is {std_pat}. Raise {exc} if format does not \
+             have specifiers for hours, minutes, seconds, and optionally sub-seconds \
+             as described above. See {CHRONO_REF} for details.",
             b60 = code_str(tc::BASE60_SECOND_SPEC),
             b100 = code_str(tc::BASE100_SECOND_SPEC),
         );
-        let line3 = format!(
-            "If not supplied, {BTIM} and {ETIM} will be parsed \
-             according to the standard pattern which is {std_pat}.",
-        );
-        let arg_desc = [line1, line2, line3].into_iter().join(" ");
 
         let inner = PyOpt::new1(PyStr::new_time_pattern());
         let pt = if evaled {
@@ -11571,7 +10955,13 @@ impl DocArgParam {
 
     fn new_other_width_param() -> Self {
         let pt = PyInt::new_other_width();
-        let desc = format!("Width (in bytes) to use when parsing {OTHER} offsets.");
+        let exc = PyreflowError::Config.fmt_ref();
+        let desc = format!(
+            "Width (in bytes) to use when parsing {OTHER} offsets. \
+             Raise {exc} if less than {min} and greater than {max}",
+            min = code("8"),
+            max = code("20")
+        );
         Self::new_param(ta::OTHER_WIDTH, pt, desc).def(DocDefault::Int(8))
     }
 
@@ -12067,7 +11457,7 @@ impl DocArgParam {
 }
 
 impl DocDefault {
-    fn as_value(&self, pytype: &ArgPyType) -> (String, TokenStream2) {
+    fn as_value(&self, pytype: &PyType) -> (String, TokenStream2) {
         let err = || {
             panic!(
                 "Arg type '{}' does not match default type '{}'",
@@ -12210,7 +11600,7 @@ impl MethodDocString {
         Self::new(summary.to_string(), vec![], vec![], None)
     }
 
-    fn returns(self, returns: DocReturn<RetPyType>) -> Self {
+    fn returns(self, returns: DocReturn<PyType>) -> Self {
         Self::new(self.summary, self.paragraphs, self.args, Some(returns))
     }
 
@@ -12227,7 +11617,7 @@ impl MethodDocString {
 }
 
 impl IvarDocString {
-    fn new_ivar(summary: impl fmt::Display, ret_type: impl Into<ArgPyType>) -> Self {
+    fn new_ivar(summary: impl fmt::Display, ret_type: impl Into<PyType>) -> Self {
         Self::new(summary.to_string(), vec![], (), DocReturn::new(ret_type))
     }
 
@@ -12239,7 +11629,7 @@ impl IvarDocString {
         mut self,
         class: &Ident,
         name: impl fmt::Display,
-        f: impl FnOnce(&Ident, &ArgPyType) -> TokenStream2,
+        f: impl FnOnce(&Ident, &PyType) -> TokenStream2,
     ) -> TokenStream2 {
         let stub = self.impl_property_stub(class, &name);
         self.append_summary_or_paragraph("read-only", "This attribute is read-only.");
@@ -12267,8 +11657,8 @@ impl IvarDocString {
         class: &Ident,
         name: impl fmt::Display,
         fallible: bool,
-        get_fun: impl FnOnce(&Ident, &ArgPyType) -> TokenStream2,
-        set_fun: impl FnOnce(&Ident, &ArgPyType) -> TokenStream2,
+        get_fun: impl FnOnce(&Ident, &PyType) -> TokenStream2,
+        set_fun: impl FnOnce(&Ident, &PyType) -> TokenStream2,
     ) -> TokenStream2 {
         let stub = self.impl_attribute_stub(class, &name);
         self.append_summary_or_paragraph("read-write", "This attribute is read-write.");
@@ -12335,7 +11725,7 @@ impl FunDocString {
         Self::new(summary.to_string(), vec![], vec![], None)
     }
 
-    fn returns(self, returns: DocReturn<RetPyType>) -> Self {
+    fn returns(self, returns: DocReturn<PyType>) -> Self {
         Self::new(self.summary, self.paragraphs, self.args, Some(returns))
     }
 
@@ -12363,7 +11753,7 @@ impl FunDocString {
     }
 }
 
-impl<A, S> DocString<A, Option<DocReturn<RetPyType>>, S> {
+impl<A, S> DocString<A, Option<DocReturn<PyType>>, S> {
     fn ret_path(&self) -> TokenStream2 {
         self.returns
             .as_ref()
@@ -12514,21 +11904,19 @@ impl<A, R, S> DocString<A, R, S> {
         }
     }
 
-    fn fmt_inner<'a, 'b, F0, F1, F2, F3, I0, I1, I2>(
+    fn fmt_inner<'a, 'b, F0, F1, F3, I0, I2>(
         &'a self,
         f_args: F0,
         f_return: F1,
-        f_args_exc: F2,
+        // f_args_exc: F2,
         f_return_exc: F3,
         f: &mut fmt::Formatter<'b>,
     ) -> Result<(), fmt::Error>
     where
         F0: FnOnce(&'a A) -> I0,
         F1: FnOnce(&'a R) -> Option<String>,
-        F2: FnOnce(&'a A) -> I1,
         F3: FnOnce(&'a R) -> I2,
         I0: Iterator<Item = String> + 'a,
-        I1: Iterator<Item = NamedPyException> + 'a,
         I2: Iterator<Item = &'a ReturnPyException> + 'a,
     {
         let ps = self
@@ -12538,10 +11926,11 @@ impl<A, R, S> DocString<A, R, S> {
         let a = f_args(&self.args);
         let r = f_return(&self.returns);
         let rest = ps.chain(a).chain(r).join("\n\n");
-        let arg_es = f_args_exc(&self.args).join("\n");
+        // let arg_es = f_args_exc(&self.args).join("\n");
         let ret_es = f_return_exc(&self.returns).join("\n");
         assert!(self.summary.len() <= MAX_LINE_LEN, "summary is too long");
-        write!(f, "{}\n\n{rest}\n\n{arg_es}\n\n{ret_es}", self.summary)
+        // write!(f, "{}\n\n{rest}\n\n{arg_es}\n\n{ret_es}", self.summary)
+        write!(f, "{}\n\n{rest}\n\n{ret_es}", self.summary)
     }
 }
 
@@ -12567,15 +11956,6 @@ impl fmt::Display for ClassDocString {
         self.fmt_inner(
             |a| a.iter().map(ToString::to_string),
             |()| None,
-            |a| {
-                let es = a.iter().flat_map(|x| {
-                    x.pytype()
-                        .as_exceptions()
-                        .into_iter()
-                        .map(|e| e.into_named(x.argname()))
-                });
-                NamedPyException::merge(es).into_iter()
-            },
             |()| empty(),
             f,
         )
@@ -12587,7 +11967,6 @@ impl fmt::Display for IvarDocString {
         self.fmt_inner(
             |()| empty(),
             |r| Some(r.to_string()),
-            |()| empty(),
             |r| r.exceptions.iter(),
             f,
         )
@@ -12595,44 +11974,15 @@ impl fmt::Display for IvarDocString {
 }
 
 impl<A: fmt::Display + IsDocArg, S> fmt::Display
-    for DocString<Vec<A>, Option<DocReturn<RetPyType>>, S>
+    for DocString<Vec<A>, Option<DocReturn<PyType>>, S>
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
         self.fmt_inner(
             |a| a.iter().map(ToString::to_string),
             |r| r.as_ref().map(ToString::to_string),
-            |a| {
-                let es = a.iter().flat_map(|x| {
-                    x.pytype()
-                        .as_exceptions()
-                        .into_iter()
-                        .map(|e| e.into_named(x.argname()))
-                });
-                NamedPyException::merge(es).into_iter()
-            },
             |r| r.as_ref().map(|x| &x.exceptions).into_iter().flatten(),
             f,
         )
-    }
-}
-
-impl fmt::Display for NamedPyException {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
-        let pn = &self.inner.inner.pyname;
-        let ns: Vec<_> = self.names.iter().map(arg).collect();
-        let ns_ = fmt_comma_sep_list(&ns[..], "or");
-        let n = self.inner.argmod.fmt(&ns_);
-        let out = if let Some(d) = self.inner.inner.desc.as_ref() {
-            assert!(
-                d.contains(ARG_TOKEN),
-                "does not contain name ref ('{ARG_TOKEN}'): {d}"
-            );
-            let dd = d.replace(ARG_TOKEN, &n);
-            format!(":raises {pn}: {dd}")
-        } else {
-            format!(":raises {pn}:")
-        };
-        write!(f, "{}", fmt_docstring_param(out.as_str()))
     }
 }
 
@@ -12690,20 +12040,20 @@ impl<T: fmt::Display> fmt::Display for DocReturn<T> {
     }
 }
 
-impl<R: Eq + Hash + Clone> fmt::Display for PyAtom<R> {
+impl fmt::Display for PyAtom {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
         match self {
-            Self::Str => PyStr::<R>::default().fmt(f),
-            Self::Bool => PyBool::<R>::default().fmt(f),
-            Self::Bytes => PyBytes::<R>::default().fmt(f),
+            Self::Str => PyStr::default().fmt(f),
+            Self::Bool => PyBool::default().fmt(f),
+            Self::Bytes => PyBytes::default().fmt(f),
             // dummy u8
-            Self::Int => PyInt::<R>::from(RsInt::U8).fmt(f),
+            Self::Int => PyInt::from(RsInt::U8).fmt(f),
             // dummy f32
-            Self::Float => PyFloat::<R>::from(RsFloat::F32).fmt(f),
-            Self::Decimal => PyDecimal::<R>::default().fmt(f),
-            Self::Datetime => PyDatetime::<R>::default().fmt(f),
-            Self::Date => PyDate::<R>::default().fmt(f),
-            Self::Time => PyTime::<R>::default().fmt(f),
+            Self::Float => PyFloat::from(RsFloat::F32).fmt(f),
+            Self::Decimal => PyDecimal::default().fmt(f),
+            Self::Datetime => PyDatetime::default().fmt(f),
+            Self::Date => PyDate::default().fmt(f),
+            Self::Time => PyTime::default().fmt(f),
             Self::None => f.write_str("None"),
             Self::Dict(k, v) => write!(f, ":py:class:`dict`\\ [{k}, {v}]"),
             Self::Tuple(xs) => {
@@ -12729,7 +12079,7 @@ impl<R: Eq + Hash + Clone> fmt::Display for PyAtom<R> {
 
 macro_rules! impl_display_pycomplex {
     ($t:ident) => {
-        impl<R: Clone + PartialEq + Eq + Hash> fmt::Display for $t<R> {
+        impl fmt::Display for $t {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
                 write!(f, "{}", self.as_atom().flatten_unions())
             }
@@ -12755,14 +12105,14 @@ impl fmt::Display for PyIntLiteral {
     }
 }
 
-impl<R> fmt::Display for PyClass<R> {
+impl fmt::Display for PyClass {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
         let n = self.docpath.iter().chain(once(&self.pyname)).join(".");
         write!(f, ":py:class:`{n}`")
     }
 }
 
-impl<R: Clone + Eq + Hash> fmt::Display for PyAlias<R> {
+impl fmt::Display for PyAlias {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
         let generics = if self.generics.is_empty() {
             String::new()
@@ -12776,7 +12126,7 @@ impl<R: Clone + Eq + Hash> fmt::Display for PyAlias<R> {
 
 macro_rules! impl_display_pytype {
     ($t:ident, $s:expr) => {
-        impl<R> fmt::Display for $t<R> {
+        impl fmt::Display for $t {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
                 write!(f, ":py:class:`{}`", $s)
             }
@@ -12853,20 +12203,6 @@ fn fmt_hanging_indent(width: usize, indent: usize, s: &str) -> String {
     let new_indent = if is_first { new } else { format!("{i}{new}") };
     zs.push(new_indent);
     zs.iter().join("\n")
-}
-
-fn fmt_comma_sep_list<X: fmt::Display>(xs: &[X], conj: &str) -> String {
-    let n = xs.len();
-    match n.cmp(&2) {
-        Ordering::Less => xs.iter().join(""),
-        Ordering::Equal => xs.iter().join(&format!(" {conj} ")),
-        Ordering::Greater => {
-            let mut it = xs.iter();
-            let x0 = it.by_ref().take(n.checked_sub(1).unwrap()).join(", ");
-            let c = format!(", {conj} ");
-            once(x0).chain(it.map(ToString::to_string)).join(&c)
-        }
-    }
 }
 
 fn unwrap_type_as_path(ty: &Type) -> &Path {
@@ -13147,10 +12483,7 @@ impl Kw {
         }
     }
 
-    fn as_pytype<E>(self) -> PyType<E>
-    where
-        E: From<PyException>,
-    {
+    fn as_pytype(self) -> PyType {
         let path = self.type_name();
         match self {
             Self::Mode => PyAlias::new_py(["typing"], "Mode").rstype(path).into(),
@@ -13300,10 +12633,7 @@ impl MeasKw {
         }
     }
 
-    fn as_pytype<E>(self) -> PyType<E>
-    where
-        E: From<PyException>,
-    {
+    fn as_pytype(self) -> PyType {
         let path = self.type_name();
         let pf = PyFloat::new_positive_float();
         match self {
@@ -13318,7 +12648,7 @@ impl MeasKw {
             | Self::PnTYPEOptical => PyStr::default().rstype(path).into(),
             Self::PnFEATURE => PyOpt::new1(PyStr::default().rstype(path)).into(),
             Self::PnL2_0 => PyOpt::new1(pf.rstype(path)).into(),
-            Self::PnL3_1 => PyList::new(pf, path, None).into(),
+            Self::PnL3_1 => PyList::new(pf, path).into(),
             Self::PnO | Self::PnP | Self::PnV => {
                 PyOpt::new1(PyFloat::new_non_negative_float().rstype(path)).into()
             }
@@ -13331,13 +12661,8 @@ impl MeasKw {
                 PyOpt::new1(inner).into()
             }
             Self::PnD => {
-                let desc = format!(
-                    "if {ARG_TOKEN} represents a log display (field 1 is \
-                     {TRUE}) and the two floats are not both positive"
-                );
-                let exc = PyException::new_value().desc(desc);
                 let inner = PyAlias::new_py(["typing"], "Display");
-                PyOpt::new1(inner.exc(exc).rstype(path)).into()
+                PyOpt::new1(inner.rstype(path)).into()
             }
             Self::PKn | Self::PKNn => PyOpt::new1(PyInt::new_u32().rstype(path)).into(),
         }
@@ -13348,17 +12673,14 @@ impl MeasKw {
     }
 }
 
-fn property_stub_str<E>(pytype: &PyType<E>, name: impl fmt::Display) -> Vec<String>
-where
-    E: Clone + PartialEq + Eq + Hash,
-{
+fn property_stub_str(pytype: &PyType, name: impl fmt::Display) -> Vec<String> {
     let prop = "@property";
     let def = format!("def {name}(self) -> {}: ...", pytype.stub_type());
     vec![prop.into(), def]
 }
 
 fn function_stub_str(
-    returns: Option<&DocReturn<PyType<()>>>,
+    returns: Option<&DocReturn<PyType>>,
     selfarg: Option<&'static str>,
     args: &[DocArgParam],
     name: impl fmt::Display,
@@ -13460,9 +12782,6 @@ const ALL_VERSIONS: [Version; 4] = [
     Version::FCS3_2,
 ];
 
-/// String to replace with argument name in exceptions attached to arguments.
-const ARG_TOKEN: &str = "%x";
-
 // formatted links used in many places
 
 const CHRONO_REF: &str =
@@ -13477,9 +12796,6 @@ const TRUE: &str = code!("True");
 const FALSE: &str = code!("False");
 const NONE: &str = code!("None");
 const UNIT: &str = code!("()");
-const NAN: &str = code!("NaN");
-const INF: &str = code!("inf");
-const NEG_INF: &str = code!("-inf");
 const DOLLAR_STR: &str = code_str!("$");
 const FEATURE_AREA_STR: &str = code_str!(tk::OPT_FEATURE_AREA.as_str());
 const FEATURE_WIDTH_STR: &str = code_str!(tk::OPT_FEATURE_WIDTH.as_str());

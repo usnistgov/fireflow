@@ -1355,8 +1355,7 @@ pub fn impl_py_supp_text_offsets_origin(input: TokenStream) -> TokenStream {
     let name = path.segments.last().unwrap().ident.clone();
 
     let origin_type_rstype = parse_quote!(fireflow_types::python::SuppTEXTOffsetOriginType);
-    let origin_type_pt =
-        PyAlias::new_py(["typing"], "SuppTEXTOffsetsOriginType").rstype(origin_type_rstype);
+    let origin_type_pt = PyAlias::new_py("SuppTEXTOffsetsOriginType").rstype(origin_type_rstype);
 
     let origin_type = DocArg::new_param(
         ORIGIN_TYPE,
@@ -1556,8 +1555,7 @@ pub fn impl_py_text_offsets_origin(input: TokenStream) -> TokenStream {
     let name = path.segments.last().unwrap().ident.clone();
 
     let origin_type_rstype = parse_quote!(fireflow_types::python::TEXTOffsetOriginType);
-    let origin_type_pt =
-        PyAlias::new_py(["typing"], "TEXTOffsetsOriginType").rstype(origin_type_rstype);
+    let origin_type_pt = PyAlias::new_py("TEXTOffsetsOriginType").rstype(origin_type_rstype);
 
     let origin_type = DocArg::new_param(
         ORIGIN_TYPE,
@@ -2050,7 +2048,7 @@ pub fn impl_py_intra_segment_dark_bytes(input: TokenStream) -> TokenStream {
     let name = path.segments.last().unwrap().ident.clone();
 
     let flank_path = parse_quote!(fireflow_core::core::FlankingSegmentName);
-    let flank_name_pt = PyAlias::new_py(["typing"], "FlankingSegmentName").rstype(flank_path);
+    let flank_name_pt = PyAlias::new_py("FlankingSegmentName").rstype(flank_path);
 
     let prev = DocArgROIvar::new_ivar_ro(
         "prev",
@@ -3802,14 +3800,14 @@ pub fn impl_core_standard_keywords(input: TokenStream) -> TokenStream {
 
     let req_or_opt = DocArg::new_param(
         "req_or_opt",
-        PyAlias::new_py(["typing"], "ReqOrOpt").rstype(req_or_opt_path),
+        PyAlias::new_py("ReqOrOpt").rstype(req_or_opt_path),
         "Selects if required, optional, or both keywords should be returned",
     )
     .def_str(tc::STD_KW_REQ_AND_OPT_LEVEL);
 
     let root_or_meas = DocArg::new_param(
         "root_or_meas",
-        PyAlias::new_py(["typing"], "RootOrMeas").rstype(root_or_meas_path),
+        PyAlias::new_py("RootOrMeas").rstype(root_or_meas_path),
         "Selects if required, optional, or both keywords should be returned",
     )
     .def_str(tc::STD_KW_ROOT_AND_MEAS_LEVEL);
@@ -4066,7 +4064,6 @@ pub fn impl_core_get_set_timestep(input: TokenStream) -> TokenStream {
         "Set the {TIMESTEP} if time measurement is present."
     ))
     .arg(param)
-    // .returns(DocReturn::new(t.map_exc(|_| ())).desc(format!("Previous {TIMESTEP} if present.")));
     .returns(DocReturn::new(t).desc(format!("Previous {TIMESTEP} if present.")));
 
     let set_ret = set_doc.ret_path();
@@ -4088,9 +4085,6 @@ pub fn impl_core_get_set_timestep(input: TokenStream) -> TokenStream {
     quote!(#getq #setq).into()
 }
 
-// TODO there are many exceptions on these functions (and others like it) that
-// are not documented. For instance, if the name is not found it should produce
-// a keyerror.
 #[proc_macro]
 pub fn impl_core_set_temporal(input: TokenStream) -> TokenStream {
     let ident: Ident = syn::parse(input).unwrap();
@@ -5363,11 +5357,6 @@ pub fn impl_coretext_unset_measurements(input: TokenStream) -> TokenStream {
         zero = code(0_u8)
     );
 
-    // TODO document this exception somehow, which for now is impossible unless
-    // a return type is used, but this is nonsense since this function returns
-    // nothing (the best I can do now is return '()' which will show up in the
-    // docs as 'tuple[()]' which is confusing).
-    // let exc = PyException::new_existing();
     let doc = DocString::new_method(s).paras([p0]);
 
     let stub = doc.impl_method_stub(&i, "unset_measurements");
@@ -5961,7 +5950,6 @@ pub fn impl_core_all_pntype(input: TokenStream) -> TokenStream {
     let nce_path =
         parse_quote!(fireflow_core::text::named_vec::Element<#inner_tmp_rstype, #inner_opt_rstype>);
 
-    // TODO exception if time channel in the wrong spot
     let full_pytype = PyUnion::new2(opt_pytype, tmp_pytype).rstype(nce_path);
 
     let doc = DocString::new_ivar(doc_summary, PyList::new1(full_pytype)).para(doc_middle);
@@ -6003,7 +5991,6 @@ pub fn impl_core_all_awh_pnfeature(input: TokenStream) -> TokenStream {
 
     let nce_path = parse_quote!(fireflow_core::text::named_vec::NonCenterElement<#inner_rstype>);
 
-    // TODO exception if time channel is in the wrong spot
     let full_pytype = PyUnion::new2(inner_pytype, PyTuple::default()).rstype(nce_path);
 
     let doc = DocString::new_ivar(doc_summary, PyList::new1(full_pytype)).paras([p0, p1]);
@@ -6106,7 +6093,6 @@ fn core_all_meas_attr(t: &Ident, kw: MeasKw) -> TokenStream {
 
     let nce_path = parse_quote!(fireflow_core::text::named_vec::NonCenterElement<#inner_rstype>);
 
-    // TODO exception if time channel is in the wrong spot
     let full_pytype = if optical_only {
         PyUnion::new2(inner_pytype, PyTuple::default())
             .rstype(nce_path)
@@ -6351,8 +6337,8 @@ pub fn impl_new_fixed_ascii_data_schema(input: TokenStream) -> TokenStream {
         }
     };
 
-    let (pyname, class) =
-        doc.into_impl_class(name.value(), &path, new, Some("pft.AsciiDataSchema"));
+    let subclass = formatcp!("{TYPING_MOD_NAME}.AsciiDataSchema");
+    let (pyname, class) = doc.into_impl_class(name.value(), &path, new, Some(subclass));
 
     let char_widths_doc =
         DocString::new_ivar("The width of each measurement.", PyList::new1(RsInt::U64)).para(
@@ -6410,7 +6396,8 @@ pub fn impl_new_delim_ascii_data_schema(input: TokenStream) -> TokenStream {
         }
     };
 
-    let (pyname, class) = doc.into_impl_class(name.value(), path, new, Some("pft.AsciiDataSchema"));
+    let subclass = formatcp!("{TYPING_MOD_NAME}.AsciiDataSchema");
+    let (pyname, class) = doc.into_impl_class(name.value(), path, new, Some(subclass));
     let datatype = make_data_schema_datatype(&pyname, "A");
     quote!(#class #datatype).into()
 }
@@ -6456,8 +6443,8 @@ pub fn impl_new_ordered_float_data_schema(input: TokenStream) -> TokenStream {
             }
         }
     };
-    let (pyname, class) =
-        doc.into_impl_class(name.value(), &path, new, Some("pft.OrderedDataSchema"));
+    let subclass = formatcp!("{TYPING_MOD_NAME}.OrderedDataSchema");
+    let (pyname, class) = doc.into_impl_class(name.value(), &path, new, Some(subclass));
 
     let widths = make_byte_width(&pyname, nbytes);
     let datatype = make_data_schema_datatype(&pyname, dt);
@@ -6498,8 +6485,8 @@ pub fn impl_new_endian_float_data_schema(input: TokenStream) -> TokenStream {
         }
     };
 
-    let (pyname, class) =
-        doc.into_impl_class(name.value(), &path, new, Some("pft.BigLittleDataSchema"));
+    let subclass = formatcp!("{TYPING_MOD_NAME}.BigLittleDataSchema");
+    let (pyname, class) = doc.into_impl_class(name.value(), &path, new, Some(subclass));
 
     let widths = make_byte_width(&pyname, nbytes);
     let datatype = make_data_schema_datatype(&pyname, dt);
@@ -6539,8 +6526,8 @@ pub fn impl_new_ordered_uint_data_schema(input: TokenStream) -> TokenStream {
         }
     };
 
-    let (pyname, class) =
-        doc.into_impl_class(name.value(), &path, new, Some("pft.OrderedDataSchema"));
+    let subclass = formatcp!("{TYPING_MOD_NAME}.OrderedDataSchema");
+    let (pyname, class) = doc.into_impl_class(name.value(), &path, new, Some(subclass));
     let datatype = make_data_schema_datatype(&pyname, "I");
     let is_float = make_data_schema_is_float(&pyname, false);
     quote!(#class #datatype #is_float).into()
@@ -6570,12 +6557,9 @@ pub fn impl_new_single_uint_data_schema(input: TokenStream) -> TokenStream {
         }
     };
 
-    let (pyname, class) = doc.into_impl_class(
-        name.value(),
-        &path,
-        new,
-        Some("pft.BigLittleDataSchema, pft.MatrixDataSchema"),
-    );
+    let subclass =
+        formatcp!("{TYPING_MOD_NAME}.BigLittleDataSchema, {TYPING_MOD_NAME}.MatrixDataSchema");
+    let (pyname, class) = doc.into_impl_class(name.value(), &path, new, Some(subclass));
     let datatype = make_data_schema_datatype(&pyname, "I");
     let is_float = make_data_schema_is_float(&pyname, false);
     quote!(#class #datatype #is_float).into()
@@ -6608,12 +6592,9 @@ pub fn impl_new_variable_uint_data_schema(input: TokenStream) -> TokenStream {
         }
     };
 
-    let (pyname, class) = doc.into_impl_class(
-        name.value(),
-        &path,
-        new,
-        Some("pft.BigLittleDataSchema, pft.NumericDataSchema"),
-    );
+    let subclass =
+        formatcp!("{TYPING_MOD_NAME}.BigLittleDataSchema, {TYPING_MOD_NAME}.NumericDataSchema");
+    let (pyname, class) = doc.into_impl_class(name.value(), &path, new, Some(subclass));
 
     let byte_widths = DocString::new_ivar(
         "The width of each measurement in bytes.",
@@ -6657,8 +6638,8 @@ pub fn impl_new_mixed_data_schema(input: TokenStream) -> TokenStream {
         }
     };
 
-    let (pyname, class) =
-        doc.into_impl_class(name.value(), &path, new, Some("pft.BigLittleDataSchema"));
+    let subclass = formatcp!("{TYPING_MOD_NAME}.BigLittleDataSchema");
+    let (pyname, class) = doc.into_impl_class(name.value(), &path, new, Some(subclass));
 
     let byte_widths = DocString::new_ivar(
         "The width of each measurement in bytes.",
@@ -6750,7 +6731,6 @@ fn make_gate_region3_0(path: &Path, is_uni: bool) -> TokenStream {
     doc.into_impl_class(name, path, new, None).1.into()
 }
 
-// TODO doc exceptions here
 fn make_gate_region(path: &Path, is_uni: bool) -> TokenStream {
     let index_name = if is_uni { "index" } else { "x/y indices" };
     let region_ident = path.segments.last().unwrap().ident.clone();
@@ -8638,7 +8618,7 @@ impl PyOpt {
 
     fn new_scale2_0() -> Self {
         let path: Path = parse_quote!(fireflow_core::meas::OpticalScale2_0);
-        let inner = PyAlias::new_py(["typing"], "OpticalScale2_0")
+        let inner = PyAlias::new_py("OpticalScale2_0")
             .rstype(path.clone())
             .set_default(PyTuple::default());
         Self::new1(inner).rstype(path).default_from_inner()
@@ -8853,13 +8833,10 @@ impl PyAlias {
         Self::new(pyname.to_string(), vec![], vec![], vec![], None, None)
     }
 
-    fn new_py(
-        modpath: impl IntoIterator<Item = impl fmt::Display>,
-        name: impl fmt::Display,
-    ) -> Self {
-        let ds = once("~pyreflow".into()).chain(modpath.into_iter().map(|x| x.to_string()));
-        // ASSUME the typing module in the pyi file will be called "pft"
-        Self::new1(name).docpath(ds).stubpath(["pft"])
+    fn new_py(name: impl fmt::Display) -> Self {
+        Self::new1(name)
+            .docpath(TYPING_MOD_PATH)
+            .stubpath([TYPING_MOD_NAME])
     }
 
     fn docpath(self, docpath: impl IntoIterator<Item = impl fmt::Display>) -> Self {
@@ -8931,29 +8908,29 @@ impl PyAlias {
     fn new_correction(seg: AnySegment, is_header: bool) -> Self {
         let path = seg.correction_path(is_header);
         let inner: PyTuple = [RsInt::I32, RsInt::I32].into_iter().collect();
-        Self::new_py(["typing"], "OffsetCorrection")
+        Self::new_py("OffsetCorrection")
             .rstype(path)
             .set_default(inner)
     }
 
     fn new_optical_only_key() -> Self {
         let path = parse_quote!(fireflow_core::config::TemporalOpticalKeys);
-        Self::new_py(["typing"], "OpticalOnlyKey").rstype(path)
+        Self::new_py("OpticalOnlyKey").rstype(path)
     }
 
     fn new_tri_flag(name: &str) -> Self {
         let path = types_config_path(name);
-        Self::new_py(["typing"], "TriFlag").rstype(path)
+        Self::new_py("TriFlag").rstype(path)
     }
 
     fn new_process_supp_text() -> Self {
         let path = types_config_path("ProcessSuppText");
-        Self::new_py(["typing"], "ProcessSuppText").rstype(path)
+        Self::new_py("ProcessSuppText").rstype(path)
     }
 
     fn new_version_override() -> Self {
         let path = types_config_path("VersionOverride");
-        Self::new_py(["typing"], "VersionOverride").rstype(path)
+        Self::new_py("VersionOverride").rstype(path)
     }
 
     fn new_selector(inner: impl Into<PyType>) -> Self {
@@ -8961,7 +8938,7 @@ impl PyAlias {
         let outer_path = quote!(fireflow_core::selector::Selector);
         let inner_path = inner_pt.as_rust_type();
         let path = parse_quote!(#outer_path::<#inner_path>);
-        Self::new_py(["typing"], "Selector")
+        Self::new_py("Selector")
             .add_generics([inner_pt.clone()])
             .rstype(path)
             .set_default(inner_pt)
@@ -8972,7 +8949,7 @@ impl PyAlias {
         let outer_path = quote!(fireflow_core::selector::AppendableSelector);
         let inner_path = inner_pt.as_rust_type();
         let path = parse_quote!(#outer_path::<#inner_path>);
-        Self::new_py(["typing"], "AppendableSelector")
+        Self::new_py("AppendableSelector")
             .add_generics([inner_pt.clone()])
             .rstype(path)
             .set_default(inner_pt)
@@ -8980,32 +8957,32 @@ impl PyAlias {
 
     fn new_scale3_0() -> Self {
         let path = parse_quote! {fireflow_core::meas::OpticalScale3_0};
-        Self::new_py(["typing"], "OpticalScale3_0").rstype(path)
+        Self::new_py("OpticalScale3_0").rstype(path)
     }
 
     fn new_arg_bytes() -> Self {
         let bytes_path = parse_quote!(fireflow_core::text::byteord::ArgBytes);
-        Self::new_py(["typing"], "ByteWidth").rstype(bytes_path)
+        Self::new_py("ByteWidth").rstype(bytes_path)
     }
 
     fn new_datatype() -> Self {
         let path = parse_quote!(fireflow_core::text::keywords::AlphaNumType);
-        Self::new_py(["typing"], "Datatype").rstype(path)
+        Self::new_py("Datatype").rstype(path)
     }
 
     fn new_column_type() -> Self {
         let path = parse_quote!(fireflow_types::python::ColumnType);
-        Self::new_py(["typing"], "AnyType").rstype(path)
+        Self::new_py("AnyType").rstype(path)
     }
 
     fn new_variable_bitmask() -> Self {
         let path = parse_quote!(fireflow_core::data::VariableBitmask);
-        Self::new_py(["typing"], "VariableBitmask").rstype(path)
+        Self::new_py("VariableBitmask").rstype(path)
     }
 
     fn new_mixed_range() -> Self {
         let path = parse_quote!(fireflow_core::data::MixedRange);
-        Self::new_py(["typing"], "MixedRange").rstype(path)
+        Self::new_py("MixedRange").rstype(path)
     }
 
     fn new_any_range(version: Version) -> Self {
@@ -9018,47 +8995,47 @@ impl PyAlias {
 
     fn new_full_range() -> Self {
         let path = parse_quote!(fireflow_core::data::FullRange);
-        Self::new_py(["typing"], "Range").rstype(path)
+        Self::new_py("Range").rstype(path)
     }
 
     fn new_range_or_bitmask_range() -> Self {
         let path = parse_quote!(fireflow_core::data::MaybeTypedVariableBitmask);
-        Self::new_py(["typing"], "MaybeTypedVariableBitmask").rstype(path)
+        Self::new_py("MaybeTypedVariableBitmask").rstype(path)
     }
 
     fn new_range_or_mixed_range() -> Self {
         let path = parse_quote!(fireflow_core::data::MaybeTypedMixedRange);
-        Self::new_py(["typing"], "MaybeTypedMixedRange").rstype(path)
+        Self::new_py("MaybeTypedMixedRange").rstype(path)
     }
 
     fn new_ascii_range_value() -> Self {
         let path = parse_quote!(fireflow_core::types::ascii_range::AsciiRangeValue);
-        Self::new_py(["typing"], "IntRange").rstype(path)
+        Self::new_py("IntRange").rstype(path)
     }
 
     fn new_delim_ascii_range() -> Self {
         let path = parse_quote!(fireflow_core::types::ascii_range::DelimAsciiRange);
-        Self::new_py(["typing"], "IntRange").rstype(path)
+        Self::new_py("IntRange").rstype(path)
     }
 
     fn new_full_int_range() -> Self {
         let path = parse_quote!(fireflow_core::data::FullIntRange);
-        Self::new_py(["typing"], "IntRange").rstype(path)
+        Self::new_py("IntRange").rstype(path)
     }
 
     fn new_shortname() -> Self {
         let path = parse_quote!(fireflow_core::types::shortname::Shortname);
-        Self::new_py(["typing"], "Shortname").rstype(path)
+        Self::new_py("Shortname").rstype(path)
     }
 
     fn new_timestep() -> Self {
         let path = keyword_path("Timestep");
-        Self::new_py(["typing"], "Timestep").rstype(path)
+        Self::new_py("Timestep").rstype(path)
     }
 
     fn new_endian() -> Self {
         let path = parse_quote!(fireflow_core::text::byteord::Endian);
-        Self::new_py(["typing"], "Endian").rstype(path)
+        Self::new_py("Endian").rstype(path)
     }
 
     fn new_py_byteord(nbytes: Option<usize>) -> Self {
@@ -9070,18 +9047,18 @@ impl PyAlias {
         } else {
             parse_quote!(fireflow_core::text::byteord::AnyByteOrder)
         };
-        Self::new_py(["typing"], "ByteOrd").rstype(path)
+        Self::new_py("ByteOrd").rstype(path)
     }
 
     fn new_float_range(nbytes: usize) -> Self {
         let i = format_ident!("F{:02}Range", nbytes.checked_mul(8).unwrap());
         let path = parse_quote!(fireflow_core::data::#i);
-        Self::new_py(["typing"], "FloatRange").rstype(path)
+        Self::new_py("FloatRange").rstype(path)
     }
 
     fn new_std_keywords() -> Self {
         let path = parse_quote!(fireflow_core::api::StdKeywords);
-        Self::new_py(["typing"], "StdKeywords")
+        Self::new_py("StdKeywords")
             .rstype(path)
             .set_default(PyDict::new_dummy())
     }
@@ -9089,7 +9066,7 @@ impl PyAlias {
     fn new_pnonstd_keywords() -> Self {
         let path: Path = parse_quote!(fireflow_core::api::PseudoNonStdKeywords);
         // TODO the :: here is awkward
-        Self::new_py(["typing"], "PseudoNonStdKeywords")
+        Self::new_py("PseudoNonStdKeywords")
             .rstype(path)
             .set_default(PyDict::new_dummy())
     }
@@ -9098,7 +9075,7 @@ impl PyAlias {
         let keypath: Path = parse_quote!(fireflow_types::keys::PseudoStdKey);
         let valpath: Path = parse_quote!(nonempty::NEString);
         // TODO the :: here is awkward
-        Self::new_py(["typing"], "PseudoStdKeywords")
+        Self::new_py("PseudoStdKeywords")
             .rstype(parse_quote!(hashbrown::HashMap::<#keypath, #valpath>))
             .set_default(PyDict::new_dummy())
     }
@@ -9107,7 +9084,7 @@ impl PyAlias {
         let keypath: Path = parse_quote!(fireflow_types::keys::nonstd::NonStdKey);
         let valpath: Path = parse_quote!(nonempty::NEString);
         // TODO the :: here is awkward
-        Self::new_py(["typing"], "NonStdKeywords")
+        Self::new_py("NonStdKeywords")
             .rstype(parse_quote!(hashbrown::HashMap::<#keypath, #valpath>))
             .set_default(PyDict::new_dummy())
     }
@@ -9116,67 +9093,65 @@ impl PyAlias {
         let keypath: Path = parse_quote!(fireflow_types::keys::StdKey);
         let valpath: Path = parse_quote!(nonempty::NEString);
         // TODO the :: here is awkward
-        Self::new_py(["typing"], "DroppedStdKeywords")
+        Self::new_py("DroppedStdKeywords")
             .rstype(parse_quote!(Vec::<(#keypath, #valpath)>))
             .set_default(PyList::new_dummy())
     }
 
     fn new_std_keyword() -> Self {
         let path = parse_quote!(fireflow_types::keys::StdKey);
-        Self::new_py(["typing"], "StdKey").rstype(path)
+        Self::new_py("StdKey").rstype(path)
     }
 
     fn new_pseudo_std_keyword() -> Self {
         let path = parse_quote!(fireflow_types::keys::PseudoStdKey);
-        Self::new_py(["typing"], "PseudoStdKey").rstype(path)
+        Self::new_py("PseudoStdKey").rstype(path)
     }
 
     fn new_nonstd_keyword() -> Self {
         let path = parse_quote!(fireflow_types::keys::nonstd::NonStdKey);
-        Self::new_py(["typing"], "NonStdKey").rstype(path)
+        Self::new_py("NonStdKey").rstype(path)
     }
 
     fn new_pseudo_non_std_keyword() -> Self {
         let path = parse_quote!(fireflow_types::keys::PseudoNonStdKey);
-        Self::new_py(["typing"], "PseudoNonStdKey").rstype(path)
+        Self::new_py("PseudoNonStdKey").rstype(path)
     }
 
     fn new_any_keyword() -> Self {
         let path = parse_quote!(fireflow_types::keys::AnyKey);
-        Self::new_py(["typing"], "AnyKey").rstype(path)
+        Self::new_py("AnyKey").rstype(path)
     }
 
     fn new_meas_index() -> Self {
         let path = parse_quote!(fireflow_types::index::MeasIndex);
-        Self::new_py(["typing"], "MeasIndex").rstype(path)
+        Self::new_py("MeasIndex").rstype(path)
     }
 
     fn new_sub_patterns() -> Self {
         let path = parse_quote!(fireflow_types::std_pattern::SubPatterns);
-        Self::new_py(["typing"], "SubPatterns")
+        Self::new_py("SubPatterns")
             .rstype(path)
             .set_default(PyDict::new_dummy())
     }
 
     fn new_std_key_patterns(dollar: bool) -> Self {
         let path = parse_quote!(fireflow_types::std_pattern::StdKeyPatterns<#dollar>);
-        Self::new_py(["typing"], "StdKeyPatterns")
+        Self::new_py("StdKeyPatterns")
             .rstype(path)
             .set_default(PyList::new_dummy())
     }
 
     fn new_key_pairs() -> Self {
         let path: Path = parse_quote!(fireflow_types::keystring_pairs::KeyPairs);
-        // TODO exception if dict keys are not unique
-        Self::new_py(["typing"], "KeyPairs")
+        Self::new_py("KeyPairs")
             .rstype(path)
             .set_default(PyDict::new_dummy())
     }
 
     fn new_std_key_values() -> Self {
         let path = config_path("StdKeyValues");
-        // TODO exception if dict keys are not unique
-        Self::new_py(["typing"], "StdKeyValues")
+        Self::new_py("StdKeyValues")
             .rstype(path)
             .set_default(PyDict::new_dummy())
     }
@@ -9190,42 +9165,42 @@ impl PyAlias {
         let scale_rstype = scale_pytype.as_rust_type();
         let meas_argtype = parse_quote!(PyEithers<#name_rstype, #meas_tmp_pyname, #meas_opt_pyname, #scale_rstype>);
         let vsu = version.short_underscore();
-        Self::new_py(["typing"], format!("Measurements{vsu}")).rstype(meas_argtype)
+        Self::new_py(format!("Measurements{vsu}")).rstype(meas_argtype)
     }
 
     fn new_header_named_offsets() -> Self {
         let nt = quote!(fireflow_core::segment::read::HeaderOffsetsName);
         let path = parse_quote!(fireflow_core::segment::read::NamedOffsets<#nt>);
-        Self::new_py(["typing"], "HeaderNamedOffsets").rstype(path)
+        Self::new_py("HeaderNamedOffsets").rstype(path)
     }
 
     fn new_header_or_supp_named_offsets() -> Self {
         let nt = quote!(fireflow_core::segment::read::HeaderOrSuppOffsetsName);
         let path = parse_quote!(fireflow_core::segment::read::NamedOffsets<#nt>);
-        Self::new_py(["typing"], "HeaderOrSuppNamedOffsets").rstype(path)
+        Self::new_py("HeaderOrSuppNamedOffsets").rstype(path)
     }
 
     fn new_text_named_offsets() -> Self {
         let nt = quote!(fireflow_core::segment::read::TextOffsetsName);
         let path = parse_quote!(fireflow_core::segment::read::NamedOffsets<#nt>);
-        Self::new_py(["typing"], "TextNamedOffsets").rstype(path)
+        Self::new_py("TextNamedOffsets").rstype(path)
     }
 
     fn new_supp_text_named_offsets() -> Self {
         let nt = quote!(fireflow_core::segment::read::SuppTextOffsetsName);
         let path = parse_quote!(fireflow_core::segment::read::NamedOffsets<#nt>);
-        Self::new_py(["typing"], "SuppTEXTNamedOffsets").rstype(path)
+        Self::new_py("SuppTEXTNamedOffsets").rstype(path)
     }
 
     fn new_original_offsets() -> Self {
         let path = parse_quote!(fireflow_core::segment::read::OriginalOffsets);
-        Self::new_py(["typing"], "OriginalOffsets").rstype(path)
+        Self::new_py("OriginalOffsets").rstype(path)
     }
 
     fn new_offset_pair(n: &str) -> Self {
         let t = format_ident!("{n}");
         let path = parse_quote!(fireflow_core::segment::read::#t);
-        Self::new_py(["typing"], "FinalOffsets").rstype(path)
+        Self::new_py("FinalOffsets").rstype(path)
     }
 
     fn new_text_segment() -> Self {
@@ -9254,59 +9229,59 @@ impl PyAlias {
 
     fn new_dark_bytes() -> Self {
         let path = parse_quote!(fireflow_core::core::DarkBytes);
-        Self::new_py(["typing"], "DarkBytes").rstype(path)
+        Self::new_py("DarkBytes").rstype(path)
     }
 
     fn new_scale_fix() -> Self {
         let path = keyword_path("AnyMeasScaleFix");
-        Self::new_py(["typing"], "MeasScaleDiagnostic").rstype(path)
+        Self::new_py("MeasScaleDiagnostic").rstype(path)
     }
 
     fn new_gate_scale_fix() -> Self {
         let path = keyword_path("ScaleFix");
-        Self::new_py(["typing"], "GateScaleDiagnostic").rstype(path)
+        Self::new_py("GateScaleDiagnostic").rstype(path)
     }
 
     fn new_ne_str() -> Self {
         let path: Path = parse_quote!(nonempty::NEString);
-        Self::new_py(["typing"], "NEStr").rstype(path)
+        Self::new_py("NEStr").rstype(path)
     }
 
     fn new_ne_truncated_str() -> Self {
         let path = parse_quote!(fireflow_core::api::TruncatedNEString);
-        Self::new_py(["typing"], "NEStr").rstype(path)
+        Self::new_py("NEStr").rstype(path)
     }
 
     fn new_ne_truncated_bytes() -> Self {
         let path = parse_quote!(fireflow_core::api::TruncatedNEBytes);
-        Self::new_py(["typing"], "NEBytes").rstype(path)
+        Self::new_py("NEBytes").rstype(path)
     }
 
     fn new_ne_string_or_bytes() -> Self {
         let path = parse_quote!(fireflow_core::types::string_or_bytes::NEStringOrBytes);
-        Self::new_py(["typing"], "NEStrOrBytes").rstype(path)
+        Self::new_py("NEStrOrBytes").rstype(path)
     }
 
     fn new_key_or_bytes() -> Self {
         let path = parse_quote!(fireflow_core::api::KeyOrBytes);
-        Self::new_py(["typing"], "KeyOrBytes").rstype(path)
+        Self::new_py("KeyOrBytes").rstype(path)
     }
 
     fn new_version() -> Self {
         let path = parse_quote!(fireflow_types::keywords::Version);
-        Self::new_py(["typing"], "FCSVersion").rstype(path)
+        Self::new_py("FCSVersion").rstype(path)
     }
 
     fn new_analysis() -> Self {
         let path = parse_quote!(fireflow_core::core::Analysis);
-        Self::new_py(["typing"], "AnalysisBytes")
+        Self::new_py("AnalysisBytes")
             .rstype(path)
             .set_default(PyStr::default())
     }
 
     fn new_other() -> Self {
         let path = parse_quote!(fireflow_core::core::Other);
-        Self::new_py(["typing"], "OtherBytes").rstype(path)
+        Self::new_py("OtherBytes").rstype(path)
     }
 }
 
@@ -9633,7 +9608,7 @@ impl DocArgRWIvar {
         };
         Self::new_opt_ivar_rw(
             "comp",
-            PyAlias::new_py(["typing"], "Compensation").rstype(rstype),
+            PyAlias::new_py("Compensation").rstype(rstype),
             desc,
             true,
             |_, _| quote!(self.0.compensation().cloned()),
@@ -9652,7 +9627,7 @@ impl DocArgRWIvar {
 
     fn new_csvflags_ivar() -> Self {
         let path: Path = parse_quote!(fireflow_core::types::csvflags::CSVFlags);
-        let pt = PyAlias::new_py(["typing"], "CsvFlags")
+        let pt = PyAlias::new_py("CsvFlags")
             .rstype(path.clone())
             .set_default(PyList::new_dummy());
         Self::new_ivar_rw(
@@ -9670,7 +9645,6 @@ impl DocArgRWIvar {
         .def_auto()
     }
 
-    // TODO exception for mismatch PnN
     fn new_trigger_ivar() -> Self {
         let desc = formatcp!("The measurement name which must match a {PNN}.");
         DocArg::new_kw_param(Kw::Tr, Some(desc), true).into_rw(
@@ -9683,7 +9657,6 @@ impl DocArgRWIvar {
     fn new_unstainedcenters_ivar() -> Self {
         let path = keyword_path("UnstainedCenters");
         let d = format!("Each key must match a {PNN}.");
-        // TODO exceptions for links
         let desc = Some(d.as_str());
         DocArg::new_kw_param(Kw::UnstainedCenters, desc, true).into_rw(
             true,
@@ -9693,7 +9666,6 @@ impl DocArgRWIvar {
     }
 
     fn new_applied_gates_ivar(version: Version) -> Self {
-        // TODO there are version-specific exceptions for link failures
         let collapsed_version = if version == Version::FCS3_1 {
             Version::FCS3_0
         } else {
@@ -9711,7 +9683,7 @@ impl DocArgRWIvar {
             .chain([reg_pytype, gtype])
             .collect::<PyTuple>();
 
-        let pytype = PyAlias::new_py(["typing"], format!("AppliedGates{vsu}"))
+        let pytype = PyAlias::new_py(format!("AppliedGates{vsu}"))
             .rstype(parse_quote!(#rstype))
             .set_default(inner);
 
@@ -9844,7 +9816,7 @@ impl DocArgROIvar {
 
     fn new_version_scores_param() -> Self {
         let desc = "Scores generated if version was guessed.";
-        let t = PyAlias::new_py(["typing"], "KeywordVersionScores");
+        let t = PyAlias::new_py("KeywordVersionScores");
         let p = PyOpt::new1(t).rstype(parse_quote!(
             Option<(
                 PyKeywordVersionScore,
@@ -9990,7 +9962,7 @@ impl DocArgParam {
         desc: impl fmt::Display,
     ) -> Self {
         let path = types_config_path(ident_name);
-        let pt = PyAlias::new_py(["typing"], "ProcessKeywordFailure").rstype(path);
+        let pt = PyAlias::new_py("ProcessKeywordFailure").rstype(path);
         Self::new_param(name, pt, desc).def_str(tc::ProcessKeywordFailure::first_str())
     }
 
@@ -10158,7 +10130,7 @@ impl DocArgParam {
              FCS 2.0 will always return {NONE}."
         );
         let path = parse_quote!(Option<fireflow_core::core::CRCOutput>);
-        let pt = PyAlias::new_py(["typing"], "CRCOutput").rstype(path);
+        let pt = PyAlias::new_py("CRCOutput").rstype(path);
         Self::new_param("file_crc", pt, d)
     }
 
@@ -10195,7 +10167,7 @@ impl DocArgParam {
 
     fn new_other_offset_pairs_param() -> Self {
         let rstype = parse_quote!(fireflow_core::header::final_offsets::PyFinalOtherOffsets);
-        let inner = PyAlias::new_py(["typing"], "FinalOtherOffsets");
+        let inner = PyAlias::new_py("FinalOtherOffsets");
         let pt = PyOpt::new1(inner).rstype(rstype);
         let d = format!("The {OTHER} offsets from {HEADER}.");
         Self::new_param("others", pt, d)
@@ -10685,7 +10657,7 @@ impl DocArgParam {
 
     fn new_force_linear_scale_param() -> Self {
         let path = types_config_path("ForceLinearScale");
-        let pt = PyAlias::new_py(["typing"], "ForceLinearScale").rstype(path);
+        let pt = PyAlias::new_py("ForceLinearScale").rstype(path);
         let d = format!(
             "Force {PNE} to be linear for certain measurements. \
              Affected measurements will never fail."
@@ -10721,7 +10693,7 @@ impl DocArgParam {
             other_arg = arg(ta::IGNORE_OPTICAL_ONLY_KEYS),
         );
         let path = types_config_path("ProcessOpticalOnlyKeys");
-        let pt = PyAlias::new_py(["typing"], "ProcessOpticalOnlyKeys").rstype(path);
+        let pt = PyAlias::new_py("ProcessOpticalOnlyKeys").rstype(path);
         Self::new_param(ta::PROCESS_OPTICAL_ONLY_KEYS, pt, d)
             .def_str(tc::ProcessOpticalOnlyKeys::first_str())
     }
@@ -10732,7 +10704,7 @@ impl DocArgParam {
             spillover = Kw::Spillover.kw(),
         );
         let path = types_config_path("SpilloverMeasurementMode");
-        let pt = PyAlias::new_py(["typing"], "SpilloverMeasurementMode").rstype(path);
+        let pt = PyAlias::new_py("SpilloverMeasurementMode").rstype(path);
         Self::new_param(ta::SPILLOVER_MEASUREMENT_MODE, pt, d)
             .def_str(tc::SpilloverMeasurementMode::first_str())
     }
@@ -10888,7 +10860,7 @@ impl DocArgParam {
     fn new_int_width_override_param() -> Self {
         let d = format!("Override {PNB}. Only affects integer layouts in FCS 2.0/3.0.");
         let path = types_config_path("IntWidthOverride");
-        let pt = PyAlias::new_py(["typing"], "IntWidthOverride").rstype(path);
+        let pt = PyAlias::new_py("IntWidthOverride").rstype(path);
         Self::new_param(ta::INT_WIDTH_OVERRIDE, pt, d)
             .def_str(tc::FIX_INT_WIDTH_NEVER_LEVEL.as_str())
     }
@@ -10896,7 +10868,7 @@ impl DocArgParam {
     fn new_byteord_override_param() -> Self {
         let d = format!("Override {BYTEORD}. Only affects integer layouts in FCS 2.0/3.0.");
         let path = types_config_path("ByteordOverride");
-        let pt = PyAlias::new_py(["typing"], "ByteordOverride").rstype(path);
+        let pt = PyAlias::new_py("ByteordOverride").rstype(path);
         Self::new_param(ta::BYTEORD_OVERRIDE, pt, d)
             .def_str(tc::BYTEORD_OVERRIDE_NONE_LEVEL.as_str())
     }
@@ -10967,7 +10939,7 @@ impl DocArgParam {
 
     fn new_guess_other_width_param() -> Self {
         let path = types_config_path("GuessOtherWidth");
-        let pt = PyAlias::new_py(["typing"], "GuessOtherWidth").rstype(path);
+        let pt = PyAlias::new_py("GuessOtherWidth").rstype(path);
         let d = format!(
             "Guess the width of {OTHER} segments. Non-fatal failure to guess \
              width will fall back to ``8`` or whatever was given in {other_arg}",
@@ -11061,7 +11033,7 @@ impl DocArgParam {
     fn new_delim_escape_mode() -> Self {
         let path = types_config_path("DelimEscapeMode");
         let d = format!("Determine how to escape delims in {TEXT}.");
-        let pt = PyAlias::new_py(["typing"], "DelimEscapeMode").rstype(path);
+        let pt = PyAlias::new_py("DelimEscapeMode").rstype(path);
         Self::new_param(ta::DELIM_ESCAPE_MODE, pt, d).def_str(tc::DelimEscapeMode::first_str())
     }
 
@@ -11118,7 +11090,7 @@ impl DocArgParam {
     fn new_use_encoding() -> Self {
         let d = format!("Choose how to interpret characters in {TEXT}.");
         let path = types_config_path("UseEncoding");
-        let pt = PyAlias::new_py(["typing"], "UseEncoding").rstype(path);
+        let pt = PyAlias::new_py("UseEncoding").rstype(path);
         Self::new_param(ta::USE_ENCODING, pt, d).def_str(tc::UseEncoding::first_str())
     }
 
@@ -11178,7 +11150,7 @@ impl DocArgParam {
         let d = "Trim whitespace from beginning and end of all values. This may \
                  create blank values if the starting string is entirely whitespace.";
         let path = types_config_path("TrimValueWhitespace");
-        let pt = PyAlias::new_py(["typing"], "TrimValueWhitespace").rstype(path);
+        let pt = PyAlias::new_py("TrimValueWhitespace").rstype(path);
         Self::new_param(ta::TRIM_VALUE_WHITESPACE, pt, d)
             .def_str(tc::TrimValueWhitespace::first_str())
     }
@@ -11317,7 +11289,7 @@ impl DocArgParam {
              Exception will be {exc} if emitted.",
         );
         let path = types_config_path("AllowHeaderTEXTOffsetMismatch");
-        let pt = PyAlias::new_py(["typing"], "AllowHeaderTextOffsetMismatch").rstype(path);
+        let pt = PyAlias::new_py("AllowHeaderTextOffsetMismatch").rstype(path);
         Self::new_param(n, pt, d).def_str(tc::AllowHeaderTEXTOffsetMismatch::first_str())
     }
 
@@ -11361,7 +11333,7 @@ impl DocArgParam {
         let d =
             format!("Choose what to do with event integer values in {DATA} which exceed bitmask.");
         let path = types_config_path("OverBitmaskAction");
-        let pt = PyAlias::new_py(["typing"], "OverLimitAction").rstype(path);
+        let pt = PyAlias::new_py("OverLimitAction").rstype(path);
         Self::new_param(n, pt, d).def_str(tc::OVER_LIMIT_ACTION_TRUNCATE_WARN_LEVEL.as_str())
     }
 
@@ -11384,7 +11356,7 @@ impl DocArgParam {
         let n = ta::OVER_RANGE_ACTION;
         let d = format!("Choose what to do with event values in {DATA} which exceed {PNR}.");
         let path = types_config_path("OverRangeAction");
-        let pt = PyAlias::new_py(["typing"], "OverLimitAction").rstype(path);
+        let pt = PyAlias::new_py("OverLimitAction").rstype(path);
         Self::new_param(n, pt, d).def_str(tc::OVER_LIMIT_ACTION_WARN_LEVEL.as_str())
     }
 
@@ -11436,7 +11408,7 @@ impl DocArgParam {
         let n = ta::COMPUTE_CRC;
         let d = "Choose when to compute the CRC for a dataset.";
         let path = types_config_path("ComputeCRC");
-        let pt = PyAlias::new_py(["typing"], "ComputeCRC").rstype(path);
+        let pt = PyAlias::new_py("ComputeCRC").rstype(path);
         Self::new_param(n, pt, d).def_str(tc::COMPUTE_CRC_NEVER_LEVEL.as_str())
     }
 
@@ -12022,9 +11994,6 @@ impl<T: IsArgType> fmt::Display for DocArg<T> {
     }
 }
 
-// TODO its a bit weird to totally ignore exceptions here, which makes it seem
-// like this should be an inner type that wrapped with the stuff pertaining to
-// exceptions
 impl<T: fmt::Display> fmt::Display for DocReturn<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
         let t = fmt_docstring_param(format!(":rtype: {}", self.rtype).as_str());
@@ -12308,7 +12277,7 @@ fn make_byte_width(pyname: &Ident, nbytes: usize) -> TokenStream2 {
     );
     let doc = DocString::new_ivar(
         "The width of each measurement in bytes.",
-        PyAlias::new_py(["typing"], "ByteWidth").rstype(parse_quote!(usize)),
+        PyAlias::new_py("ByteWidth").rstype(parse_quote!(usize)),
     )
     .paras([s0, s1]);
 
@@ -12486,10 +12455,8 @@ impl Kw {
     fn as_pytype(self) -> PyType {
         let path = self.type_name();
         match self {
-            Self::Mode => PyAlias::new_py(["typing"], "Mode").rstype(path).into(),
-            Self::Mode3_2 => {
-                PyOpt::new1(PyAlias::new_py(["typing"], "Mode3_2").rstype(path)).into()
-            }
+            Self::Mode => PyAlias::new_py("Mode").rstype(path).into(),
+            Self::Mode3_2 => PyOpt::new1(PyAlias::new_py("Mode3_2").rstype(path)).into(),
             Self::Cyt
             | Self::Com
             | Self::Cells
@@ -12515,25 +12482,25 @@ impl Kw {
             Self::Abrt | Self::Lost => PyOpt::new1(PyInt::new_u32().rstype(path)).into(),
             Self::CSVBits | Self::CSTot => PyInt::new_u32().rstype(path).into(),
             Self::Unicode => {
-                let inner = PyAlias::new_py(["typing"], "Unicode").rstype(path);
+                let inner = PyAlias::new_py("Unicode").rstype(path);
                 PyOpt::new1(inner).into()
             }
             Self::LastModified => PyOpt::new1(PyDatetime::default().rstype(path)).into(),
             Self::Originality => {
-                let inner = PyAlias::new_py(["typing"], "Originality").rstype(path);
+                let inner = PyAlias::new_py("Originality").rstype(path);
                 PyOpt::new1(inner).into()
             }
             Self::Vol => PyOpt::new1(PyFloat::new_non_negative_float().rstype(path)).into(),
             Self::Spillover => {
-                let inner = PyAlias::new_py(["typing"], "Spillover").rstype(path);
+                let inner = PyAlias::new_py("Spillover").rstype(path);
                 PyOpt::new1(inner).into()
             }
-            Self::UnstainedCenters => PyAlias::new_py(["typing"], "UnstainedCenters")
+            Self::UnstainedCenters => PyAlias::new_py("UnstainedCenters")
                 .rstype(path)
                 .set_default(PyDict::new_dummy())
                 .into(),
             Self::Tr => {
-                let inner = PyAlias::new_py(["typing"], "Trigger").rstype(path);
+                let inner = PyAlias::new_py("Trigger").rstype(path);
                 PyOpt::new1(inner).into()
             }
         }
@@ -12653,15 +12620,15 @@ impl MeasKw {
                 PyOpt::new1(PyFloat::new_non_negative_float().rstype(path)).into()
             }
             Self::PnCALIBRATION3_1 => {
-                let inner = PyAlias::new_py(["typing"], "Calibration3_1").rstype(path);
+                let inner = PyAlias::new_py("Calibration3_1").rstype(path);
                 PyOpt::new1(inner).into()
             }
             Self::PnCALIBRATION3_2 => {
-                let inner = PyAlias::new_py(["typing"], "Calibration3_2").rstype(path);
+                let inner = PyAlias::new_py("Calibration3_2").rstype(path);
                 PyOpt::new1(inner).into()
             }
             Self::PnD => {
-                let inner = PyAlias::new_py(["typing"], "Display");
+                let inner = PyAlias::new_py("Display");
                 PyOpt::new1(inner.rstype(path)).into()
             }
             Self::PKn | Self::PKNn => PyOpt::new1(PyInt::new_u32().rstype(path)).into(),
@@ -12849,3 +12816,14 @@ const PNTYPE: &str = fcs_kw!(sk::PNTYPE.as_str());
 
 const TIMEPATTERN_NAME3_0: &str = "1/60 seconds";
 const TIMEPATTERN_NAME3_1: &str = "centiseconds";
+
+/// The full path (in RTF syntax) for typing aliases.
+///
+/// Used when formatting documentation for aliases. Note that the path
+/// in the rendered doc will be hidden due to the "~".
+const TYPING_MOD_PATH: [&str; 2] = ["~pyreflow", "typing"];
+
+/// The name of the typing module when imported as a single identifier.
+///
+/// Used for stub file and pydantic file autogenerators.
+const TYPING_MOD_NAME: &str = "pft";

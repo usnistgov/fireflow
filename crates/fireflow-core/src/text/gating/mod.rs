@@ -35,7 +35,7 @@ use type_families::{
 };
 
 use derive_more::{AsRef, Display, From};
-use derive_new::new;
+use derive_new::New;
 use itertools::Itertools as _;
 use std::collections::HashMap;
 use std::str::FromStr;
@@ -111,7 +111,7 @@ pub type Region3_0 = Region<MeasOrGateIndex>;
 pub type Region3_2 = Region<PrefixedMeasIndex>;
 
 /// A univariate region corresponding to an $RnI/$RnW keyword pair
-#[derive(Clone, PartialEq, new)]
+#[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct UnivariateRegion<I> {
     pub gate: UniGate,
@@ -139,7 +139,7 @@ impl UnivariateRegion<MeasOrGateIndex> {
 }
 
 /// A bivariate region corresponding to an $RnI/$RnW keyword pair
-#[derive(Clone, PartialEq, new)]
+#[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct BivariateRegion<I> {
     pub vertices: NEVec<Vertex>,
@@ -185,7 +185,7 @@ impl BivariateRegion<MeasOrGateIndex> {
 }
 
 /// The values for $Gm* keywords (2.0-3.1)
-#[derive(Clone, Default, PartialEq, new)]
+#[derive(Clone, Default, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct GatedMeasurement {
     /// Value for $GmE
@@ -237,7 +237,7 @@ type LookupResultResult<T, I> = DeferredWarningsAndErrors<
     LookupRegionError<I, LookupRegionIndexError<I>>,
 >;
 
-#[derive(new, Default)]
+#[derive(New, Default)]
 pub(crate) struct AppliedGatesDiagnostics {
     pub(crate) trimmed: TrimmedKeywords,
     pub(crate) fixed_scales: Vec<ScaleFix>,

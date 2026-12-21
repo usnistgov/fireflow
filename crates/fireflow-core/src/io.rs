@@ -31,7 +31,7 @@ use fireflow_types::offset::{AbsoluteOffset, FileNBytes, NBytes, NonZeroNBytes};
 use nonempty::NESlice;
 
 use derive_more::AsRef;
-use derive_new::new;
+use derive_new::New;
 #[cfg(unix)]
 use memmap2::Advice;
 use memmap2::Mmap;
@@ -54,7 +54,8 @@ pub enum AnyReader_<R> {
     Mmap(Mmap),
 }
 
-#[derive(new)]
+#[derive(New)]
+#[new(visibility = "pub(crate)")]
 pub(crate) struct FlatTEXTOutputInner<T> {
     pub(crate) this: T,
     pub(crate) read_end: Instant,

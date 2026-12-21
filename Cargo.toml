@@ -17,7 +17,6 @@ itertools = "0.14.0"
 num-traits = "0.2.19"
 bigdecimal = "0.4.10"
 derive_more = "2.1.1"
-derive-new = "0.7.0"
 derive-where = "1.6.1"
 ndarray = "0.17.2"
 ambassador = "0.5.1"
@@ -285,6 +284,3 @@ cargo_common_metadata = "allow"
 
 # try and fix these; dependencies might make this impossible
 multiple_crate_versions = "allow"
-
-# this causes lots of noise with "derive_new"
-redundant_field_names = "allow"

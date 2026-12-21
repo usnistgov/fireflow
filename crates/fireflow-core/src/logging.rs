@@ -40,7 +40,7 @@ use type_families::{
     Sibling1, impl_kind1,
 };
 
-use derive_new::new;
+use derive_new::New;
 use itertools::Itertools as _;
 use thiserror::Error;
 
@@ -286,8 +286,7 @@ use LogResult::{Fail, Succ};
 ///
 /// This may also be used by itself to represent an "infallible result with
 /// warnings".
-#[derive(Debug, PartialEq, new)]
-#[new(visibility = "")]
+#[derive(Debug, PartialEq, New)]
 pub struct Success<V, X, WC> {
     value: V,
     flag: X,
@@ -295,8 +294,7 @@ pub struct Success<V, X, WC> {
 }
 
 /// A failed computation, possibly with warnings, errors, and a value.
-#[derive(Debug, PartialEq, new)]
-#[new(visibility = "")]
+#[derive(Debug, PartialEq, New)]
 pub struct Failure<P, WC, E, EC> {
     warnings: WC,
     errors: GenNonEmpty<E, EC>,
@@ -387,7 +385,7 @@ where
 }
 
 /// A group of errors with a summary
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 pub struct ErrorGroup<E, G> {
     pub summary: G,
     pub errors: GenNonEmpty<E, Vec<E>>,
@@ -462,7 +460,7 @@ where
 /// A non-empty container.
 ///
 /// The generic sub-container `C` may hold zero or more `X` values.
-#[derive(Debug, PartialEq, new, Clone)]
+#[derive(Debug, PartialEq, New, Clone)]
 pub struct GenNonEmpty<X, C> {
     head: X,
     tail: C,

@@ -17,7 +17,7 @@ use nonempty::{NEStr, ne_str};
 
 use const_format::formatcp;
 use derive_more::{AsRef, Display, From, FromStr, FromStrError, Into};
-use derive_new::new;
+use derive_new::New;
 use itertools::Itertools as _;
 use regex::Regex;
 use thiserror::Error;
@@ -43,7 +43,7 @@ use serde::Serialize;
 use proptest_derive::Arbitrary;
 
 /// Specific configuration for writing HEADER+TEXT
-#[derive(Clone, Copy, Default, new)]
+#[derive(Clone, Copy, Default, New)]
 pub struct WriteTEXTInnerConfig {
     /// Delimiter for TEXT segment
     ///
@@ -68,7 +68,7 @@ pub struct WriteTEXTInnerConfig {
 }
 
 /// Specific configuration for writing one dataset
-#[derive(Clone, Copy, Default, new)]
+#[derive(Clone, Copy, Default, New)]
 pub struct WriteDatasetInnerConfig {
     pub text: WriteTEXTInnerConfig,
 
@@ -86,7 +86,7 @@ pub struct WriteDatasetInnerConfig {
 }
 
 /// Options that apply to writing multiple datasets
-#[derive(Clone, Copy, Default, new)]
+#[derive(Clone, Copy, Default, New)]
 pub struct WriteMultiConfig {
     /// If `true` make $NEXTDATA point to the next dataset.
     ///
@@ -1509,13 +1509,13 @@ impl Serialize for TimeMeasNamePattern {
 }
 
 /// Error when optical keyword is present in temporal measurement.
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error("optical key $P{index}{key} found in temporal measurement")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::RelationalError))]
 pub struct TemporalHasOpticalKeyError {
-    index: MeasIndex,
-    key: OpticalOnlyKey,
+    pub index: MeasIndex,
+    pub key: OpticalOnlyKey,
 }
 
 /// The maximum number of bytes that an offset may be truncated if beyond EOF.
@@ -1537,7 +1537,7 @@ pub struct OverlapCorrectionLimit(pub NBytes);
 pub struct DataRemainderLimit(pub NBytes);
 
 /// Set of temporal optical keys.
-#[derive(Clone, Default, From, Into, new)]
+#[derive(Clone, Default, From, Into, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct OpticalOnlyKeys {
     pub gain: bool,

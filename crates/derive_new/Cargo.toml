@@ -1,0 +1,19 @@
+[package]
+name = "derive_new"
+version = { workspace = true }
+edition = { workspace = true }
+rust-version = { workspace = true }
+description = """
+Derive macro for constructors and setters
+"""
+
+[lib]
+proc-macro = true
+
+[dependencies]
+syn = { workspace = true, features = ["derive", "parsing"] }
+quote = { workspace = true }
+proc-macro2 = { workspace = true }
+
+[lints]
+workspace = true

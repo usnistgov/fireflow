@@ -2,7 +2,7 @@ use crate::config::{BASE60_SECOND_SPEC, BASE100_SECOND_SPEC};
 
 use chrono::{NaiveTime, ParseError, Timelike as _};
 use derive_more::{AsRef, Display, From};
-use derive_new::new;
+use derive_new::New;
 use thiserror::Error;
 
 use std::str::FromStr;
@@ -24,11 +24,10 @@ use fireflow_core_proc::{DisplayAsPyErr, FromPyString, IntoPyString};
 /// incompatible with any other sub-second identifiers. Since chrono cannot
 /// process these natively, these identifiers will be substituted with
 /// nanosecond fraction (`"%f"`) and converted after parsing.
-#[derive(Clone, Debug, AsRef, Display, PartialEq, new)]
+#[derive(Clone, Debug, AsRef, Display, PartialEq, New)]
 #[display("{original}")]
 #[cfg_attr(feature = "python", derive(FromPyString, IntoPyString))]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-#[new(visibility(""))]
 pub struct TimePattern {
     #[cfg_attr(feature = "serde", serde(skip))]
     #[as_ref(str)]
@@ -171,8 +170,9 @@ impl FromStr for TimePattern {
 pub struct TimePatternError(String);
 
 /// Error when parsing [`NaiveTime`] from string using [`TimePattern`]
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error("{inner} with pattern '{pattern}'")]
+#[new(visibility("pub"))]
 pub struct ParseWithTimePatternError {
     inner: InnerPatternError,
     pattern: String,

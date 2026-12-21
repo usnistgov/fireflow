@@ -24,7 +24,7 @@ use fireflow_types::num::IntExt as _;
 use nonempty::{NEStr, NEString, NEVec};
 
 use derive_more::{Display, From};
-use derive_new::new;
+use derive_new::New;
 use itertools::Itertools as _;
 use thiserror::Error;
 
@@ -41,13 +41,13 @@ use {
     pyo3::prelude::*,
 };
 
-#[derive(new)]
+#[derive(New)]
 pub(crate) struct NoGainOpticalOnlyResult {
     pub(crate) pairs: TruncatedOpticalOnly,
     pub(crate) errors: OpticalOnlyErrors,
 }
 
-#[derive(new)]
+#[derive(New)]
 pub(crate) struct OpticalOnlyResult {
     pub(crate) pairs: TruncatedOpticalOnly,
     pub(crate) errors: OpticalOnlyErrors,
@@ -57,7 +57,7 @@ pub(crate) struct OpticalOnlyResult {
 
 type TruncatedOpticalOnly = Vec<(StdKey, TruncatedNEString)>;
 
-#[derive(new)]
+#[derive(New)]
 pub struct OpticalOnlyErrors {
     index: MeasIndex,
     error_keys: Vec<OpticalOnlyKey>,
@@ -67,7 +67,7 @@ pub struct OpticalOnlyErrors {
 pub(crate) type DroppedStdKeywords = Vec<(StdKey, NEString)>;
 
 /// Leftover standard keyword after parsing
-#[derive(Clone, new, PartialEq)]
+#[derive(Clone, New, PartialEq)]
 #[cfg_attr(feature = "python", derive(IntoPyObject))]
 pub struct ExtraStdKeywords {
     pub optional: DroppedStdKeywords,
@@ -90,7 +90,7 @@ pub enum ExtraStdKeywordError {
 }
 
 /// Error denoting that measurement keyword within standard but above $PAR was found
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error("measurement keyword is part of standard but outside $PAR ({par}): {key}")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::ExtraKeywordError))]
@@ -100,7 +100,7 @@ pub struct HyperParError {
 }
 
 /// Error denoting that gating keyword within standard but above $GATE was found
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error("gating keyword is part of standard but outside $GATE ({gate}): {key}")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::ExtraKeywordError))]
@@ -110,7 +110,7 @@ pub struct HyperGateError {
 }
 
 /// Error denoting that keyword from different version was found
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error(
     "keyword is not compatible with {current} but is compatible with {os}: {key}",
     os = self.key.0.membership().versions().iter().join(", ")
@@ -130,7 +130,7 @@ pub struct KeywordOtherVersionError {
 pub struct TimestepFoundError;
 
 /// Error when pseudostandard keywords are encountered.
-#[derive(new, Debug, Error, PartialEq, Clone)]
+#[derive(New, Debug, Error, PartialEq, Clone)]
 #[error("found pseudostandard key '{key}' with value '{value}'")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::ExtraKeywordError))]

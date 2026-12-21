@@ -58,7 +58,7 @@ use type_families::{
 };
 
 use derive_more::{Display, From};
-use derive_new::new;
+use derive_new::New;
 use derive_where::derive_where;
 use itertools::Itertools as _;
 use memmap2::Mmap;
@@ -81,10 +81,9 @@ use {
 };
 
 /// An offset pair that corresponds to a specific byte sequence in the file.
-#[derive(new, PartialEq, Debug)]
+#[derive(New, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
-#[new(visibility = "")]
 pub struct Offsets<I, S> {
     inner: InnerOffsets,
     _id: PhantomData<I>,
@@ -94,7 +93,7 @@ pub struct Offsets<I, S> {
 /// Segment offsets as read straight from the file with no corrections.
 ///
 /// Useful for diagnostics.
-#[derive(Clone, Copy, PartialEq, Display, Debug, new)]
+#[derive(Clone, Copy, PartialEq, Display, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[display("({begin}, {end})")]
 pub struct OriginalOffsets {
@@ -105,7 +104,7 @@ pub struct OriginalOffsets {
 /// A segment offset that exceeds the end of the dataset.
 ///
 /// "The end" can be defined either by $NEXTDATA or EOF, whichever is lower.
-#[derive(Clone, Copy, PartialEq, Debug, new)]
+#[derive(Clone, Copy, PartialEq, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct OffsetsOverflow<N> {
     /// The offsets with a name.
@@ -123,7 +122,7 @@ pub type TextOffsetsOverflow = OffsetsOverflow<TextOffsetsName>;
 pub type SuppOffsetsOverflow = OffsetsOverflow<SuppTextOffsetsName>;
 
 /// Two offsets from HEADER which overlap.
-#[derive(Clone, PartialEq, Debug, new)]
+#[derive(Clone, PartialEq, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct OffsetsOverlap<N0, N1> {
     /// First offsets
@@ -166,7 +165,7 @@ pub type TextToHeaderOrSuppOffsetsOverlap =
 ///
 /// `length` may be empty, which means that the offsets were truncated down to
 /// nothing.
-#[derive(Clone, Copy, Debug, new, PartialEq)]
+#[derive(Clone, Copy, Debug, New, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct NamedOffsets<N> {
     pub(crate) name: N,
@@ -274,7 +273,7 @@ pub enum AnyRegion {
 pub struct OffsetsFromAnywhere;
 
 /// A [`Offsets`] pertains to OTHER with its index in the HEADER.
-#[derive(Debug, Clone, Copy, PartialEq, new)]
+#[derive(Debug, Clone, Copy, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct IndexedOtherOffsets {
     pub index: usize,
@@ -282,7 +281,7 @@ pub struct IndexedOtherOffsets {
 }
 
 /// Configuration for making a new [`Offsets`]
-#[derive(new)]
+#[derive(New)]
 pub struct NewOffsetsConfig<I, S> {
     corr: OffsetsCorrection<I, S>,
     dataset_offset: DatasetOffset,
@@ -304,8 +303,7 @@ impl<I, S> NewOffsetsConfig<I, S> {
 }
 
 /// A segment offset pair which is guaranteed to be non-empty.
-#[derive(new)]
-#[new(visibility(""))]
+#[derive(New)]
 pub struct NonEmptyOffsets<I, S> {
     inner: AbsoluteNEOffsetPair,
     _id: PhantomData<I>,
@@ -361,7 +359,7 @@ pub(crate) enum ChoseHeaderReason {
     Mismatch(OriginalOffsets),
 }
 
-#[derive(new, Clone, Copy, PartialEq)]
+#[derive(New, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct HalfParsedOffset {
     pub offset: i128,
@@ -382,7 +380,7 @@ pub(crate) enum OptPairResult<T, E> {
 }
 
 /// An intermediate result struct for overlaps
-#[derive(new)]
+#[derive(New)]
 pub(crate) struct OverlapResult<N0, N1> {
     /// The overlap itself
     pub(crate) overlap: OffsetsOverlap<N0, N1>,
@@ -391,7 +389,7 @@ pub(crate) struct OverlapResult<N0, N1> {
 }
 
 /// An intermediate result struct for overflows
-#[derive(new)]
+#[derive(New)]
 pub(crate) struct OverflowResult<N> {
     /// The offsets with an overflow.
     pub(crate) offsets: NamedOffsets<N>,
@@ -402,7 +400,7 @@ pub(crate) struct OverflowResult<N> {
 }
 
 /// Error when a non-empty offset pair occurs within the HEADER (including OTHER).
-#[derive(Debug, Error, PartialEq, Clone, Display, new)]
+#[derive(Debug, Error, PartialEq, Clone, Display, New)]
 #[display(
     "{} segment offsets with begin offset of {} is within HEADER region ({header_len} bytes).",
     self.offsets.name,
@@ -484,7 +482,7 @@ pub enum HeaderOffsetsError {
 }
 
 /// Error when there are not enough bytes in file to read OTHER segments
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 #[error(
@@ -497,7 +495,7 @@ pub struct OtherOffsetsNoBytesError {
 }
 
 /// Error when creating a new segment
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 pub struct NewOffsetPairError {
@@ -588,7 +586,7 @@ pub type HeaderOffsetPairsOverlapError =
     OffsetPairsOverlapError<TextOffsetsName, HeaderOffsetsName>;
 
 /// Error when parsing a segment offset from bytes
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error(
     "parse error for {which} offset for {location} segment from source '{src}': {error}",
     which = if self.is_begin { "begin" } else { "end" },
@@ -616,7 +614,7 @@ pub struct ParseOffsetError {
 pub struct SegmentOffsetsDefaultWarning<I>(PhantomData<I>);
 
 /// Error when offsets from TEXT and HEADER do not match
-#[derive(Clone, Debug, Error, Display, PartialEq, new)]
+#[derive(Clone, Debug, Error, Display, PartialEq, New)]
 #[display(bound(I: HasRegion))]
 #[display(
     "offsets differ in HEADER {header} and TEXT {text} for {}{}",
@@ -2224,7 +2222,7 @@ impl OtherOffsets20 {
     }
 }
 
-#[derive(new, Default)]
+#[derive(New, Default)]
 pub(crate) struct OtherOffsetOutput {
     pub(crate) offsets: Option<(NEVec<(IndexedOtherOffsets, OriginalOffsets)>, OtherWidth)>,
     pub(crate) dark_bytes: Option<DarkBytes>,

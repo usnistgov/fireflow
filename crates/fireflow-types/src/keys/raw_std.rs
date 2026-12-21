@@ -13,7 +13,8 @@ use nonempty::{
 };
 
 use derive_more::{Display, From, TryInto};
-use derive_new::new;
+use derive_new::New;
+// use derive_new::new;
 use thiserror::Error;
 
 #[cfg(feature = "python")]
@@ -115,7 +116,7 @@ pub type GateKey = IndexedKey<GateIndex, GateKeyId>;
 pub type RegionKey = IndexedKey<RegionIndex, RegionKeyId>;
 
 /// An FCS keyword with an index.
-#[derive(new, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(New, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "testutil", derive(Arbitrary))]
 pub struct IndexedKey<I, K> {
     pub index: I,
@@ -123,14 +124,14 @@ pub struct IndexedKey<I, K> {
 }
 
 /// A $CSVnFLAG key.
-#[derive(new, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(New, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "testutil", derive(Arbitrary))]
 pub struct CsvFlagKey {
     pub index: SubsetIndex,
 }
 
 /// A $DFCmTOn key.
-#[derive(new, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(New, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "testutil", derive(Arbitrary))]
 pub struct DfcKey {
     pub index: BiMeasIndex,

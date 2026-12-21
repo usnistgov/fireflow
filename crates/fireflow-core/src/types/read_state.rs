@@ -15,7 +15,7 @@ use fireflow_types::{
 
 use crc_fast::{CrcAlgorithm, Digest};
 use derive_more::{Display, From};
-use derive_new::new;
+use derive_new::New;
 use thiserror::Error;
 
 use std::io::{self, Read as _, Write as _};
@@ -55,7 +55,7 @@ pub type DatasetLen = NBytes;
 /// first dataset.
 pub type DatasetOffset = AbsoluteOffset;
 
-#[derive(new, Error, Debug, PartialEq, Clone)]
+#[derive(New, Error, Debug, PartialEq, Clone)]
 #[error("dataset offset ({offset}) exceeds file length ({file_len})")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::ConfigError))]
@@ -71,7 +71,7 @@ pub enum HeaderReaderWithDatasetLenError {
     EOF(DatasetLenEOFError),
 }
 
-#[derive(new, Error, Debug, PartialEq, Clone)]
+#[derive(New, Error, Debug, PartialEq, Clone)]
 #[error(
     "dataset offset ({dataset_offset}) + new length ({dataset_len}) \
      exceeds file length ({file_len})"
@@ -84,7 +84,7 @@ pub struct DatasetLenEOFError {
     file_len: FileNBytes,
 }
 
-#[derive(new, Error, Debug, PartialEq, Clone)]
+#[derive(New, Error, Debug, PartialEq, Clone)]
 #[error("dataset offset ({dataset_offset}) + new length ({dataset_len}) could not fit in u64")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::ConfigError))]
@@ -109,7 +109,7 @@ pub enum CRCError {
 pub struct MissingCRCError(AbsoluteOffset);
 
 /// Error when computed checksum of a dataset does not match the CRC word
-#[derive(Error, Debug, PartialEq, Clone, new)]
+#[derive(Error, Debug, PartialEq, Clone, New)]
 #[error("dataset checksum failed, expected {file}, got {computed}")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
@@ -151,13 +151,13 @@ pub struct ReadDatasetState<D> {
 }
 
 /// The upper boundary of a dataset in an FCS file.
-#[derive(Clone, Copy, new)]
+#[derive(Clone, Copy, New)]
 pub struct DatasetOffsetsFromNextdata {
     pub(crate) offsets: DatasetOffsetPair,
     pub(crate) from_nextdata: bool,
 }
 
-#[derive(new)]
+#[derive(New)]
 pub(crate) struct TestCRCOutput {
     pub(crate) file_crc: Option<CRCOutput>,
     pub(crate) computed_crc: Option<u16>,

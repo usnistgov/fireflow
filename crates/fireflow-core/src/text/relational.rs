@@ -47,7 +47,7 @@ use fireflow_types::keys::raw_std::{IndexedKey, RegionKeyId, RootKey, ToStd as _
 use nonempty::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 
 use derive_more::{AsRef, Display, From};
-use derive_new::new;
+use derive_new::New;
 use derive_where::derive_where;
 use itertools::Itertools as _;
 use thiserror::Error;
@@ -157,7 +157,7 @@ pub enum AnyExistingIndexLinkError {
 pub struct ExistingCompError;
 
 /// Error when a named reference would be broken if a measurement is dropped
-#[derive(Error, new)]
+#[derive(Error, New)]
 #[derive_where(Clone, Debug, PartialEq; I)]
 #[error(
     "{key} refers to existing $PnN which are about to be dropped: {xs}",
@@ -174,7 +174,7 @@ pub struct ExistingNamedLinkError_<T, I> {
 pub type ExistingNamedLinkError<T> = ExistingNamedLinkError_<T, <T as ValueToStdKey>::Index>;
 
 /// Error when a keyword has indexed references to it which would be broken if dropped
-#[derive(Display, Error, new)]
+#[derive(Display, Error, New)]
 #[derive_where(Clone, Debug, PartialEq; I, J)]
 #[display(
     "{key} refers to existing indices which are about to be dropped: {xs}",
@@ -213,7 +213,8 @@ pub enum RemovedLink {
 }
 
 /// A keyword which links to a non-existent $PnN which was removed.
-#[derive(new, Debug, PartialEq)]
+#[derive(New, Debug, PartialEq)]
+#[new(visibility = "pub")]
 pub struct RemovedNamedLink<T> {
     names: LinkName,
     _key: PhantomData<T>,
@@ -226,14 +227,15 @@ pub(crate) enum LinkName {
 }
 
 /// A keyword which links to a non-existent measurement index which was removed.
-#[derive(new, Debug, PartialEq)]
+#[derive(New, Debug, PartialEq)]
 pub struct RemovedIndexLink<T> {
     indices: NEVec<MeasIndex>,
     _key: PhantomData<T>,
 }
 
 /// A $RnI/$RnW pair which refers to a non-existent measurement index which was removed.
-#[derive(new, Debug, PartialEq)]
+#[derive(New, Debug, PartialEq)]
+#[new(visibility = "pub")]
 pub struct RemovedGateLink {
     pub(crate) region_index: RegionIndex,
     pub(crate) meas_indices: OneOrTwo<MeasIndex>,
@@ -290,7 +292,7 @@ pub type KeyToNameLinkError<T> = NamedLinkError_<T, <T as ValueToStdKey>::Index>
 pub struct CompLinkError;
 
 /// Error when key which references a non-existent measurement $PnN
-#[derive(Display, Error, new)]
+#[derive(Display, Error, New)]
 #[derive_where(Clone, Debug, PartialEq; I)]
 #[display(
     "{key} references non-existent $PnN: {bad}",
@@ -309,7 +311,7 @@ pub struct OpticalNamedLinkError_<T, I> {
 
 pub type OpticalNamedLinkError<T> = OpticalNamedLinkError_<T, <T as ValueToStdKey>::Index>;
 
-#[derive(Display, Error, new)]
+#[derive(Display, Error, New)]
 #[derive_where(Clone, Debug, PartialEq; I)]
 #[display("{key} cannot reference temporal $PnN: {name}")]
 #[cfg_attr(
@@ -326,7 +328,7 @@ pub struct TemporalNamedLinkError_<T, I> {
 pub type TemporalNamedLinkError<T> = TemporalNamedLinkError_<T, <T as ValueToStdKey>::Index>;
 
 /// Error when key which references a non-existent measurement index
-#[derive(Display, Error, new)]
+#[derive(Display, Error, New)]
 #[derive_where(Clone, Debug, PartialEq, Eq; I)]
 #[display(
     "{key} references non-existent measurement indices: {bad}",
@@ -335,6 +337,7 @@ pub type TemporalNamedLinkError<T> = TemporalNamedLinkError_<T, <T as ValueToStd
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::RelationalError))]
 #[cfg_attr(feature = "python", bound(DollarKey_<T, I>: Display))]
+#[new(visibility = "pub")]
 pub struct KeyToIndexLinkError_<T, I> {
     indices: NEVec<MeasIndex>,
     key: DollarKey_<T, I>,
@@ -343,7 +346,7 @@ pub struct KeyToIndexLinkError_<T, I> {
 pub type KeyToIndexLinkError<T> = KeyToIndexLinkError_<T, <T as ValueToStdKey>::Index>;
 
 /// Error when key which depends on another key which is invalid.
-#[derive(Display, Error, new)]
+#[derive(Display, Error, New)]
 #[derive_where(Clone, Debug, PartialEq; I)]
 #[display(
     "{key} depends on other keys which do not exist: {bad}",

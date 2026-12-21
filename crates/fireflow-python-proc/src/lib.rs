@@ -11,7 +11,7 @@ use nonempty::{NEStr, NEVec};
 
 use const_format::formatcp;
 use derive_more::{AsRef, Display, From};
-use derive_new::new;
+use derive_new::New;
 use itertools::Itertools as _;
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
@@ -6968,7 +6968,7 @@ impl Parse for NewCoreInfo {
 // }
 
 /// A docstring for any python function/method/class
-#[derive(Clone, new)]
+#[derive(Clone, New)]
 struct DocString<A, R, S> {
     summary: String,
     paragraphs: Vec<String>,
@@ -7008,7 +7008,7 @@ type DocArgROIvar = DocArg<GetMethod>;
 type DocArgParam = DocArg<NoMethods>;
 
 /// Python documentation for one argument
-#[derive(Clone, new, AsRef)]
+#[derive(Clone, New, AsRef)]
 struct DocArg<T> {
     /// Name of the arg
     #[new(into)]
@@ -7039,7 +7039,7 @@ struct NoMethods;
 struct GetMethod(TokenStream2);
 
 /// Get and set methods for a python argument
-#[derive(new, Clone)]
+#[derive(New, Clone)]
 struct GetSetMethods {
     get: TokenStream2,
     set: TokenStream2,
@@ -7185,14 +7185,14 @@ enum PyAtom {
 }
 
 /// A Python 'int'
-#[derive(Clone, new, PartialEq, Hash, Eq)]
+#[derive(Clone, New, PartialEq, Hash, Eq)]
 struct PyInt {
     rs: RsInt,
     rstype: Option<Path>,
 }
 
 /// A Python 'float'
-#[derive(Clone, From, new, PartialEq, Hash, Eq)]
+#[derive(Clone, From, New, PartialEq, Hash, Eq)]
 struct PyFloat {
     #[from]
     rs: RsFloat,
@@ -7200,49 +7200,49 @@ struct PyFloat {
 }
 
 /// A Python 'str'
-#[derive(Clone, Default, new, PartialEq, Hash, Eq)]
+#[derive(Clone, Default, New, PartialEq, Hash, Eq)]
 struct PyStr {
     rstype: Option<Path>,
 }
 
 /// A Python 'bool'
-#[derive(Clone, Default, new, PartialEq, Hash, Eq)]
+#[derive(Clone, Default, New, PartialEq, Hash, Eq)]
 struct PyBool {
     rstype: Option<Path>,
 }
 
 /// A Python 'bytes'
-#[derive(Clone, Default, new, PartialEq, Hash, Eq)]
+#[derive(Clone, Default, New, PartialEq, Hash, Eq)]
 struct PyBytes {
     rstype: Option<Path>,
 }
 
 /// A Python 'Decimal' class
-#[derive(Clone, Default, new, PartialEq, Hash, Eq)]
+#[derive(Clone, Default, New, PartialEq, Hash, Eq)]
 struct PyDecimal {
     rstype: Option<Path>,
 }
 
 /// A Python 'datetime.time' class
-#[derive(Clone, Default, new, PartialEq, Hash, Eq)]
+#[derive(Clone, Default, New, PartialEq, Hash, Eq)]
 struct PyTime {
     rstype: Option<Path>,
 }
 
 /// A Python 'datetime.date' class
-#[derive(Clone, Default, new, PartialEq, Hash, Eq)]
+#[derive(Clone, Default, New, PartialEq, Hash, Eq)]
 struct PyDate {
     rstype: Option<Path>,
 }
 
 /// A Python 'datetime.datetime' class
-#[derive(Clone, Default, new, PartialEq, Hash, Eq)]
+#[derive(Clone, Default, New, PartialEq, Hash, Eq)]
 struct PyDatetime {
     rstype: Option<Path>,
 }
 
 /// A Python 'typing.Literal'
-#[derive(Clone, PartialEq, Hash, Eq, new)]
+#[derive(Clone, PartialEq, Hash, Eq, New)]
 struct PyLiteral<T> {
     head: T,
     tail: Vec<T>,
@@ -7254,7 +7254,7 @@ type PyStrLiteral = PyLiteral<&'static str>;
 type PyIntLiteral = PyLiteral<u32>;
 
 /// A Python 'Optional[X]' aka 'X | None'
-#[derive(Clone, new, PartialEq, Hash, Eq)]
+#[derive(Clone, New, PartialEq, Hash, Eq)]
 struct PyOpt {
     #[new(into)]
     inner: PyType,
@@ -7266,7 +7266,7 @@ struct PyOpt {
 }
 
 /// A Python 'dict[X, Y]'
-#[derive(Clone, new, PartialEq, Hash, Eq)]
+#[derive(Clone, New, PartialEq, Hash, Eq)]
 struct PyDict {
     #[new(into)]
     key: PyType,
@@ -7277,7 +7277,7 @@ struct PyDict {
 }
 
 /// A Python 'list[X]'
-#[derive(Clone, new, PartialEq, Hash, Eq)]
+#[derive(Clone, New, PartialEq, Hash, Eq)]
 struct PyList {
     #[new(into)]
     inner: PyType,
@@ -7286,7 +7286,7 @@ struct PyList {
 }
 
 /// An arbitrary Python class
-#[derive(Clone, new, PartialEq, Hash, Eq)]
+#[derive(Clone, New, PartialEq, Hash, Eq)]
 struct PyClass {
     #[new(into)]
     pyname: String,
@@ -7299,7 +7299,7 @@ struct PyClass {
 }
 
 /// A type alias, possibly with generics
-#[derive(Clone, new, PartialEq, Hash, Eq)]
+#[derive(Clone, New, PartialEq, Hash, Eq)]
 struct PyAlias {
     #[new(into)]
     pyname: String,
@@ -7315,7 +7315,7 @@ struct PyAlias {
 }
 
 /// A Python 'Union[...]' aka 'A | B | ...'
-#[derive(Clone, new, PartialEq, Hash, Eq)]
+#[derive(Clone, New, PartialEq, Hash, Eq)]
 struct PyUnion {
     #[new(into)]
     head0: PyType,
@@ -7326,7 +7326,7 @@ struct PyUnion {
 }
 
 /// A Python 'tuple[...]'
-#[derive(Clone, new, PartialEq, Hash, Eq)]
+#[derive(Clone, New, PartialEq, Hash, Eq)]
 struct PyTuple {
     inner: Vec<PyType>,
     rstype: Option<Path>,

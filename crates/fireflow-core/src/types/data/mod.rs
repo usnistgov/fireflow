@@ -34,7 +34,7 @@ use fireflow_types::config::NumericByteWidth;
 
 use ambassador::{Delegate, delegatable_trait};
 use derive_more::{AsRef, Display, From, Into, IntoIterator};
-use derive_new::new;
+use derive_new::New;
 use num_traits::{AsPrimitive, Bounded, Float, FromBytes, ToBytes};
 use polars_buffer::buffer::Buffer;
 
@@ -106,7 +106,7 @@ impl_functor!(ColVec, self, mut f, ColVec::from(self.inner.fmap(f)));
 /// The result of casting a value from one type to another.
 ///
 /// Flag will be true if loss occured.
-#[derive(new, Debug, PartialEq)]
+#[derive(New, Debug, PartialEq)]
 pub(crate) struct CastValueResult<T> {
     inner: T,
     lossy: bool,

@@ -2,7 +2,7 @@ use nonempty::{NEStr, NEString};
 
 use ambassador::delegatable_trait;
 use derive_more::{Display, From, Into};
-use derive_new::new;
+use derive_new::New;
 use thiserror::Error;
 
 use std::num::ParseIntError;
@@ -35,7 +35,7 @@ pub trait HasDelim {
 }
 
 /// Error when a token in TEXT cannot be written because of the delimiter.
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error(
     "token '{value}' could not be written because it {reason}",
     reason = if self.all_delim {

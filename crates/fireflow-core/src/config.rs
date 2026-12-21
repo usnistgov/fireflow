@@ -31,7 +31,7 @@ use fireflow_types::timepattern::TimePattern;
 use nonempty::{NEString, NEVec};
 
 use derive_more::{AsRef, Display, From};
-use derive_new::new;
+use derive_new::New;
 use hashbrown::HashMap;
 use thiserror::Error;
 
@@ -199,14 +199,14 @@ pub struct NewCoreDatasetConfig {
 }
 
 /// Configuration for writing one or more HEADER+TEXT segments to file
-#[derive(Clone, Copy, Default, new)]
+#[derive(Clone, Copy, Default, New)]
 pub struct WriteMultiTEXTConfig {
     pub inner: WriteTEXTInnerConfig,
     pub multi: WriteMultiConfig,
 }
 
 /// Configuration for writing one or more datasets to file
-#[derive(Clone, Copy, Default, new)]
+#[derive(Clone, Copy, Default, New)]
 pub struct WriteMultiDatasetConfig {
     pub inner: WriteDatasetInnerConfig,
     pub multi: WriteMultiConfig,

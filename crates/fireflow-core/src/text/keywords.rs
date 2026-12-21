@@ -67,7 +67,7 @@ use bigdecimal::{BigDecimal, ParseBigDecimalError, Signed as _};
 use bytemuck::TransparentWrapper as _;
 use chrono::{NaiveDateTime, Timelike as _};
 use derive_more::{Add, AsMut, AsRef, Display, From, FromStr, Into, Sub};
-use derive_new::new;
+use derive_new::New;
 use derive_where::derive_where;
 use hashbrown::HashMap;
 use itertools::Itertools as _;
@@ -305,7 +305,7 @@ pub enum ScaleFix {
     TrimmedLogFixed(NEString),
 }
 
-#[derive(Clone, Copy, PartialEq, Debug, new)]
+#[derive(Clone, Copy, PartialEq, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(test, derive(Arbitrary))]
 pub struct LogScale {
@@ -443,7 +443,7 @@ pub enum ScaleError {
 }
 
 /// Error when parsing [`Scale`] as log from string
-#[derive(Debug, Error, new, PartialEq, Clone, Copy)]
+#[derive(Debug, Error, New, PartialEq, Clone, Copy)]
 #[error("decades/offset must both be positive, got '{decades},{offset}'")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::InvalidKeywordValueError))]
@@ -1062,7 +1062,7 @@ pub enum TemporalScaleError {
 /// The value for the $PnCALIBRATION key (3.1 only)
 ///
 /// This should be formatted like "`<value>,<unit>`"
-#[derive(Clone, PartialEq, Debug, new)]
+#[derive(Clone, PartialEq, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(test, derive(Arbitrary))]
 pub struct Calibration3_1 {
@@ -1135,7 +1135,7 @@ impl From<Calibration3_1> for Calibration3_2 {
 ///
 /// This should be formatted like `"<value>,[<offset>,]<unit>"` and differs from
 /// 3.1 with the optional inclusion of `offset` (assumed 0 if not included).
-#[derive(Clone, PartialEq, Debug, new)]
+#[derive(Clone, PartialEq, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(test, derive(Arbitrary))]
 pub struct Calibration3_2 {
@@ -1876,7 +1876,7 @@ where
 }
 
 /// The two indices of a bivariate gate
-#[derive(Clone, Copy, PartialEq, Debug, new)]
+#[derive(Clone, Copy, PartialEq, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct IndexPair<I> {
     pub x: I,
@@ -2068,7 +2068,8 @@ pub enum PrefixedMeasIndexError {
 ///
 /// This is meant to be used internally to construct a higher-level abstraction
 /// over the gating keywords.
-#[derive(new, Clone, Debug, PartialEq)]
+#[derive(New, Clone, Debug, PartialEq)]
+#[new(visibility = "pub(crate)")]
 pub struct RegionWindow<I> {
     pub(crate) inner: RegionWindowInner,
     pub(crate) _index: PhantomData<I>,
@@ -2261,7 +2262,7 @@ pub enum RegionWindowError {
     Format,
 }
 
-#[derive(new)]
+#[derive(New)]
 #[derive_where(Clone, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
@@ -3263,7 +3264,7 @@ pub enum LookupParError {
 }
 
 /// Error when $PAR is impossibly big given the number of measurement keywords.
-#[derive(Debug, Error, PartialEq, Clone, new)]
+#[derive(Debug, Error, PartialEq, Clone, New)]
 #[error(
     "$PAR is {par} but number of measurement keywords is {n_meas}; \
      $PAR must be at most half of the number of measurement keywords."
@@ -3605,7 +3606,7 @@ opt!(Beginstext, Option<Self>);
 opt!(Endstext, Option<Self>);
 
 /// Score generated when guessing version from keywords.
-#[derive(Default, PartialEq, Clone, new)]
+#[derive(Default, PartialEq, Clone, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct KeywordVersionScore {
     /// Number of required keywords expected to be in this version and found.

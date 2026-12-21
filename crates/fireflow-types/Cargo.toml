@@ -16,7 +16,7 @@ const_format = { workspace = true }
 pyo3 = { workspace = true, optional = true, features = ["macros", "hashbrown"] }
 bigdecimal = { workspace = true }
 ambassador = { workspace = true }
-derive-new = { workspace = true }
+derive_new = { path = "../derive_new" }
 fireflow-core-proc = { path = "../fireflow-core-proc", optional = true }
 serde = { workspace = true, features = ["derive"], optional = true }
 proptest = { workspace = true, optional = true }

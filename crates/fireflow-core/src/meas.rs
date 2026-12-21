@@ -66,7 +66,7 @@ use type_families::BifunctorOnce as _;
 
 use bytemuck::TransparentWrapper as _;
 use derive_more::{AsMut, AsRef, Display, From};
-use derive_new::new;
+use derive_new::New;
 use regex::Regex;
 use thiserror::Error;
 
@@ -119,9 +119,8 @@ use proptest_derive::Arbitrary;
 /// NOTE: this struct has methods that allow internal mutation for metadata that
 /// is accessible via [`AsMut`]. This trait is implemented for all keyword types
 /// except for $PnE/$PnG, which ensures that constraint (2) is always true.
-#[derive(Clone, PartialEq, new)]
+#[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-#[new(visibility(""))]
 pub struct CoreMeasurements<L, T, O, X, N, V> {
     /// All non-DATA measurement TEXT keywords.
     meta: NamedVec<N, Temporal<T>, ScaledOptical<X, O>>,
@@ -158,8 +157,7 @@ pub(crate) type MeasMeta<N, T, O, X> = NamedVec<N, Temporal<T>, ScaledOptical<X,
 pub(crate) type VMeasMeta<V> =
     NamedVec<<V as VersionMeasSet>::Name, VTemporal<V>, VScaledOptical<V>>;
 
-#[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, new)]
-#[new(visibility(""))]
+#[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct CommonMeasurement {
     /// Value for $PnS
@@ -173,8 +171,7 @@ pub struct CommonMeasurement {
 ///
 /// Explicit fields are common to all versions. The generic type parameter
 /// allows for version-specific information to be encoded.
-#[derive(Clone, AsRef, AsMut, PartialEq, Default, Debug, new)]
-#[new(visibility(""))]
+#[derive(Clone, AsRef, AsMut, PartialEq, Default, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(test, derive(Arbitrary))]
 pub struct Temporal<T> {
@@ -188,8 +185,7 @@ pub struct Temporal<T> {
 }
 
 /// Optical keywords including $PnE and $PnG (if 3.0+)
-#[derive(Clone, PartialEq, AsRef, AsMut, Default, Debug, new)]
-#[new(visibility(""))]
+#[derive(Clone, PartialEq, AsRef, AsMut, Default, Debug, New)]
 #[cfg_attr(test, derive(Arbitrary))]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct ScaledOptical<X, O> {
@@ -203,8 +199,7 @@ pub struct ScaledOptical<X, O> {
 ///
 /// Explicit fields are common to all versions. The generic type parameter
 /// allows for version-specific information to be encoded.
-#[derive(Clone, AsRef, AsMut, PartialEq, Default, Debug, new)]
-#[new(visibility(""))]
+#[derive(Clone, AsRef, AsMut, PartialEq, Default, Debug, New)]
 #[cfg_attr(test, derive(Arbitrary))]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Optical<O> {
@@ -248,8 +243,7 @@ pub struct Optical<O> {
 }
 
 /// Temporal measurement fields specific to version 2.0
-#[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, new)]
-#[new(visibility(""))]
+#[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(test, derive(Arbitrary))]
 pub struct InnerTemporal2_0 {
@@ -264,8 +258,7 @@ pub struct InnerTemporal2_0 {
 /// Temporal measurement fields specific to version 3.0
 ///
 /// $PnE is implied as linear but not included since it only has one value
-#[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, new)]
-#[new(visibility(""))]
+#[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(test, derive(Arbitrary))]
 pub struct InnerTemporal3_0 {
@@ -285,8 +278,7 @@ pub struct InnerTemporal3_0 {
 /// Temporal measurement fields specific to version 3.1
 ///
 /// $PnE is implied as linear but not included since it only has one value
-#[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, new)]
-#[new(visibility(""))]
+#[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(test, derive(Arbitrary))]
 pub struct InnerTemporal3_1 {
@@ -312,8 +304,7 @@ pub struct InnerTemporal3_1 {
 /// Temporal measurement fields specific to version 3.2
 ///
 /// $PnE is implied as linear but not included since it only has one value
-#[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, new)]
-#[new(visibility(""))]
+#[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(test, derive(Arbitrary))]
 pub struct InnerTemporal3_2 {
@@ -336,8 +327,7 @@ pub struct InnerTemporal3_2 {
 }
 
 /// Optical measurement fields specific to version 2.0
-#[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, new)]
-#[new(visibility(""))]
+#[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(test, derive(Arbitrary))]
 pub struct InnerOptical2_0 {
@@ -356,8 +346,7 @@ pub struct InnerOptical2_0 {
 }
 
 /// Optical measurement fields specific to version 3.0
-#[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, new)]
-#[new(visibility(""))]
+#[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(test, derive(Arbitrary))]
 pub struct InnerOptical3_0 {
@@ -376,8 +365,7 @@ pub struct InnerOptical3_0 {
 }
 
 /// Optical measurement fields specific to version 3.1
-#[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, new)]
-#[new(visibility(""))]
+#[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(test, derive(Arbitrary))]
 pub struct InnerOptical3_1 {
@@ -408,8 +396,7 @@ pub struct InnerOptical3_1 {
 }
 
 /// Optical measurement fields specific to version 3.2
-#[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, new)]
-#[new(visibility(""))]
+#[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(test, derive(Arbitrary))]
 pub struct InnerOptical3_2 {
@@ -504,7 +491,7 @@ impl Default for OpticalScale3_0 {
 /// It makes little sense to have only one of these since they both collectively
 /// describe a histogram peak. This currently is not enforced since these keys
 /// are likely not used much and it is easy for users to check these themselves.
-#[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, new)]
+#[derive(Clone, Default, AsRef, AsMut, PartialEq, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(test, derive(Arbitrary))]
 pub struct PeakData {
@@ -521,20 +508,20 @@ pub struct PeakData {
     pub count: Option<PeakCount>,
 }
 
-#[derive(new)]
+#[derive(New)]
 pub struct DiagnosedScaledOptical<M> {
     pub(crate) this: M,
     pub(crate) scale: OpticalScaleFix,
     pub(crate) trimmed: TrimmedKeywords,
 }
 
-#[derive(new)]
+#[derive(New)]
 pub struct DiagnosedOptical<M> {
     pub(crate) this: M,
     pub(crate) trimmed: TrimmedKeywords,
 }
 
-#[derive(new)]
+#[derive(New)]
 pub struct DiagnosedTemporal<M> {
     pub(crate) this: M,
     pub(crate) scale: TemporalScaleFix,
@@ -805,7 +792,7 @@ pub enum SwapScaledOpticalTemporalError {
 }
 
 /// Error when $PnE/$PnG do not match the datatype for a given column
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::RelationalError))]
 pub struct ScaleDatatypeMismatchError {
@@ -837,7 +824,7 @@ impl fmt::Display for ScaleDatatypeMismatchError {
 
 type SwapOpticalTemporalErrors = ErrorGroup<SwapOpticalTemporalError, SwapOpticalTemporalSummary>;
 
-#[derive(Display, Debug, new, PartialEq, Clone)]
+#[derive(Display, Debug, New, PartialEq, Clone)]
 #[display("could not swap temporal index {tmp_index} with optical index {opt_index}")]
 pub struct SwapOpticalTemporalSummary {
     opt_index: MeasIndex,
@@ -854,7 +841,7 @@ pub enum SwapOpticalTemporalError {
 
 type OpticalToTemporalErrors = ErrorGroup<OpticalToTemporalError, OpticalToTemporalSummary>;
 
-#[derive(Display, Debug, new, PartialEq, Clone)]
+#[derive(Display, Debug, New, PartialEq, Clone)]
 #[display("could not convert optical index at {opt_index} to temporal")]
 pub struct OpticalToTemporalSummary {
     opt_index: MeasIndex,
@@ -1963,7 +1950,7 @@ impl LookupOptical for InnerOptical3_2 {
 
 // Implement method to look up temporal keywords from a hash table
 
-#[derive(new)]
+#[derive(New)]
 pub struct LookupTemporalResult<V> {
     pub this: Result<DiagnosedTemporal<V>, OneOrTwo<LookupTemporalError>>,
     pub opt_errors: LookupTemporalErrorTable,
@@ -4038,7 +4025,7 @@ impl TryFrom<(Scale, Option<Gain>)> for OpticalScale3_0 {
 // allocated to the stack and can be converted to higher-level errors easily
 // using an iterator without making lots of intermediate allocations.
 
-#[derive(new)]
+#[derive(New)]
 pub(crate) struct LookupScaledOpticalErrorTable {
     scaled: LookupScaleWarningTable,
     optical: LookupOpticalErrorTable,
@@ -4058,7 +4045,7 @@ impl LookupScaledOpticalErrorTable {
     }
 }
 
-#[derive(new)]
+#[derive(New)]
 pub struct LookupScaleWarningTable {
     scale: Option<OptStKeyError<Scale>>,
     gain: Option<OptKeyError<Gain>>,
@@ -4072,7 +4059,7 @@ impl LookupScaleWarningTable {
     }
 }
 
-#[derive(new)]
+#[derive(New)]
 pub(crate) struct LookupOpticalErrorTable {
     specific: LookupSpecOpticalErrorTable,
     power: Option<OptKeyError<Power>>,
@@ -4090,7 +4077,7 @@ impl LookupOpticalErrorTable {
     }
 }
 
-#[derive(new)]
+#[derive(New)]
 pub struct LookupSpecOpticalErrorTable {
     wavelength: Option<OptKeyError<Wavelength>>,
     peak: PeakDataWarningTable,
@@ -4123,7 +4110,7 @@ impl LookupSpecOpticalErrorTable {
     }
 }
 
-#[derive(new)]
+#[derive(New)]
 pub struct LookupTemporalErrorTable {
     scale: Option<OptStKeyError<TemporalScale2_0>>,
     gain: Option<LookupTemporalGainError>,
@@ -4147,7 +4134,7 @@ impl LookupTemporalErrorTable {
     }
 }
 
-#[derive(new, Default)]
+#[derive(New, Default)]
 pub(crate) struct PeakDataWarningTable {
     index: Option<OptKeyError<PeakIndex>>,
     count: Option<OptKeyError<PeakCount>>,

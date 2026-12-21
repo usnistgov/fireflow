@@ -10,7 +10,7 @@ use nonempty::{
 };
 
 use derive_more::{AsRef, Display, From, Into};
-use derive_new::new;
+use derive_new::New;
 use thiserror::Error;
 
 use std::num::{NonZeroU8, ParseIntError};
@@ -568,7 +568,7 @@ pub struct NewEndianError;
 pub struct OrderedToEndianError;
 
 /// Error when coercing $BYTEORD to a fixed size for use in parsing a layout
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error("$BYTEORD is {bytes} bytes long, expected {length}")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::RelationalError))]

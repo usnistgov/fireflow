@@ -4,7 +4,7 @@ use crate::types::data::FromValue;
 use bigdecimal::BigDecimal;
 use bigdecimal::num_bigint::Sign;
 use derive_more::Display;
-use derive_new::new;
+use derive_new::New;
 use num_traits::{AsPrimitive as _, Bounded, ToPrimitive as _};
 use thiserror::Error;
 
@@ -144,8 +144,7 @@ pub struct FloatToFiniteFloatError;
 ///
 /// The only reason this may fail is due to being over or under the max/min
 /// range of the target value.
-#[derive(Debug, Error, new, PartialEq, Clone)]
-#[new(visibility(""))]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error(
     "could not convert decimal '{src}' to {typename} since it is {x}",
     x = if self.over() {

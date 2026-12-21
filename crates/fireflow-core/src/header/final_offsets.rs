@@ -27,7 +27,7 @@ use nonempty::{NESlice, NEVec, nev};
 use type_families::BifunctorOnce as _;
 
 use derive_more::{AsRef, Display, From};
-use derive_new::new;
+use derive_new::New;
 use itertools::Itertools as _;
 use thiserror::Error;
 
@@ -47,9 +47,8 @@ use {
 /// The segment offsets as read from HEADER.
 ///
 /// These are validated such that no segment will be overlapping with another.
-#[derive(Clone, PartialEq, AsRef, new)]
+#[derive(Clone, PartialEq, AsRef, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-#[new(visibility = "")]
 pub struct FinalHeaderOffsets {
     #[as_ref(PrimaryTextOffsets)]
     text: PrimaryTextOffsets,
@@ -673,7 +672,7 @@ impl AnyHeaderOffsetsMut<'_> {
 /// This is special and different from [`OffsetsOverflow`] since primary TEXT
 /// can only be validated against EOF and not both EOF and $NEXTDATA; the latter
 /// doesn't exist until primary TEXT is read.
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error(
     "primary TEXT offsets (begin = {begin}, length = {nbytes}) exceed \
      file length {file_len} by {overflow} bytes given dataset offset of \

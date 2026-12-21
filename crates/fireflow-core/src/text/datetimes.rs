@@ -19,7 +19,7 @@ use chrono::{
     DateTime, FixedOffset, Local, MappedLocalTime, NaiveDateTime, ParseError, TimeZone as _,
 };
 use derive_more::{AsRef, Display, From, Into};
-use derive_new::new;
+use derive_new::New;
 use thiserror::Error;
 
 use std::mem;
@@ -43,13 +43,13 @@ pub struct Datetimes {
     end: Option<EndDateTime>,
 }
 
-#[derive(new, Default)]
+#[derive(New, Default)]
 pub(crate) struct DatetimesDiagnostics {
     pub(crate) begin: DatetimeDiagnostic,
     pub(crate) end: DatetimeDiagnostic,
 }
 
-#[derive(new, Default)]
+#[derive(New, Default)]
 pub struct DatetimeDiagnostic {
     pub(crate) pattern: Option<String>,
     pub(crate) used_localtime: Option<bool>,
@@ -320,7 +320,7 @@ pub enum LookupDatetimesError {
     Datetime(ReversedDatetimesError),
 }
 
-#[derive(new)]
+#[derive(New)]
 pub(crate) struct LookupDatetimesErrorTable {
     begin: Option<OptStKeyError<BeginDateTime>>,
     end: Option<OptStKeyError<EndDateTime>>,

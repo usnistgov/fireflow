@@ -1,7 +1,7 @@
 use fireflow_types::keys::raw_std::RawStdKey;
 use nonempty::NEStr;
 
-use derive_new::new;
+use derive_new::New;
 use hashbrown::{HashMap, hash_map::Iter as HashIter};
 
 use std::fmt;
@@ -21,7 +21,7 @@ pub struct SparseString_<K, S, M> {
     offsets: HashMap<K, (Range<usize>, M)>,
 }
 
-#[derive(new, Clone, Copy, Default)]
+#[derive(New, Clone, Copy, Default)]
 pub struct SparseStringSize {
     /// The number of bytes to allocate to the inner buffer.
     ///

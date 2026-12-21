@@ -4,7 +4,7 @@ use ambassador::delegatable_trait;
 use bigdecimal::BigDecimal;
 use bytemuck::TransparentWrapper;
 use derive_more::From;
-use derive_new::new;
+use derive_new::New;
 
 use std::fmt;
 use std::num::NonZeroUsize;
@@ -64,8 +64,8 @@ pub enum NEAlt<A, B> {
 ///
 /// Note if the inner types do not inherently implement [`DisplayNE`] but do
 /// implement [`ToDisplayNE`], wrapping in [`ToNE`] will provide [`DisplayNE`].
-#[derive(Clone, Copy, new)]
-pub struct NEConcat<A, B>(A, B);
+#[derive(Clone, Copy, New)]
+pub struct NEConcat<A, B>(pub A, pub B);
 
 impl<A, B> NEConcat<A, B> {
     pub fn prepend<C>(self, x: C) -> NEConcat<C, Self> {
@@ -96,7 +96,7 @@ pub type NEConcat5<A, B, C, D, E> = NEConcat<NEConcat4<A, B, C, D>, E>;
 ///
 /// This only works for [`u64`] (for now) because there is no generic trait
 /// for log10.
-#[derive(Clone, Copy, new)]
+#[derive(Clone, Copy, New)]
 pub struct PaddedU64<const PAD: u32, const CHAR: char> {
     pub value: u64,
 }
@@ -104,10 +104,10 @@ pub struct PaddedU64<const PAD: u32, const CHAR: char> {
 /// A non-empty type which can be delimited with a character.
 ///
 /// In practice this will be a slice-like collection.
-#[derive(new)]
+#[derive(New)]
 pub struct NEDelim<I> {
-    delim: char,
-    inner: I,
+    pub delim: char,
+    pub inner: I,
 }
 
 /// A type which is formatted to at least one character.

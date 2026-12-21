@@ -13,8 +13,8 @@ thiserror = { workspace = true }
 pyo3 = { workspace = true, optional = true, features = ["macros"] }
 bigdecimal = { workspace = true }
 ambassador = { workspace = true }
-derive-new = { workspace = true }
 serde = { workspace = true, features = ["derive"], optional = true }
+derive_new = { path = "../derive_new" }
 proptest = { workspace = true, optional = true }
 bytemuck = { workspace = true, features = ["derive"] }
 

@@ -25,7 +25,7 @@ use str_spillover::{
 use type_families::BifunctorOnce as _;
 
 use derive_more::{AsRef, Display, From};
-use derive_new::new;
+use derive_new::New;
 use ndarray::Array2;
 use thiserror::Error;
 
@@ -51,7 +51,7 @@ use {
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct Spillover(pub Option<NESpillover>);
 
-#[derive(new, Default, Debug, PartialEq)]
+#[derive(New, Default, Debug, PartialEq)]
 pub struct SpilloverDiagnostics {
     pub(crate) trimmed: Option<TrimmedKeyword>,
     pub(crate) indexed: Option<bool>,

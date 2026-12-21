@@ -2,7 +2,7 @@ use nonempty::{ToDisplayNE, ambassador_impl_ToDisplayNE};
 
 use ambassador::Delegate;
 use derive_more::{Display, From, FromStr, Into};
-use derive_new::new;
+use derive_new::New;
 use std::num::NonZeroUsize;
 use thiserror::Error;
 
@@ -107,7 +107,7 @@ newtype_index!(
 );
 
 /// The 'm' and 'n' in keywords with two indices
-#[derive(new, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(New, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "testutil", derive(Arbitrary))]
 pub struct BiMeasIndex {
     pub i0: MeasIndex,
@@ -117,14 +117,14 @@ pub struct BiMeasIndex {
 /// Error when index referring to position of elements is out of range.
 ///
 /// Used internally for creating more specific errors
-#[derive(Debug, new, PartialEq, Clone)]
+#[derive(Debug, New, PartialEq, Clone)]
 pub struct IndexError {
     pub index: IndexFromOne, // refers to index of element
     pub len: usize,
 }
 
 /// Error when index referring to position between elements is out of range.
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error("0-index must be 0 <= i <= {len}, got {x}", x = usize::from(self.index))]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr), pyerr(PyIndexError))]
 pub struct BoundaryIndexError {

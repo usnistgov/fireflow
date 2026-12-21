@@ -8,7 +8,7 @@ use type_families::{FunctorOnce as _, impl_functor_once, impl_kind1};
 
 use bytemuck::cast_vec;
 use derive_more::{AsRef, Into};
-use derive_new::new;
+use derive_new::New;
 use polars_buffer::buffer::Buffer;
 use thiserror::Error;
 
@@ -29,9 +29,8 @@ use {fireflow_core_proc::DisplayAsPyErr, fireflow_types::python as py};
 ///
 /// The phantom type is to encode for types like u24 which store data as
 /// u32 but are read/written to files in 24 bits.
-#[derive(Clone, PartialEq, Into, AsRef, Debug, new)]
+#[derive(Clone, PartialEq, Into, AsRef, Debug, New)]
 #[repr(transparent)]
-#[new(visibility = "")]
 pub struct InternalSeries<T, Raw> {
     // This isn't validated in any particular way now. The fields are private
     // because a) it makes for a cleaner interface and b) it enforces only
@@ -61,11 +60,11 @@ pub(crate) type InternalF32Series = InternalSeries<f32, f32>;
 pub(crate) type InternalF64Series = InternalSeries<f64, f64>;
 
 /// Error when casting one series type to another which results in loss.
-#[derive(new, Debug, Error, PartialEq, Clone)]
+#[derive(New, Debug, Error, PartialEq, Clone)]
 #[error("could not cast series from {from_type} to {to_type}; failed at row {position}")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::DataLossError))]
-#[new(visibility(""))]
+#[new(visibility = "pub(crate)")]
 pub struct CastSeriesError {
     position: usize,
     from_type: FCSType,
@@ -98,7 +97,7 @@ pub(crate) enum MaskedRangeResult {
 /// The result of a casting operation.
 ///
 /// May have an error if the cast had data loss.
-#[derive(new)]
+#[derive(New)]
 pub(crate) struct CastSeriesResult<T> {
     inner: T,
     loss_error: Option<CastSeriesError>,

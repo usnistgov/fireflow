@@ -24,7 +24,7 @@ use nonempty::{DisplayNE as _, DisplayableNE as _, NEAlt, NEStr, NEString, ToDis
 
 use ambassador::{Delegate, delegatable_trait};
 use derive_more::{Display, From};
-use derive_new::new;
+use derive_new::New;
 use derive_where::derive_where;
 use memchr::memchr_iter;
 use thiserror::Error;
@@ -71,7 +71,7 @@ impl<'a> ToDisplayNE<'a> for WritableKey {
 /// be a [`String`] internally and allocated on the heap. We can get away with
 /// this because the value of each [`StdKey`] is entirely encoded by the
 /// [`ValueToStdKey`] trait.
-#[derive(new)]
+#[derive(New)]
 #[derive_where(Clone, Copy, Default, PartialEq, Eq, Debug; I)]
 // TODO clean this up with generic prefix DollarWrapper rather than buring the
 // wrapper underneath another wrapper. Or just always map it to a prefixed
@@ -444,7 +444,8 @@ pub(crate) type PseudoNonStdKeyword<'a> = SplitKeyword_<PseudoNonStdKey, &'a NES
 pub(crate) type NonStdKeyword<'a> = SplitKeyword_<&'a NonStdKey, &'a NEStr>;
 
 /// A keyword-value pair as two individual types.
-#[derive(Clone, new)]
+#[derive(Clone, New)]
+#[new(visibility = "pub")]
 pub struct SplitKeyword_<K, V> {
     pub(crate) key: K,
     pub(crate) value: V,
@@ -510,7 +511,7 @@ pub enum AnyMetarootKeyLossError {
 /// Error when $RnW/$RnI keyword must be dropped due to reference incompatibility.
 ///
 /// This will only happen when converting between 2.0 and 3.2.
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error(
     "$R{index}{region_type} keyword must be dropped as it refers to ${kw_type}n* \
      keywords which is incompatible with version {ver}",
@@ -529,7 +530,7 @@ pub struct RegionLossError {
 /// Error when the $GATING keyword must be dropped due to reference incompatibility.
 ///
 /// This will only happen when converting between 2.0 and 3.2.
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error(
     "$GATING keyword must be dropped since it refers to $RnI/$RnW keywords which \
      must also be dropped since they refer to ${kw_type}n* keywords which is \
@@ -570,7 +571,7 @@ pub enum AnyTemporalKeyLossError {
 }
 
 /// Error when the $PnG does not exist in target version and is not 1.0.
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error(
     "$TIMESTEP does not exist in target version and is currently not 1.0 \
      which means data will be lost on dropping"
@@ -1334,7 +1335,8 @@ impl OptMeasTemporalKeyword<'_> {
 }
 
 /// A type which may be escaped when written as a string.
-#[derive(new)]
+#[derive(New)]
+#[new(visibility = "pub(crate)")]
 pub(crate) struct Escaped<T> {
     delim: TEXTDelim,
     inner: T,

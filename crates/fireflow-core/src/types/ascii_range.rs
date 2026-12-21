@@ -11,7 +11,7 @@ use fireflow_types::index::MeasIndex;
 use fireflow_types::keys::raw_std::{MeasKeyId, ToStd as _};
 
 use derive_more::{Display, From, Into};
-use derive_new::new;
+use derive_new::New;
 use thiserror::Error;
 use type_families::{BifunctorOnce as _, FunctorOnce as _};
 
@@ -33,9 +33,8 @@ use {
 /// This represents the value of $PnB and $PnR for one measurement.
 ///
 /// Fields are private to guarantee they are always in sync.
-#[derive(PartialEq, Clone, Copy, Debug, new)]
+#[derive(PartialEq, Clone, Copy, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-#[new(visibility = "")]
 pub struct FixedAsciiRange {
     /// The maximum value of the ASCII column
     value: AsciiRangeValue,

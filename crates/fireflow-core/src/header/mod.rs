@@ -44,7 +44,7 @@ use fireflow_types::textdelim::{DelimCollisionError, HasDelim as _};
 use nonempty::{IntoIteratorExt as _, NEString, NEVec, NonEmptyIterator as _};
 
 use derive_more::{Display, From};
-use derive_new::new;
+use derive_new::New;
 use itertools::Itertools as _;
 use primary::{InPrimaryHeaderError, PrimaryHeaderOffsets};
 use thiserror::Error;
@@ -65,7 +65,7 @@ use {
 };
 
 /// The uncorrected segments from the HEADER
-#[derive(Clone, PartialEq, new)]
+#[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct OriginalHeaderOffsets {
     pub text: OriginalOffsets,
@@ -85,7 +85,7 @@ pub type KeywordVersionScores = (
 );
 
 /// The segments to be written in the HEADER.
-#[derive(Clone, new)]
+#[derive(Clone, New)]
 pub(crate) struct WriteHeaderSegments<T> {
     pub(crate) text: PrimaryTextOffsetsToWrite,
     pub(crate) data: HeaderDataOffsetsToWrite,
@@ -124,7 +124,7 @@ impl<T> WriteHeaderSegments<T> {
 /// any OTHER segments after the first 58 bytes.
 ///
 /// Only valid segments are to be put in this struct (ie begin <= end).
-#[derive(Clone, PartialEq, new)]
+#[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Header {
     /// The offset in the FCS file where this HEADER appears.
@@ -155,7 +155,7 @@ pub struct Header {
 }
 
 /// Result of parsing HEADER.
-#[derive(new)]
+#[derive(New)]
 pub struct ParseHeaderOutput {
     pub(crate) header: Header,
     pub(crate) read_end: Instant,
@@ -222,7 +222,7 @@ impl Header {
     }
 }
 
-#[derive(new)]
+#[derive(New)]
 struct ReqHeader {
     version: Version,
     text: (PrimaryTextOffsets, OriginalOffsets),
@@ -458,7 +458,7 @@ pub enum WriteTEXTHeaderError {
     Never(!),
 }
 
-#[derive(new)]
+#[derive(New)]
 pub(crate) struct HeaderKeywordsToWrite<T> {
     pub(crate) header: WriteHeaderSegments<T>,
     pub(crate) text: TEXTToWrite,

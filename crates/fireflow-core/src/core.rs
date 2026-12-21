@@ -147,7 +147,7 @@ use type_families::{BifunctorOnce as _, Functor as _, FunctorOnce as _, Pointed}
 use bigdecimal::BigDecimal;
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveTime};
 use derive_more::{AsMut, AsRef, Display, From};
-use derive_new::new;
+use derive_new::New;
 use hashbrown::{HashMap, hash_map::Entry};
 use itertools::Itertools as _;
 use thiserror::Error;
@@ -247,9 +247,8 @@ use {
 /// These are not included because this struct will also be used to encode the
 /// TEXT data when writing a new FCS file, and the keywords that are not
 /// included can be computed on the fly when writing.
-#[derive(Clone, PartialEq, new)]
+#[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-#[new(visibility(""))]
 // NOTE fields are private since metaroot, measurements, and data schema are all
 // related to each other and must be kept in sync
 pub struct Core<Analysis, Layout, Other, Root, Temporal, Optical, Scale, Name, Version> {
@@ -295,7 +294,7 @@ pub struct Others(pub Vec<Other>);
 /// Explicit fields are common to all FCS versions.
 ///
 /// The generic type parameter allows version-specific data to be encoded.
-#[derive(Clone, AsRef, AsMut, PartialEq, new)]
+#[derive(Clone, AsRef, AsMut, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct RootMeta<X> {
     /// Value of $ABRT
@@ -398,7 +397,7 @@ pub type AnyCoreDataset =
     AnyCore<Analysis, DataFrame2_0, DataFrame3_0, DataFrame3_1, DataFrame3_2, Others>;
 
 /// Metaroot fields specific to version 2.0
-#[derive(Clone, AsRef, AsMut, PartialEq, new)]
+#[derive(Clone, AsRef, AsMut, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct InnerRootMeta2_0 {
     /// Value of $MODE
@@ -431,7 +430,7 @@ pub struct InnerRootMeta2_0 {
 }
 
 /// Metaroot fields specific to version 3.0
-#[derive(Clone, AsRef, AsMut, PartialEq, new)]
+#[derive(Clone, AsRef, AsMut, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct InnerRootMeta3_0 {
     /// Value of $MODE
@@ -485,7 +484,7 @@ pub struct InnerRootMeta3_0 {
 }
 
 /// Metaroot fields specific to version 3.1
-#[derive(Clone, AsRef, AsMut, PartialEq, new)]
+#[derive(Clone, AsRef, AsMut, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct InnerRootMeta3_1 {
     /// Value of $MODE
@@ -549,7 +548,7 @@ pub struct InnerRootMeta3_1 {
 }
 
 /// Metaroot fields specific to version 3.2
-#[derive(Clone, AsRef, AsMut, PartialEq, new)]
+#[derive(Clone, AsRef, AsMut, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct InnerRootMeta3_2 {
     /// Value of $MODE
@@ -626,7 +625,7 @@ pub struct InnerRootMeta3_2 {
 /// Segment offsets and $TOT as read from TEXT segment
 ///
 /// This is used later to parse DATA and ANALYSIS.
-#[derive(new)]
+#[derive(New)]
 pub struct TEXTOffsets<T> {
     pub(crate) offsets: DatasetOffsets,
     pub(crate) tot: T,
@@ -661,7 +660,7 @@ pub type MetarootTEXTOffsets<V> =
 /// bytestring. This library currently makes no attempt to interpret the
 /// ANALYSIS segment given the CS* keywords, but may add this in the future if
 /// the need arises.
-#[derive(Clone, PartialEq, Default, AsRef, AsMut, new)]
+#[derive(Clone, PartialEq, Default, AsRef, AsMut, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct SubsetData {
     /// Value of $CSBITS if given
@@ -683,7 +682,7 @@ pub struct SubsetData {
 }
 
 /// A bundle for $ORIGINALITY, $LAST_MODIFIER, and $LAST_MODIFIED (3.1+)
-#[derive(Clone, Default, AsRef, AsMut, PartialEq, new)]
+#[derive(Clone, Default, AsRef, AsMut, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct ModificationData {
     #[as_ref(LastModifier)]
@@ -703,7 +702,7 @@ pub struct ModificationData {
 }
 
 /// A bundle for $PLATEID, $PLATENAME, and $WELLID (3.1+)
-#[derive(Clone, Default, AsRef, AsMut, PartialEq, new)]
+#[derive(Clone, Default, AsRef, AsMut, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct PlateData {
     #[as_ref(Plateid)]
@@ -723,7 +722,7 @@ pub struct PlateData {
 }
 
 /// A bundle for $UNSTAINEDCENTERS and $UNSTAINEDINFO (3.2+)
-#[derive(Clone, Default, AsRef, AsMut, PartialEq, new)]
+#[derive(Clone, Default, AsRef, AsMut, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct UnstainedData {
     #[as_ref(UnstainedCenters)]
@@ -738,7 +737,7 @@ pub struct UnstainedData {
 }
 
 /// A bundle for $CARRIERID, $CARRIERTYPE, $LOCATIONID (3.2+)
-#[derive(Clone, Default, AsRef, AsMut, PartialEq, new)]
+#[derive(Clone, Default, AsRef, AsMut, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct CarrierData {
     #[as_ref(Carrierid)]
@@ -805,13 +804,13 @@ pub(crate) type VersionedCoreDataset<V> =
     VersionedCore<Analysis, <V as VersionMeasSet>::DataFrame, Others, V>;
 
 /// Reader for OTHER segments
-#[derive(new)]
+#[derive(New)]
 pub struct OthersReader {
     pub offsets: Vec<IndexedOtherOffsets>,
 }
 
 /// Output of using keywords to crate new standardized TEXT+DATA
-#[derive(Clone, new, PartialEq)]
+#[derive(Clone, New, PartialEq)]
 pub struct NewStdDatasetFromKwsOutput {
     /// Standardized data from one FCS dataset
     pub dataset: StdDatasetFromKwsOutput,
@@ -821,7 +820,7 @@ pub struct NewStdDatasetFromKwsOutput {
 }
 
 /// Output when making standardized TEXT+DATA
-#[derive(Clone, new, PartialEq)]
+#[derive(Clone, New, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct StdDatasetFromKwsOutput {
     /// DATA+ANALYSIS
@@ -835,7 +834,7 @@ pub struct StdDatasetFromKwsOutput {
 }
 
 /// Diagnostic output from reading entire dataset.
-#[derive(Clone, PartialEq, Default, new)]
+#[derive(Clone, PartialEq, Default, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct DatasetDiagnostics {
     /// The width of one event in bytes (if not ASCII delimited and non-zero).
@@ -928,7 +927,7 @@ pub enum CRCOutput {
 // TODO split this into sub structs for analysis and data since they are both
 // repeated twice in each field here
 /// Standardized TEXT+DATA+ANALYSIS with DATA+ANALYSIS offsets
-#[derive(Clone, PartialEq, new)]
+#[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct DatasetOffsets {
     /// Offsets used to parse DATA
@@ -978,8 +977,9 @@ pub enum TEXTOffsetsOrigin {
     MismatchTEXT(MismatchedTEXTOffsetOrigin),
 }
 
-#[derive(Clone, PartialEq, new)]
+#[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
+#[new(visibility = "pub")]
 pub struct MismatchedTEXTOffsetOrigin {
     header_is_empty: bool,
     uncorr: OriginalOffsets,
@@ -988,7 +988,7 @@ pub struct MismatchedTEXTOffsetOrigin {
 }
 
 /// Unparsed bytes which are between two segments in an FCS file.
-#[derive(Clone, PartialEq, new)]
+#[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct IntraSegmentDarkBytes {
     /// The name of the segment immediately prior.
@@ -1079,7 +1079,7 @@ impl WriteHeaderAndTextConfig<'_> {
 }
 
 /// Diagnostic output from standardizing TEXT
-#[derive(Clone, PartialEq, new)]
+#[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct StdTEXTDiagnostics {
     /// Optional keys which could not be parsed
@@ -1212,7 +1212,7 @@ pub type DiagnosedMetaroot<M> = Diagnosed<M, MetarootDiagnostics>;
 
 type DiagnosedUnstainedData<U> = Diagnosed<U, Option<TrimmedKeyword>>;
 
-#[derive(new)]
+#[derive(New)]
 pub struct MeasurementDiagnostics {
     scale: Vec<AnyMeasScaleFix>,
     trimmed: TrimmedKeywords,
@@ -1220,7 +1220,7 @@ pub struct MeasurementDiagnostics {
     timestep_added: TimestepAdded,
 }
 
-#[derive(new)]
+#[derive(New)]
 pub struct MetarootDiagnostics {
     trimmed: TrimmedKeywords,
     applied_gates: AppliedGatesDiagnostics,
@@ -1802,7 +1802,7 @@ def_summary!(
 type SetOpticalError = SetElementsError<ErrorGroup<MeasMismatchError, SetOpticalSummary>>;
 
 /// Error when temporal type is assigned to optical measurement and vice versa.
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::RelationalError))]
 pub struct MeasMismatchError {
@@ -1823,7 +1823,7 @@ impl fmt::Display for MeasMismatchError {
 }
 
 /// Error when writing a file with non-standard time name.
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error(
     "could not write file with time measurement named '{0}', \
      must be named '{TIME_MEAS_NAME_STD}'"
@@ -1860,7 +1860,7 @@ def_summary!(pub NewCoreTEXTSummary, "could not make new CoreTEXT");
 #[cfg(feature = "python")]
 def_summary!(pub NewCoreDatasetSummary, "could not make new CoreDataset");
 
-#[derive(Display, new)]
+#[derive(Display, New)]
 #[display("could not convert version from {from} to {to}")]
 pub struct ConvertSummary {
     from: Version,
@@ -2150,7 +2150,7 @@ impl_version_set!(Version3_2, InnerRootMeta3_2, TEXTOffsets3_2);
 //
 // Used to keep messy functions out of public API
 
-#[derive(new)]
+#[derive(New)]
 pub(crate) struct LookupFlatDatasetOutput {
     pub(crate) df: PrimitiveDataFrame,
     pub(crate) analysis: Analysis,
@@ -2161,7 +2161,7 @@ pub(crate) struct LookupFlatDatasetOutput {
     pub(crate) timings: LookupFlatDatasetTimings,
 }
 
-#[derive(new)]
+#[derive(New)]
 pub(crate) struct LookupFlatDatasetTimings {
     pub(crate) read_data_time: Duration,
     pub(crate) check_ranges_time: Duration,
@@ -3735,7 +3735,7 @@ impl<M: VersionedRootMeta> RootMeta<M> {
 
 // Implement methods for Core*
 
-#[derive(new)]
+#[derive(New)]
 pub(crate) struct LookupCoreOutput<T> {
     pub(crate) this: T,
     pub(crate) std_diag: StdTEXTDiagnostics,
@@ -7005,7 +7005,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
 
 // Implement methods for anycore*
 
-#[derive(new)]
+#[derive(New)]
 pub(crate) struct AnyCoreOutput<T> {
     pub(crate) inner: T,
     pub(crate) std_diag: StdTEXTDiagnostics,
@@ -7015,7 +7015,7 @@ pub(crate) struct AnyCoreOutput<T> {
     pub(crate) pseudostandard: PseudoStdKeywords,
 }
 
-#[derive(new)]
+#[derive(New)]
 pub(crate) struct StdDatasetFromKeywordsOutput<T> {
     pub(crate) inner: T,
     pub(crate) data: StdDatasetFromKwsOutput,

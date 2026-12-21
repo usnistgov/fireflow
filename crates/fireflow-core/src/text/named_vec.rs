@@ -20,7 +20,7 @@ use type_families::{
 };
 
 use derive_more::{Display, From, Into};
-use derive_new::new;
+use derive_new::New;
 use hashbrown::HashMap;
 use thiserror::Error;
 
@@ -55,9 +55,8 @@ use {
 ///
 /// All elements, including the center if it exists, are stored in a defined
 /// order.
-#[derive(Clone, PartialEq, Debug, new)]
+#[derive(Clone, PartialEq, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-#[new(visibility(""))]
 pub struct NamedVec<K, U, V> {
     left: PairedVec<K, V>,
     center_right: Option<CenterRightVec<K, U, V>>,
@@ -70,16 +69,15 @@ impl<K, U, V> Default for NamedVec<K, U, V> {
 }
 
 /// The center and right elements of a [`NamedVec`].
-#[derive(Clone, PartialEq, Debug, new)]
+#[derive(Clone, PartialEq, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-#[new(visibility(""))]
 struct CenterRightVec<K, U, V> {
     center: Center<U>,
     right: PairedVec<K, V>,
 }
 
 /// An key/value pair with an index
-#[derive(new)]
+#[derive(New)]
 pub struct IndexedElement<K, V> {
     pub index: MeasIndex,
     pub key: K,
@@ -112,7 +110,7 @@ impl_functor_once!(
 type PairedVec<K, V> = Vec<Pair<K, V>>;
 
 /// A key/value pair
-#[derive(Clone, PartialEq, Debug, new)]
+#[derive(Clone, PartialEq, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Pair<K, V> {
     pub key: K,
@@ -120,7 +118,7 @@ pub struct Pair<K, V> {
 }
 
 /// All names from [`NamedVec`] in a set-like structure.
-#[derive(new)]
+#[derive(New)]
 #[new(visibility = "pub(crate)")]
 pub struct NamedSet<'a> {
     center: Option<&'a Shortname>,
@@ -277,7 +275,7 @@ pub struct NonUniqueKeysError;
 pub struct NameNotFoundError(pub Shortname);
 
 /// Error when name is already present in [`NamedVec`]
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error("'{name}' already present")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::RelationalError))]
@@ -292,7 +290,7 @@ pub struct NamePresentError {
 pub struct ElementIndexError(IndexError);
 
 /// Error when element types do not match in [`NamedVec`]
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error(
     "attempted to set a {to} at {index} when {from} is needed",
     to = if self.original_is_center { "non-center" } else { "center" },
@@ -2142,7 +2140,7 @@ impl<X> Element<X, X> {
 ///
 /// This is a more convenient representation of a [`NamedVec`] when the center
 /// is known to exist.
-#[derive(new)]
+#[derive(New)]
 struct SplitVec<K, U, V> {
     left: PairedVec<K, V>,
     center: Center<U>,
@@ -2163,7 +2161,7 @@ enum PartialSplit<K, U, V> {
 }
 
 /// A split vector (has center) that has been split on the left side.
-#[derive(new)]
+#[derive(New)]
 struct LeftSplit<K, U, V> {
     selected_left_value: V,
     center_value: U,
@@ -2171,7 +2169,7 @@ struct LeftSplit<K, U, V> {
 }
 
 /// A split vector (has center) that has been split on the right side.
-#[derive(new)]
+#[derive(New)]
 struct RightSplit<K, U, V> {
     selected_right_value: V,
     center_value: U,
@@ -2182,7 +2180,7 @@ struct RightSplit<K, U, V> {
 ///
 /// This only includes the components that will not be changed in processing
 /// the split.
-#[derive(new)]
+#[derive(New)]
 struct LeftSplitStable<K, V> {
     left_left: PairedVec<K, V>,
     selected_left_key: Shortname,
@@ -2196,7 +2194,7 @@ struct LeftSplitStable<K, V> {
 ///
 /// This only includes the components that will not be changed in processing
 /// the split.
-#[derive(new)]
+#[derive(New)]
 struct RightSplitStable<K, V> {
     left: PairedVec<K, V>,
     center_key: Shortname,

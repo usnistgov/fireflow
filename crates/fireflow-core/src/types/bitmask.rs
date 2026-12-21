@@ -7,7 +7,7 @@ use fireflow_types::config::NumericByteWidth;
 use fireflow_types::num::ToUsizeExt as _;
 
 use bigdecimal::BigDecimal;
-use derive_new::new;
+use derive_new::New;
 use num_traits::Bounded;
 use thiserror::Error;
 
@@ -25,9 +25,8 @@ use {
 };
 
 /// The type of an integer column for all versions.
-#[derive(PartialEq, Clone, Copy, PartialOrd, Debug, new)]
+#[derive(PartialEq, Clone, Copy, PartialOrd, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-#[new(visibility = "")]
 pub struct Bitmask<T> {
     /// The value to be masked.
     ///

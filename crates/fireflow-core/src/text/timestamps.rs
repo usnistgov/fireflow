@@ -14,7 +14,7 @@ use nonempty::{NEStr, NEString, ToDisplayNE, ambassador_impl_ToDisplayNE};
 use ambassador::Delegate;
 use chrono::{NaiveDate, NaiveTime, Timelike as _};
 use derive_more::{AsRef, Display, From, FromStr, Into};
-use derive_new::new;
+use derive_new::New;
 use num_traits::cast::ToPrimitive as _;
 use regex::Regex;
 use thiserror::Error;
@@ -36,7 +36,7 @@ use fireflow_core_proc::{AllIntoPyErr, FromInnerPyObject};
 /// The generic type parameter is meant to account for the fact that the time
 /// types for different versions are all slightly different in their treatment
 /// of sub-second time.
-#[derive(Clone, AsRef, PartialEq, new)]
+#[derive(Clone, AsRef, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct Timestamps<X> {
     /// The value of the $BTIM key
@@ -52,7 +52,7 @@ pub struct Timestamps<X> {
     pub date: Option<FCSDate>,
 }
 
-#[derive(new, Default)]
+#[derive(New, Default)]
 pub(crate) struct TimestampsDiagnostics {
     pub(crate) btim: Option<TimePattern>,
     pub(crate) etim: Option<TimePattern>,
@@ -539,7 +539,7 @@ pub enum LookupTimestampsError<T, E> {
     Etim(ParseKeyError_<FCSFixedTimeError<E>, Etim<T>, ()>),
 }
 
-#[derive(new)]
+#[derive(New)]
 pub(crate) struct LookupTimestampsErrorTable<T, E> {
     btim: Option<ParseKeyError_<FCSFixedTimeError<E>, Btim<T>, ()>>,
     etim: Option<ParseKeyError_<FCSFixedTimeError<E>, Etim<T>, ()>>,

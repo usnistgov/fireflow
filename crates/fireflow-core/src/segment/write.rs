@@ -13,7 +13,7 @@ use fireflow_types::segment::{
 };
 
 use derive_more::Display;
-use derive_new::new;
+use derive_new::New;
 
 use std::marker::PhantomData;
 
@@ -25,11 +25,10 @@ use std::marker::PhantomData;
 /// offset is "0.0" and a non-empty offset is "X,Y" where "X" is the first byte
 /// and "Y" is the last byte. Values of each offset will be written directly
 /// as-is into the file.
-#[derive(Clone, Copy, Display, new)]
+#[derive(Clone, Copy, Display, New)]
 // ASSUME the display trait for the inner type will render with the proper
 // number of characters
 #[display("{begin}{end}")]
-#[new(visibility = "")]
 pub(crate) struct OffsetsToWrite<I, S, T> {
     begin: T,
     end: T,

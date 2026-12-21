@@ -676,17 +676,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7eed2c4702fa172d1ce21078faa7c5203e69f5394d48cc436d25928394a867a2"
 
 [[package]]
-name = "derive-new"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2cdc8d50f426189eef89dac62fabfa0abb27d5cc008f25bf4156a0203325becc"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.117",
-]
-
-[[package]]
 name = "derive-where"
 version = "1.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -718,6 +707,15 @@ dependencies = [
  "rustc_version",
  "syn 2.0.117",
  "unicode-xid",
+]
+
+[[package]]
+name = "derive_new"
+version = "0.1.1"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
 ]
 
 [[package]]
@@ -859,9 +857,9 @@ dependencies = [
  "bytemuck",
  "chrono",
  "crc-fast",
- "derive-new",
  "derive-where",
  "derive_more",
+ "derive_new",
  "fireflow-core-proc",
  "fireflow-types",
  "hashbrown 0.16.1",
@@ -933,8 +931,8 @@ name = "fireflow-python-proc"
 version = "0.1.1"
 dependencies = [
  "const_format",
- "derive-new",
  "derive_more",
+ "derive_new",
  "fireflow-types",
  "itertools 0.14.0",
  "nonempty",
@@ -952,9 +950,9 @@ dependencies = [
  "bytemuck",
  "chrono",
  "const_format",
- "derive-new",
  "derive-where",
  "derive_more",
+ "derive_new",
  "fireflow-core-proc",
  "hashbrown 0.16.1",
  "itertools 0.14.0",
@@ -1807,8 +1805,8 @@ dependencies = [
  "ambassador",
  "bigdecimal",
  "bytemuck",
- "derive-new",
  "derive_more",
+ "derive_new",
  "proptest",
  "pyo3",
  "serde",

@@ -5,7 +5,7 @@ use fireflow_types::keys::raw_std::{RootKey, ToStd as _};
 use nonempty::{NEStr, NEString, NEVec, NonEmptyIterator as _, nev};
 
 use derive_more::Display;
-use derive_new::new;
+use derive_new::New;
 use regex::Regex;
 use thiserror::Error;
 
@@ -45,7 +45,7 @@ pub enum Branch<T> {
     Cond(Cond<T>),
 }
 
-#[derive(Clone, PartialEq, new)]
+#[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(feature = "serde", serde(bound = "T: Clone + Serialize"))]
 pub struct If<T> {

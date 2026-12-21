@@ -179,7 +179,7 @@ use ambassador::{Delegate, delegatable_trait};
 use bigdecimal::BigDecimal;
 use bytemuck::{cast_slice, cast_vec};
 use derive_more::{AsRef, Display, From, Into};
-use derive_new::new;
+use derive_new::New;
 use derive_where::derive_where;
 use itertools::Itertools as _;
 use num_traits::{Bounded, FromBytes, ToBytes, ToPrimitive as _};
@@ -411,10 +411,10 @@ type DataSchema_<C, const ORD: bool, M> = FamilyLayout<ColVecFamily, C, ORD, M>;
 type DataFrame_<C, const ORD: bool, M> = FamilyLayout<DataFrameFamily, C, ORD, M>;
 
 /// DATA layout where each column has a fixed width.
-#[derive(AsRef, new)]
+#[derive(AsRef, New)]
+#[new(visibility = "pub")]
 #[derive_where(PartialEq, Debug, Clone; Cols, ByteOrder)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-#[new(visibility(""))]
 pub struct Layout<Cols, CFam, Inner, ByteOrder, Markers, const ORD: bool> {
     /// Thing holding the columns.
     container: Cols,
@@ -480,8 +480,7 @@ type AnyBigLittleUintDataFrame<D> = AnyBigLittleUintLayout<DataFrameFamily, D>;
 ///
 /// This is used internally to represent the data in DATA with its associated
 /// keywords.
-#[derive(Clone, PartialEq, Into, Debug, new)]
-#[new(visibility = "")]
+#[derive(Clone, PartialEq, Into, Debug, New)]
 pub struct Series<M, T, R> {
     column_schema: M,
     #[into(PrimitiveSeries<T>)]
@@ -738,7 +737,7 @@ pub type VariableUintSeries = AnyUint<
 >;
 
 /// The type of any floating point column in all versions
-#[derive(PartialEq, Clone, Copy, Debug, new)]
+#[derive(PartialEq, Clone, Copy, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 #[cfg_attr(feature = "python", derive(IntoPyObject), pyo3(transparent))]
@@ -750,7 +749,7 @@ pub type F32Range = FloatRange<f32>;
 pub type F64Range = FloatRange<f64>;
 
 /// A struct whose fields map 1-1 with keyword values in one data column
-#[derive(new)]
+#[derive(New)]
 pub struct DataSchemaKeywordValues<D> {
     width: Width,
     range: TextRange,
@@ -761,7 +760,7 @@ type DataSchemaKeywordValues2_0 = DataSchemaKeywordValues<Nothing<NumType>>;
 type DataSchemaKeywordValues3_2 = DataSchemaKeywordValues<Option<NumType>>;
 
 /// Diagnostic output when making new data schema from keywords
-#[derive(new)]
+#[derive(New)]
 pub struct NewDataSchema<T> {
     /// The data schema itself.
     pub(crate) data_schema: T,
@@ -783,7 +782,7 @@ impl_functor_once!(
 );
 
 /// Diagnostics pertaining to the data schema.
-#[derive(new, Clone, PartialEq, Default)]
+#[derive(New, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct DataSchemaDiagnostics {
     /// Original values of $PnR that were truncated.
@@ -808,7 +807,7 @@ pub struct DataSchemaDiagnostics {
 }
 
 /// Diagnostic output from reading DATA segment
-#[derive(new, Default, Debug)]
+#[derive(New, Default, Debug)]
 pub(crate) struct PreEventsDiagnostics {
     pub(crate) event_width: Option<NonZeroNBytes>,
     pub(crate) event_data_remainder: Option<NBytes>,
@@ -816,7 +815,7 @@ pub(crate) struct PreEventsDiagnostics {
 }
 
 /// Diagnostic output from reading DATA segment
-#[derive(new, Default)]
+#[derive(New, Default)]
 pub(crate) struct EventsDiagnostics {
     pub(crate) pre: PreEventsDiagnostics,
     pub(crate) overrange_columns: Vec<OverrangeColumn>,
@@ -834,7 +833,7 @@ impl PreEventsDiagnostics {
 pub type OverrangeColumn = Option<OverrangeColumnResult>;
 
 /// A column which was found to exceed $PnR.
-#[derive(new, Clone, PartialEq, Debug)]
+#[derive(New, Clone, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct OverrangeColumnResult {
     /// Index of the first overrange value.
@@ -860,7 +859,7 @@ pub struct OverrangeColumnResult {
 }
 
 /// Output of converting $PnR to native rust type.
-#[derive(new)]
+#[derive(New)]
 pub struct RangeError<E> {
     /// The error itself.
     pub(crate) error: E,
@@ -878,7 +877,8 @@ impl_functor_once!(
     RangeError::new(f(self.error), self.non_truncated)
 );
 
-#[derive(new)]
+#[derive(New)]
+#[new(visibility = "pub(crate)")]
 pub struct ReadDataFrameResult<D> {
     pub(crate) inner: D,
     pub(crate) diagnostics: EventsDiagnostics,
@@ -887,7 +887,7 @@ pub struct ReadDataFrameResult<D> {
     pub(crate) read_end: Instant,
 }
 
-#[derive(new, Debug)]
+#[derive(New, Debug)]
 pub struct PreDataFrameResult<D> {
     dataframe: D,
     diagnostics: PreEventsDiagnostics,
@@ -948,7 +948,7 @@ pub enum SingleFixedWidthError {
 }
 
 /// Error when $PnB does not match width implied by $BYTEORD (2.0/3.0 only)
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error(
     "measurement width ({width}) does not match byte order ({})",
     self.byteord.as_displayable(),
@@ -961,7 +961,7 @@ pub struct WidthByteordMismatchError {
 }
 
 /// Error when more than one $PnB are present and $BYTEORD length is ambiguous (2.0/3.0 only)
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error(
     "first integer width found ({first}) does not match other(s) ({})",
     self.rest.iter().join(",")
@@ -1142,7 +1142,7 @@ impl<T> From<RangeToIntError<T>> for RangeToAsciiError {
 /// Error when checking $PnB for float layouts.
 ///
 /// All $PnB should be 32 or 64 depending on $DATATYPE for these layouts.
-#[derive(Debug, Display, new, PartialEq, Clone)]
+#[derive(Debug, Display, New, PartialEq, Clone)]
 #[display(
     "expected {k} to be {expected} but got {width} when determining float type",
     k = TextRange::std(&self.index),
@@ -1164,7 +1164,7 @@ pub enum EventWidthError {
 }
 
 /// Error when fixed-width layout does not evenly divide the length of DATA.
-#[derive(Error, Debug, new, PartialEq, Clone)]
+#[derive(Error, Debug, New, PartialEq, Clone)]
 #[error(
     "Events are {event_width} bytes wide, but this does not evenly divide \
      DATA segment which is {nbytes} bytes long (remainder of {remainder})"
@@ -1178,7 +1178,7 @@ pub struct UnevenEventWidthError {
 }
 
 /// Error when fixed layout is empty which precludes computing event number.
-#[derive(Error, Debug, new, PartialEq, Clone)]
+#[derive(Error, Debug, New, PartialEq, Clone)]
 #[error("DATA segment is {nbytes} bytes long but event width is zero")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
@@ -1190,7 +1190,7 @@ pub struct ZeroEventWidthError {
 ///
 /// This optimized for performance; the normal logging framework would involve
 /// too many allocations.
-#[derive(new, Debug)]
+#[derive(New, Debug)]
 pub struct LookupLayoutResult<T> {
     inner: Result<T, NewDataSchemaErrors>,
     optional_kw_errors: Vec<OptKeyError<NumType>>,
@@ -1262,7 +1262,7 @@ pub enum ReadDataframeWarning {
 }
 
 /// Error when event value is above its $PnR
-#[derive(Debug, new, PartialEq, Clone)]
+#[derive(Debug, New, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::DataLossError))]
 pub struct EventOverRangeError {
@@ -1447,7 +1447,7 @@ pub struct NotNumAsciiError(Vec<u8>);
 ///
 /// This is only applicable to fixed width layouts because their width is used
 /// to compute the number of events in DATA.
-#[derive(Error, Debug, PartialEq, Clone, new)]
+#[derive(Error, Debug, PartialEq, Clone, New)]
 #[error(
     "$TOT field is {tot} but number of events that \
      evenly fit into DATA is {total_events}"
@@ -1486,7 +1486,7 @@ pub enum ReadDelimWithRowsAsciiError {
 }
 
 /// Error when reading [`DelimAsciiDataSchema`] when $TOT can't fit in DATA length.
-#[derive(Debug, Error, PartialEq, Clone, new)]
+#[derive(Debug, Error, PartialEq, Clone, New)]
 #[error("$TOT ({tot}) cannot possibly fit in DATA length ({nbytes})")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
@@ -1618,14 +1618,14 @@ pub enum MixedToOrderedUintError {
 }
 
 /// Error when converting between [`Bitmask`]s with different byte-widths.
-#[derive(Debug, new, PartialEq, Clone)]
+#[derive(Debug, New, PartialEq, Clone)]
 pub struct UintToUintError {
     from: NonZeroU8,
     to: NonZeroU8,
 }
 
 /// Error when $PnDATATYPE of a column does not match $DATATYPE in a new layout.
-#[derive(Debug, new, PartialEq, Clone)]
+#[derive(Debug, New, PartialEq, Clone)]
 pub struct MixedToNonMixedError {
     src: AlphaNumType,
     dest: AlphaNumType,
@@ -1725,7 +1725,7 @@ impl_functor_once!(
 pub struct UnderspecifiedUintRangeError;
 
 /// Error when inserting typed uint into mismatching single-width schema
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error(
     "tried to insert integer range into schema where $DATATYPE={}",
     self.schema_type.as_displayable()
@@ -1829,7 +1829,8 @@ pub struct IndexedCastSeriesError(IndexedError<MeasIndex, CastSeriesError>);
 ///
 /// This does not implement any error-specific functions on its own because
 /// the index will be used in a context-specific manner.
-#[derive(new, Debug, PartialEq, Clone)]
+#[derive(New, Debug, PartialEq, Clone)]
+#[new(visibility = "pub(crate)")]
 pub(crate) struct IndexedError<I, E> {
     #[new(into)]
     pub(crate) index: I,
@@ -1837,7 +1838,7 @@ pub(crate) struct IndexedError<I, E> {
 }
 
 /// Error when scale does not match the datatype for a given column
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error(
     "scale is log ({}) when datatype is '{}'",
     self.scale.as_displayable(),
@@ -1850,7 +1851,7 @@ pub struct ScaleColumnDatatypeMismatchError {
     scale: LogScale,
 }
 
-#[derive(new)]
+#[derive(New)]
 struct ComputedRowsResult {
     total_events: u64,
     event_width: NonZeroNBytes,
@@ -1869,7 +1870,7 @@ struct ComputedRowsResult {
 /// filling with 0's; the 0's are then mutated in place. This cannot happen in
 /// an [`Series`] since the underlying storage is a polars buffer which
 /// is harder to mutate in place.
-#[derive(new)]
+#[derive(New)]
 pub(crate) struct RangedVec<B, T> {
     pub(crate) range: B,
     pub(crate) data: Vec<T>,

@@ -29,7 +29,7 @@ use nonempty::{IntoIteratorExt as _, NEVec, NonEmptyIterator as _};
 use type_families::{BifunctorOnce as _, impl_functor, impl_kind1};
 
 use derive_more::{AsRef, Display, From};
-use derive_new::new;
+use derive_new::New;
 use itertools::Itertools as _;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -53,7 +53,7 @@ use {
 /// All regions in $GATING are validated to have corresponding $RnI/$RnW
 /// keywords, and each $RnI/$RnW pair is validated to be consistent (ie both are
 /// univariate or bivariate)
-#[derive(Clone, PartialEq, AsRef, new)]
+#[derive(Clone, PartialEq, AsRef, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct GatingScheme<I> {
     #[as_ref(Option<Gating<I>>)]

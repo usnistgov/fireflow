@@ -13,15 +13,15 @@ use super::{
 use crate::types::byte_offsets::SegmentOffsetPair;
 use crate::types::read_state::TEXTReader;
 
-use derive_new::new;
+use derive_new::New;
 use fireflow_types::config::ReadOffsetConfig;
 use fireflow_types::offset::{AbsoluteOffset, NBytes, NonZeroNBytes, RelativeOffset};
 
 use std::marker::PhantomData;
 
 /// A mutable reference to offsets which are guaranteed to be non-empty.
-#[derive(Debug, new)]
-#[new(visibility(""))]
+#[derive(Debug, New)]
+#[new(visibility = "pub")]
 pub struct NonEmptyOffsetsMut<'a, I, S> {
     inner: &'a mut AbsoluteNEOffsetPair,
     _id: PhantomData<I>,

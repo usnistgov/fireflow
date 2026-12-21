@@ -12,7 +12,7 @@ use nonempty::{NEStr, NEString};
 use type_families::{BifunctorOnce, Sibling2, impl_kind2};
 
 use derive_more::{Display, From};
-use derive_new::new;
+use derive_new::New;
 use derive_where::derive_where;
 use thiserror::Error;
 
@@ -54,7 +54,7 @@ pub enum ReqKeyErrorInner_<E, T, I> {
 pub type ReqKeyErrorInner<E, T> = ReqKeyErrorInner_<E, T, <T as ValueToStdKey>::Index>;
 
 /// An error caused by parsing a string incorrectly for a standard key value.
-#[derive(new, Error)]
+#[derive(New, Error)]
 #[derive_where(Clone, Debug, PartialEq; E, I)]
 #[error("key '{key}' with value '{value}' could not be parsed: {error}")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
@@ -75,7 +75,7 @@ impl<E, T: ValueToStdKey> ParseKeyError<E, T> {
 }
 
 /// An error caused by a required standard key being missing
-#[derive(Error, new)]
+#[derive(Error, New)]
 #[derive_where(Clone, Debug, PartialEq; I)]
 #[error("missing required key: {0}")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
@@ -96,7 +96,7 @@ type ReqResult<T> = Result<T, ReqKeyErrorInner<<T as FromStr>::Err, T>>;
 pub type Trimmed = Option<NEString>;
 
 /// A piece of data which has some additional diagnostic data with it.
-#[derive(Default, new, Debug, PartialEq, Eq)]
+#[derive(Default, New, Debug, PartialEq, Eq)]
 pub struct Diagnosed<T, D> {
     /// The data itself.
     pub inner: T,

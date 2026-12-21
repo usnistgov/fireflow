@@ -11,7 +11,7 @@ use fireflow_types::num::Usize64Ext as _;
 use type_families::{Functor as _, impl_kind1};
 
 use derive_more::{AsRef, Into};
-use derive_new::new;
+use derive_new::New;
 use thiserror::Error;
 
 use std::slice::Iter as SliceIter;
@@ -26,8 +26,7 @@ use {fireflow_core_proc::DisplayAsPyErr, fireflow_types::python as py};
 /// therefore allows us to return event to external interfaces without copying
 /// memory. It is validated to contain no NULL values where all series have the
 /// same length.
-#[derive(Clone, PartialEq, AsRef, Into, Debug, new)]
-#[new(visibility = "")]
+#[derive(Clone, PartialEq, AsRef, Into, Debug, New)]
 pub struct DataFrame<C> {
     #[as_ref([C])]
     #[into]

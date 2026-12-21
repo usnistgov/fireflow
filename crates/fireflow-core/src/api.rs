@@ -71,7 +71,7 @@ use nonempty::{HasNELen as _, NESlice, NEStr, NEString, NEVec};
 use type_families::{ApplyOnce as _, BifunctorOnce, Functor as _, FunctorOnce as _};
 
 use derive_more::{AsRef, Display, From, Into};
-use derive_new::new;
+use derive_new::New;
 use hashbrown::HashMap;
 use hashbrown::hash_map::Entry;
 use memchr::memchr_iter;
@@ -418,7 +418,7 @@ pub struct BuildInfo {
 }
 
 /// Output from parsing the TEXT segment.
-#[derive(Clone, PartialEq, new)]
+#[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct FlatTEXTOutput {
     /// Keywords from TEXT
@@ -429,7 +429,7 @@ pub struct FlatTEXTOutput {
 }
 
 /// Output of parsing the TEXT segment and standardizing keywords.
-#[derive(Clone, PartialEq, new)]
+#[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct StdTEXTOutput {
     /// TEXT value for $TOT
@@ -457,7 +457,7 @@ pub struct StdTEXTOutput {
 }
 
 /// Output of parsing one flat dataset (TEXT+DATA) from an FCS file.
-#[derive(Clone, new, PartialEq)]
+#[derive(Clone, New, PartialEq)]
 pub struct FlatDatasetOutput {
     /// Standard and nonstandard keywords.
     pub keywords: ValidKeywords,
@@ -476,7 +476,7 @@ pub struct FlatDatasetOutput {
 }
 
 /// Output of parsing one standardized dataset (TEXT+DATA) from an FCS file.
-#[derive(Clone, new, PartialEq)]
+#[derive(Clone, New, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct StdDatasetOutput {
     /// Standardized data from one FCS dataset
@@ -496,7 +496,7 @@ pub struct StdDatasetOutput {
 }
 
 /// Output of using keywords to crate new flat TEXT+DATA
-#[derive(Clone, new, PartialEq)]
+#[derive(Clone, New, PartialEq)]
 pub struct NewFlatDatasetFromKwsOutput {
     /// Standardized data from one FCS dataset
     pub dataset: FlatDatasetFromKwsOutput,
@@ -506,7 +506,7 @@ pub struct NewFlatDatasetFromKwsOutput {
 }
 
 /// Output when making flat TEXT+DATA
-#[derive(Clone, PartialEq, new)]
+#[derive(Clone, PartialEq, New)]
 pub struct FlatDatasetFromKwsOutput {
     /// DATA output
     pub data: PrimitiveDataFrame,
@@ -528,7 +528,7 @@ pub struct FlatDatasetFromKwsOutput {
 }
 
 /// Data pertaining to parsing the TEXT segment.
-#[derive(new, Clone, PartialEq)]
+#[derive(New, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct FlatTEXTDiagnostics {
     /// HEADER data and supplemental TEXT offsets
@@ -555,7 +555,7 @@ pub struct FlatTEXTDiagnostics {
 /// These are together because reading DATA and ANALYSIS from TEXT needs to be
 /// validated against everything here. Offsets here may even be modified.
 /// Keeping this together makes this easier.
-#[derive(new, Clone, PartialEq)]
+#[derive(New, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct HeaderAndSuppOffsets {
     /// HEADER as parsed from dataset in file.
@@ -608,7 +608,7 @@ pub enum SuppTEXTOffsetsOutput {
 }
 
 /// Supplemental TEXT offsets that read successfully and converted to OTHER.
-#[derive(Clone, PartialEq, new)]
+#[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct ConvertedSuppTEXTOffsets {
     /// The final offsets used to read supplemental TEXT.
@@ -624,7 +624,7 @@ pub struct ConvertedSuppTEXTOffsets {
 }
 
 /// Supplemental TEXT offsets that were read successfully.
-#[derive(Clone, PartialEq, new)]
+#[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct ValidSuppTEXTOffsets {
     /// The final offsets used to read supplemental TEXT.
@@ -640,7 +640,7 @@ pub struct ValidSuppTEXTOffsets {
 }
 
 /// Data pertaining to parsing the TEXT segment.
-#[derive(new, Clone, PartialEq)]
+#[derive(New, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct SplitTEXTDiagnostics {
     /// Delimiter used to parse TEXT.
@@ -719,7 +719,7 @@ pub struct SplitTEXTDiagnostics {
 }
 
 /// Summary of an FCS dataset
-#[derive(Clone, PartialEq, new)]
+#[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct DatasetSummary {
     /// FCS version
@@ -791,7 +791,7 @@ pub struct DatasetSummary {
 }
 
 /// All valid Keywords from TEXT.
-#[derive(Clone, Default, PartialEq, new)]
+#[derive(Clone, Default, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[cfg_attr(feature = "python", derive(FromPyObject, IntoPyObject))]
 #[cfg_attr(feature = "python", pyo3(from_item_all))]
@@ -813,7 +813,7 @@ pub type NonStdKeywords = HashMap<NonStdKey, NEString>;
 pub type PseudoStdKeywords = HashMap<PseudoStdKey, NEString>;
 
 /// Diagnostic output from repairing the keyword list.
-#[derive(Clone, PartialEq, new)]
+#[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct RepairDiagnostics {
     /// Standard keys which were demoted.
@@ -1033,7 +1033,7 @@ pub enum STextOffsetsWarning {
 }
 
 /// Error when supplement and primary TEXT offsets are identity
-#[derive(Error, Debug, new, PartialEq, Clone)]
+#[derive(Error, Debug, New, PartialEq, Clone)]
 #[error(
     "{location} and supplemental TEXT have identical offsets, keeping {}: {offsets}",
     if self.keep_supp { "latter" } else { "former" }
@@ -1173,7 +1173,7 @@ pub enum ParseKeywordsIssue {
 pub struct BlankValueError(pub KeyOrBytes);
 
 /// Error when key has blank value
-#[derive(new, Debug, PartialEq, Error, Clone)]
+#[derive(New, Debug, PartialEq, Error, Clone)]
 #[error("key '{key}' with original value '{value}' was trimmed to blank in {kind} TEXT")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::ParseKeyError))]
@@ -1184,7 +1184,7 @@ pub struct TrimmedBlankValueError {
 }
 
 /// Error when blank key is encountered in TEXT
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error("skipping blank key in {kind} TEXT with value of '{value}'")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
@@ -1194,7 +1194,7 @@ pub struct BlankKeyError {
 }
 
 /// Error when blank key is encountered in TEXT
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error("there were {n} blank key/value pairs in {kind} TEXT")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
@@ -1204,7 +1204,7 @@ pub struct BlankPairError {
 }
 
 /// Error when number of tokens in TEXT is not even
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error("{kind} TEXT segment has uneven number of tokens, last odd token is '{token}'")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
@@ -1226,7 +1226,7 @@ pub struct EvenDelimiterError(TEXTKind);
 /// Error when delimiter(s) is/arg found after a token at a boundary.
 ///
 /// This can only happen in escaped TEXT.
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[error(
     "escaped delimiter(s) encountered before unescaped delimiter \
      at the end of '{token}' in {kind} TEXT"
@@ -1241,7 +1241,7 @@ pub struct DelimBoundError {
 /// Error when text starts with more than one delimiter in escaped mode.
 ///
 /// This can only happen in escaped TEXT.
-#[derive(Debug, Error, new, PartialEq, Clone)]
+#[derive(Debug, Error, New, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 pub struct LeadingDelimError {
@@ -1270,7 +1270,7 @@ impl fmt::Display for LeadingDelimError {
 }
 
 /// Error when key is already present in hash table.
-#[derive(Debug, PartialEq, Error, new, Clone)]
+#[derive(Debug, PartialEq, Error, New, Clone)]
 #[error("key '{key}' already present, has value '{value}' in {kind} TEXT")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::ParseKeyError))]
@@ -1295,7 +1295,7 @@ pub enum KeyPresentCrossTEXTError {
 }
 
 /// Error when supp text key is already present in primary text.
-#[derive(Debug, PartialEq, Error, new, Clone)]
+#[derive(Debug, PartialEq, Error, New, Clone)]
 #[error(
     "key '{key}' in {} already present in primary {}, has value '{value}'",
     TEXTKind::Primary,
@@ -1313,7 +1313,7 @@ pub type StdPresentCrossTEXT = KeyPresentCrossTEXT<StdKey>;
 pub type PseudoNonStdPresentCrossTEXT = KeyPresentCrossTEXT<PseudoNonStdKey>;
 
 /// Error when key or value with invalid UTF-8 characters is encountered
-#[derive(new, Debug, Error, PartialEq, Clone)]
+#[derive(New, Debug, Error, PartialEq, Clone)]
 #[error("non ASCII key {key} and non UTF-8 value {value} encountered in {kind} TEXT")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::ParseKeyError))]
@@ -1324,7 +1324,7 @@ pub struct NonAsciiOrUtf8KeywordError {
 }
 
 /// Error when key is not ASCII
-#[derive(new, Debug, Error, PartialEq, Clone)]
+#[derive(New, Debug, Error, PartialEq, Clone)]
 #[error("non ASCII key encountered with bytes {key} and value '{value}' in {kind} TEXT")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::ParseKeyError))]
@@ -1335,7 +1335,7 @@ pub struct NonAsciiKeyError {
 }
 
 /// Error when value is not Utf8
-#[derive(new, Debug, Error, PartialEq, Clone)]
+#[derive(New, Debug, Error, PartialEq, Clone)]
 #[error("non UTF-8 key encountered with bytes {value} and key '{key}' in {kind} TEXT")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::ParseKeyError))]
@@ -1360,7 +1360,7 @@ pub struct DelimCharError(u8);
 pub struct EmptyTEXTError;
 
 /// Error when delimiter of supplemental TEXT does not match primary TEXT
-#[derive(Debug, Clone, Error, new, PartialEq)]
+#[derive(Debug, Clone, Error, New, PartialEq)]
 #[error(
     "first byte of supplemental TEXT ({supp}) does not match \
      delimiter of primary TEXT ({delim})"
@@ -1382,7 +1382,7 @@ pub enum RepairError {
 }
 
 /// Error when renaming standard keys which are not unique.
-#[derive(new, Debug, Error, PartialEq, Clone)]
+#[derive(New, Debug, Error, PartialEq, Clone)]
 #[error("key {k0} could not be renamed to {k1} because {k1} already exists")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::RelationalError))]
@@ -1392,7 +1392,7 @@ pub struct RenameNonUniqueError {
 }
 
 /// Error when promoting keys which are not unique.
-#[derive(new, Debug, Error, PartialEq, Clone)]
+#[derive(New, Debug, Error, PartialEq, Clone)]
 #[error(
     "non-standard key {key} with value {value} could not be promoted because \
      {key} already exists as a standard key."
@@ -1405,7 +1405,7 @@ pub struct PromoteNonUniqueError {
 }
 
 /// Error when appending keys which are not unique.
-#[derive(new, Debug, Error, PartialEq, Clone)]
+#[derive(New, Debug, Error, PartialEq, Clone)]
 #[error(
     "standard {key} with value {value} could not be appended because \
      {key} already exists as a standard key."
@@ -3506,7 +3506,7 @@ struct ParsedKeywordCounts {
 }
 
 /// Temporary collection of all keywords which are standard
-#[derive(new, Default)]
+#[derive(New, Default)]
 struct ParsedStdKeywords {
     std: StdKeywords,
     pnonstd: PseudoNonStdKeywords,
@@ -3555,7 +3555,7 @@ enum ParsedKeyword<'a> {
 }
 
 /// A parsed keyword which was non-empty and possibly trimmed.
-#[derive(new, Debug)]
+#[derive(New, Debug)]
 struct NonEmptyKeyword<K, V> {
     /// The value of the key.
     key: K,
@@ -3598,7 +3598,7 @@ enum GuessedEscapeMode {
 }
 
 /// Result of splitting tokens in TEXT segment so they add to an even number.
-#[derive(new)]
+#[derive(New)]
 struct EvenTokens<'a, 'b> {
     /// The first tokens that add to an even number.
     pairs: &'b [[&'a [u8]; 2]],
@@ -3608,7 +3608,7 @@ struct EvenTokens<'a, 'b> {
     input_was_even: bool,
 }
 
-#[derive(new)]
+#[derive(New)]
 struct ConcatStdKeywordsResult<T> {
     inner: T,
     std_dups: Vec<(StdKey, TruncatedNEString)>,

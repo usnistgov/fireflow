@@ -3514,7 +3514,7 @@ pub fn impl_py_build_info(input: TokenStream) -> TokenStream {
     let (pyname, wrapped) = doc.as_impl_wrapped(&name, &path);
     let get_set_methods = doc.quoted_methods();
 
-    let stub = doc.impl_class_stub(&pyname, &name, false, None);
+    let stub = doc.impl_class_stub(&name, false, None);
     let s = quote! {
         #stub
 
@@ -10534,7 +10534,7 @@ impl DocArgROIvar {
     }
 
     fn property_stub(&self) -> Vec<String> {
-        property_stub(&self.pytype, &self.argname)
+        property_stub_str(&self.pytype, &self.argname)
     }
 }
 
@@ -12095,7 +12095,7 @@ impl ClassDocString {
         F: FnOnce(TokenStream2) -> TokenStream2,
     {
         let (pyname, wrapped) = self.as_impl_wrapped(&name, path);
-        let stub = self.impl_class_stub(&pyname, &name, true, subclass);
+        let stub = self.impl_class_stub(&name, true, subclass);
         let sig = self.sig();
         let get_set_methods = self.quoted_methods();
         let new = constr(self.fun_args());
@@ -12141,7 +12141,6 @@ impl ClassDocString {
 
     fn impl_class_stub(
         &self,
-        class: &Ident,
         name: impl fmt::Display,
         make_new: bool,
         subclass: Option<&'static str>,
@@ -12162,9 +12161,10 @@ impl ClassDocString {
             .chain(once(deepcopy.into()))
             .chain(contents)
             .map(|s| format!("    {s}"));
-        let stubname = format_ident!("CLASS_STUB");
+        let pyname = format!("Py{name}");
+        let stubname = format_ident!("{}_CLASS_STUB", pyname.to_uppercase());
         let stub = once(class_def).chain(inner_lines).join("\n");
-        impl_stub(class, &stubname, &stub)
+        decl_class_stub_data(&stubname, &stub, &pyname)
     }
 }
 
@@ -12178,9 +12178,14 @@ impl MethodDocString {
     }
 
     fn impl_method_stub(&self, class: &Ident, name: impl fmt::Display) -> TokenStream2 {
-        let stubname = format_ident!("{}_STUB", name.to_string().to_uppercase());
-        let stub = function_stub(self.returns.as_ref(), Some("self"), &self.args[..], name);
-        impl_stub(class, &stubname, &stub)
+        let classname = class.to_string();
+        let stubname = format_ident!(
+            "{}_{}_STUB",
+            classname.to_uppercase(),
+            name.to_string().to_uppercase()
+        );
+        let stub = function_stub_str(self.returns.as_ref(), Some("self"), &self.args[..], name);
+        decl_method_stub_data(&stubname, &stub, &classname)
     }
 }
 
@@ -12264,17 +12269,27 @@ impl IvarDocString {
     // These can be either properties or attributes depending on if a setter is
     // defined.
     fn impl_property_stub(&self, class: &Ident, name: impl fmt::Display) -> TokenStream2 {
-        let stubname = format_ident!("{}_STUB", name.to_string().to_uppercase());
-        let stub = property_stub(&self.returns.rtype, name)
+        let classname = class.to_string();
+        let stubname = format_ident!(
+            "{}_{}_STUB",
+            classname.to_uppercase(),
+            name.to_string().to_uppercase()
+        );
+        let stub = property_stub_str(&self.returns.rtype, name)
             .into_iter()
             .join("\n");
-        impl_stub(class, &stubname, &stub)
+        decl_propery_stub_data(&stubname, &stub, &classname)
     }
 
     fn impl_attribute_stub(&self, class: &Ident, name: impl fmt::Display) -> TokenStream2 {
-        let stubname = format_ident!("{}_STUB", name.to_string().to_uppercase());
+        let classname = class.to_string();
+        let stubname = format_ident!(
+            "{}_{}_STUB",
+            classname.to_uppercase(),
+            name.to_string().to_uppercase()
+        );
         let stub = format!("{name}: {}", self.returns.rtype.stub_type());
-        impl_stub(class, &stubname, &stub)
+        decl_attr_stub_data(&stubname, &stub, &classname)
     }
 }
 
@@ -12288,24 +12303,26 @@ impl FunDocString {
     }
 
     fn impl_function_stub(&self, name: impl fmt::Display) -> TokenStream2 {
-        if cfg!(feature = "stub") {
-            let stubname = format_ident!("{}_STUB", name.to_string().to_uppercase());
-            let stub = function_stub(self.returns.as_ref(), None, &self.args[..], name);
-            quote!(pub const #stubname: &'static str = #stub;)
-        } else {
-            quote!()
-        }
+        let fun_name = name.to_string();
+        let stubname = format_ident!("{}_STUB", name.to_string().to_uppercase());
+        let stub = function_stub_str(self.returns.as_ref(), None, &self.args[..], name);
+        decl_function_stub_data(&stubname, &stub, &fun_name)
     }
 
     // TODO this is a weird spot for this since we already have a method stub
     // generator. The reason is is here for now is because these methods don't
     // list the self parameter, which makes them just like functions (kinda, in
     // this case it is associated with a class).
-    fn impl_classmethod_stub(&self, class: &Ident, name: impl fmt::Display) -> TokenStream2 {
-        let stubname = format_ident!("{}_STUB", name.to_string().to_uppercase());
-        let def = function_stub(self.returns.as_ref(), Some("cls"), &self.args[..], name);
+    fn impl_classmethod_stub(&self, pyclass: &Ident, name: impl fmt::Display) -> TokenStream2 {
+        let pyname = pyclass.to_string();
+        let stubname = format_ident!(
+            "{}_{}_STUB",
+            pyname.to_uppercase(),
+            name.to_string().to_uppercase()
+        );
+        let def = function_stub_str(self.returns.as_ref(), Some("cls"), &self.args[..], name);
         let stub = format!("@classmethod\n{def}");
-        impl_stub(class, &stubname, &stub)
+        decl_classmethod_stub_data(&stubname, &stub, &pyname)
     }
 }
 
@@ -13294,7 +13311,7 @@ impl MeasKw {
     }
 }
 
-fn property_stub<E>(pytype: &PyType<E>, name: impl fmt::Display) -> Vec<String>
+fn property_stub_str<E>(pytype: &PyType<E>, name: impl fmt::Display) -> Vec<String>
 where
     E: Clone + PartialEq + Eq + Hash,
 {
@@ -13303,7 +13320,7 @@ where
     vec![prop.into(), def]
 }
 
-fn function_stub(
+fn function_stub_str(
     returns: Option<&DocReturn<PyType<()>>>,
     selfarg: Option<&'static str>,
     args: &[DocArgParam],
@@ -13318,12 +13335,66 @@ fn function_stub(
     format!("def {name}({arg_stubs}) -> {ret}: ...")
 }
 
-fn impl_stub(class: &Ident, stubname: &Ident, stub: &String) -> TokenStream2 {
+fn decl_function_stub_data(stubname: &Ident, stub: &String, name: &String) -> TokenStream2 {
     if cfg!(feature = "stub") {
         quote! {
-            impl #class {
-                pub const #stubname: &'static str = #stub;
-            }
+            #[distributed_slice(STUBS)]
+            static #stubname: StubData = StubData::new(#stub, StubType::Function(#name));
+        }
+    } else {
+        quote!()
+    }
+}
+
+fn decl_class_stub_data(stubname: &Ident, stub: &String, id: &String) -> TokenStream2 {
+    if cfg!(feature = "stub") {
+        quote! {
+            #[distributed_slice(STUBS)]
+            static #stubname: StubData = StubData::new(#stub, StubType::Class(#id));
+        }
+    } else {
+        quote!()
+    }
+}
+
+fn decl_classmethod_stub_data(stubname: &Ident, stub: &String, parentid: &String) -> TokenStream2 {
+    if cfg!(feature = "stub") {
+        quote! {
+            #[distributed_slice(STUBS)]
+            static #stubname: StubData = StubData::new(#stub, StubType::Classmethod(#parentid));
+        }
+    } else {
+        quote!()
+    }
+}
+
+fn decl_method_stub_data(stubname: &Ident, stub: &String, parentid: &String) -> TokenStream2 {
+    if cfg!(feature = "stub") {
+        quote! {
+            #[distributed_slice(STUBS)]
+            static #stubname: StubData = StubData::new(#stub, StubType::Method(#parentid));
+        }
+    } else {
+        quote!()
+    }
+}
+
+fn decl_attr_stub_data(stubname: &Ident, stub: &String, parentid: &String) -> TokenStream2 {
+    if cfg!(feature = "stub") {
+        quote! {
+            #[distributed_slice(STUBS)]
+            static #stubname: StubData = StubData::new(#stub, StubType::Attr(#parentid));
+        }
+    } else {
+        quote!()
+    }
+}
+
+fn decl_propery_stub_data(stubname: &Ident, stub: &String, parentid: &String) -> TokenStream2 {
+    if cfg!(feature = "stub") {
+        quote! {
+            #[distributed_slice(STUBS)]
+            static #stubname: StubData = StubData::new(#stub, StubType::Prop(#parentid));
         }
     } else {
         quote!()

@@ -21,6 +21,7 @@ polars = { workspace = true, default-features = false }
 pyo3 = { workspace = true, features = ["abi3-py312", "multiple-pymethods", "chrono", "bigdecimal"] }
 pyo3-polars = { workspace = true }
 type_families = { path = "../type_families" }
+linkme = { workspace = true }
 
 [lints]
 workspace = true

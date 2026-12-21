@@ -1,6 +1,8 @@
 //! Types used for constructing offsets in HEADER and TEXT
 
-use crate::header::MAX_HEADER_OFFSET;
+mod spacepad8;
+
+pub use self::spacepad8::{Uint8DigitOverflowError, UintSpacePad8};
 
 use fireflow_types::identity::PartialZero;
 use nonempty::{PaddedU64, ToDisplayNE};
@@ -14,10 +16,12 @@ use thiserror::Error;
 use serde::Serialize;
 
 #[cfg(feature = "python")]
-use {
-    fireflow_core_proc::{DisplayAsPyErr, FromInnerPyObject},
-    pyo3::prelude::*,
-};
+use {fireflow_core_proc::FromInnerPyObject, pyo3::prelude::*};
+
+/// An offset pair that can be converted to a string for HEADER
+pub(crate) trait HeaderString {
+    const WIDTH: u8;
+}
 
 /// An unsigned int which may only be 20 digits.
 ///
@@ -104,60 +108,6 @@ impl HeaderString for UintSpacePad20 {
     const WIDTH: u8 = 20;
 }
 
-/// An unsigned int which must be <= 99,999,999.
-///
-/// Aside from this, it will behave just like a normal u32.
-///
-/// This is used as-is for HEADER offsets, and used in a wrapper for $NEXTDATA,
-/// both of which have this constraint.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Into, From, Debug, Display, Default)]
-#[cfg_attr(feature = "serde", derive(Serialize))]
-#[cfg_attr(feature = "python", derive(FromInnerPyObject))]
-#[into(u32, u64, i128)]
-#[from(u8, u16)] // ASSUME these will never fail
-#[display("{_0:>8}")]
-pub struct UintSpacePad8(u32);
-
-impl PartialZero for UintSpacePad8 {
-    fn zero() -> Self {
-        Self(0)
-    }
-
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl HeaderString for UintSpacePad8 {
-    const WIDTH: u8 = 8;
-}
-
-pub(crate) trait HeaderString {
-    const WIDTH: u8;
-}
-
-impl TryFrom<i128> for UintSpacePad8 {
-    type Error = TryFromIntError;
-    fn try_from(value: i128) -> Result<Self, Self::Error> {
-        value.try_into().map(Self)
-    }
-}
-
-impl TryFrom<u64> for UintSpacePad8 {
-    type Error = Uint8DigitOverflowError;
-    fn try_from(value: u64) -> Result<Self, Self::Error> {
-        value
-            .try_into()
-            .map_or(Err(Uint8DigitOverflowError(value)), |x: u32| {
-                if x > MAX_HEADER_OFFSET {
-                    Err(Uint8DigitOverflowError(x.into()))
-                } else {
-                    Ok(Self(x))
-                }
-            })
-    }
-}
-
 /// Error when parsing fixed unsigned integer from ASCII
 ///
 /// Used internally to create other errors
@@ -166,12 +116,6 @@ pub(crate) enum ParseFixedUintError {
     Int(ParseIntError),
     NotAscii(BytesNotAsciiError),
 }
-
-/// Error when unsigned integer exceeds 8 digits
-#[derive(Debug, Error, PartialEq, Clone)]
-#[error("must be {max} or less, got {0}", max = MAX_HEADER_OFFSET)]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr), pyerr(PyOverflowError))]
-pub struct Uint8DigitOverflowError(u64);
 
 /// Error when parsing integer from ASCII with invalid ASCII characters
 #[derive(Debug, Error, PartialEq, Clone)]

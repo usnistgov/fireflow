@@ -2422,22 +2422,20 @@ impl GatingToken {
         Ok(acc)
     }
 
-    // TODO error W3
     fn match_expression(tokens: &[Self]) -> Result<GatingInner, GatingError> {
-        if let Some((t, ts)) = tokens.split_first() {
-            match t {
-                Self::LParen => {
+        if let Some((t_last, ts)) = tokens.split_last() {
+            match t_last {
+                Self::RParen => {
                     if let Some(i) = Self::find_closing_paren(ts) {
                         let (left, right) = ts.split_at(i);
-                        let inner = Self::match_expression(left)?;
-                        Self::extend_expression(inner, &right[1..])
+                        let inner = Self::match_expression(&right[1..])?;
+                        Self::extend_expression(left, inner)
                     } else {
-                        Err(GatingError::MissingParen)
+                        Err(GatingError::MissingLeftParen)
                     }
                 }
-                Self::Not => Ok(GatingInner::Not(Box::new(Self::match_expression(ts)?))),
-                Self::Region(r) => Self::extend_expression(GatingInner::Region(*r), ts),
-                e => Err(GatingError::InvalidExprToken(*e)),
+                Self::Region(r) => Self::extend_expression(ts, GatingInner::Region(*r)),
+                e => Err(GatingError::MissingExprToken(*e)),
             }
         } else {
             Err(GatingError::EmptyExpr)
@@ -2446,14 +2444,14 @@ impl GatingToken {
 
     fn find_closing_paren(tokens: &[Self]) -> Option<usize> {
         let mut depth = 0_usize;
-        for (i, t) in tokens.iter().enumerate() {
+        for (i, t) in tokens.iter().enumerate().rev() {
             match t {
-                Self::LParen => {
+                Self::RParen => {
                     depth = depth
                         .checked_add(1)
                         .expect("this is bounded by length of input which is usize");
                 }
-                Self::RParen => {
+                Self::LParen => {
                     if let Some(new_depth) = depth.checked_sub(1) {
                         depth = new_depth;
                     } else {
@@ -2466,19 +2464,27 @@ impl GatingToken {
         None
     }
 
-    fn extend_expression(new: GatingInner, rest: &[Self]) -> Result<GatingInner, GatingError> {
-        if let Some((t, ts)) = rest.split_first() {
-            let is_and = match t {
-                Self::And => true,
-                Self::Or => false,
-                e => return Err(GatingError::InvalidBinaryToken(*e)),
-            };
-            let right = Box::new(Self::match_expression(ts)?);
-            let left = Box::new(new);
-            if is_and {
-                Ok(GatingInner::And(left, right))
-            } else {
-                Ok(GatingInner::Or(left, right))
+    fn extend_expression(rest: &[Self], new: GatingInner) -> Result<GatingInner, GatingError> {
+        if let Some((t_last, ts)) = rest.split_last() {
+            match t_last {
+                Self::Not => {
+                    let not = GatingInner::Not(Box::new(new));
+                    Self::extend_expression(ts, not)
+                }
+                Self::And => {
+                    let left = Box::new(Self::match_expression(ts)?);
+                    Ok(GatingInner::And(left, Box::new(new)))
+                }
+                Self::Or => {
+                    let left = Box::new(Self::match_expression(ts)?);
+                    Ok(GatingInner::Or(left, Box::new(new)))
+                }
+                Self::LParen => Err(GatingError::MissingRightParen),
+                Self::RParen => panic!(
+                    "this should never happen since all RParens \
+                     should be matched in the caller"
+                ),
+                Self::Region(r) => Err(GatingError::UnexpectedRegion(*r)),
             }
         } else {
             Ok(new)
@@ -2493,12 +2499,14 @@ impl GatingToken {
 pub enum GatingError {
     #[error("no more tokens to create expression")]
     EmptyExpr,
-    #[error("expected 'AND' or 'OR', found {0}")]
-    InvalidBinaryToken(GatingToken),
-    #[error("expected 'NOT' or '(', or a region, found {0}")]
-    InvalidExprToken(GatingToken),
+    #[error("')', 'AND', or 'OR' expected after region")]
+    UnexpectedRegion(RegionIndex),
+    #[error("{0} must be followed by an expression")]
+    MissingExprToken(GatingToken),
     #[error("missing ')'")]
-    MissingParen,
+    MissingRightParen,
+    #[error("missing '('")]
+    MissingLeftParen,
     #[error("gating contains invalid bytes")]
     NonAscii,
     #[error("invalid token found: {0}")]
@@ -4707,13 +4715,12 @@ mod tests {
         }
     }
 
-    // TODO fixme
-    // proptest! {
-    //     #[test]
-    //     fn gating_unnested_and(s in "[. ]*R1[. ]+AND[. ]+[. ]*R2[. ]+OR[. ]+R3[. ]*[. ]*") {
-    //         assert_from_to_str_almost::<Gating2_0>(s.as_str(), "((R1 AND R2) OR R3)");
-    //     }
-    // }
+    proptest! {
+        #[test]
+        fn gating_unnested_and(s in "[. ]*R1[. ]+AND[. ]+[. ]*R2[. ]+OR[. ]+R3[. ]*[. ]*") {
+            assert_from_to_str_almost::<Gating2_0>(s.as_str(), "((R1 AND R2) OR R3)");
+        }
+    }
 
     proptest! {
         #[test]
@@ -4757,7 +4764,7 @@ mod tests {
     fn gating_missing_right_paren_error() {
         assert_eq!(
             Gating2_0::from_str("(NOT R1"),
-            Err(GatingError::MissingParen)
+            Err(GatingError::MissingRightParen)
         );
     }
 
@@ -4765,7 +4772,7 @@ mod tests {
     fn gating_missing_left_paren_error() {
         assert_eq!(
             Gating2_0::from_str("NOT R1)"),
-            Err(GatingError::InvalidBinaryToken(GatingToken::RParen))
+            Err(GatingError::MissingLeftParen)
         );
     }
 
@@ -4773,13 +4780,16 @@ mod tests {
     fn gating_missing_left_paren_and_error() {
         assert_eq!(
             Gating2_0::from_str("AND R1)"),
-            Err(GatingError::InvalidExprToken(GatingToken::And))
+            Err(GatingError::MissingLeftParen)
         );
     }
 
     #[test]
     fn gating_missing_missing_right_and_error() {
-        assert_eq!(Gating2_0::from_str("R1 AND"), Err(GatingError::EmptyExpr));
+        assert_eq!(
+            Gating2_0::from_str("R1 AND"),
+            Err(GatingError::MissingExprToken(GatingToken::And))
+        );
     }
 
     #[test]

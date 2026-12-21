@@ -155,7 +155,9 @@ user or when processing data (ie when performing range checks).
 
 In any user-facing API, the "range" of the value is taken to be its maximum
 possible value. This means that for integers, the range (in the API) will be one
-less than *$PnR* for integers and exactly equal to *$PnR* for floats.
+less than *$PnR* for integers and exactly equal to *$PnR* for floats. The
+standard does not explicitly define how to interpret $PnR for ASCII; these are
+treated analogously to floats.
 
 ### *$PnE* and *$PnG*
 

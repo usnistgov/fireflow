@@ -2598,7 +2598,6 @@ impl TextRange {
         (BitmaskValue(x), y)
     }
 
-    // TODO error W14
     pub(crate) fn into_ascii_uint(self) -> (AsciiRangeValue, Option<RangeToIntError<()>>) {
         let (x, y) = self.into_uint_inner::<u64>();
         (AsciiRangeValue(x), y)

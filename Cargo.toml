@@ -58,6 +58,9 @@ proc-macro2 = "1.0.106"
 proptest = "1.11.0"
 proptest-derive = "0.8.0"
 
+# doc/code templating
+minijinja = "2.24.0"
+
 # debug info is not very useful for this package, disabling it saves lots of
 # space and time
 [profile.dev]

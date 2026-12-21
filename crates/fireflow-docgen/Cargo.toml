@@ -13,7 +13,7 @@ path = "src/main.rs"
 name = "fireflow-docgen"
 
 [build-dependencies]
-minijinja = "2.24.0"
+minijinja = { workspace = true }
 fireflow-types = { path = "../fireflow-types", features = ["underscore_args"] }
 
 [lints]

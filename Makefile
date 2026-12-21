@@ -15,6 +15,8 @@ build_rel = $(build_dev) --release
 check_py = $(uv_run) python -c "import sys; print(sys.executable, sys.version)"
 base_stub_file = python/pyreflow/_pyreflow.pyi
 stub_file = pyreflow/$(base_stub_file)
+base_pydantic_file = python/pyreflow/pydantic.py
+pydantic_file = pyreflow/$(base_pydantic_file)
 
 .PHONY: .uv
 .uv:
@@ -82,13 +84,18 @@ build-prod: pyreflow/.venv
 gen-docs: pyreflow/.venv
 	cargo run --bin fireflow-docgen > COMMON_ISSUES.md
 
-.PHONY: gen-stubs
-gen-stubs: pyreflow/.venv
-	cargo run --bin fireflow-stubgen > $(stub_file)
+.PHONY: gen-py-stubs
+gen-py-stubs: pyreflow/.venv
+	cargo run --bin fireflow-pygen stub > $(stub_file)
 	$(uv_run) ruff format $(base_stub_file)
 
+.PHONY: gen-py-pydantic
+gen-py-pydantic: pyreflow/.venv
+	cargo run --bin fireflow-pygen pydantic > $(pydantic_file)
+	$(uv_run) ruff format $(base_pydantic_file)
+
 .PHONY: all-dev
-all-dev: gen-docs rs-fmt rs-docs rs-test gen-stubs rs-lint build-dev py-lint py-test
+all-dev: gen-docs rs-fmt rs-docs rs-test gen-py-stubs gen-py-pydantic rs-lint build-dev py-lint py-test
 
 .PHONY: clean
 clean:  

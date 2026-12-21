@@ -49,7 +49,7 @@ enum ChildType {
     Method,
 }
 
-fn render_common_issues(tmpl_env: &Environment, outdir: &Path) -> Result<(), Box<dyn Error>> {
+fn render_stubs(tmpl_env: &Environment, outdir: &Path) -> Result<(), Box<dyn Error>> {
     let path = outdir.join("_pyreflow.pyi");
     let file = BufWriter::new(File::create(&path).unwrap());
 
@@ -116,6 +116,28 @@ fn render_common_issues(tmpl_env: &Environment, outdir: &Path) -> Result<(), Box
     Ok(())
 }
 
+fn render_pydantic(tmpl_env: &Environment, outdir: &Path) -> Result<(), Box<dyn Error>> {
+    let path = outdir.join("pydantic.py");
+    let file = BufWriter::new(File::create(&path).unwrap());
+
+    let tmpl = tmpl_env.get_template("pydantic.j2")?;
+
+    let context = context!(
+        header_fields => ff::READ_HEADER_INNER_CONFIG_FIELDS,
+        offset_fields => ff::READ_OFFSET_CONFIG_FIELDS,
+        flat_fields => ff::READ_FLAT_TEXT_INNER_CONFIG_FIELDS,
+        std_fields => ff::READ_STD_KEYWORDS_CONFIG_FIELDS,
+        repair_fields => ff::READ_REPAIR_KEYWORDS_CONFIG_FIELDS,
+        schema_fields => ff::READ_DATA_KEYWORDS_CONFIG_FIELDS,
+        data_fields => ff::READ_DATASET_CONFIG_FIELDS,
+        shared_fields => ff::READ_SHARED_CONFIG_FIELDS,
+    );
+
+    let _ = tmpl.render_captured_to(context, file)?;
+
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let manifest_dir = PathBuf::from(
         env::var_os("CARGO_MANIFEST_DIR")
@@ -129,7 +151,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let outdir_var = env::var("OUT_DIR").expect("OUT_DIR should be defined in environment");
     let outdir = Path::new(&outdir_var);
 
-    render_common_issues(&tmpl_env, outdir)?;
+    render_stubs(&tmpl_env, outdir)?;
+    render_pydantic(&tmpl_env, outdir)?;
 
     Ok(())
 }

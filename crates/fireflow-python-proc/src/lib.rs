@@ -99,8 +99,9 @@ pub fn def_fcs_read_header(input: TokenStream) -> TokenStream {
 
     let conf_path = config_path("ReadHeaderConfig");
 
-    let (header_conf, header_args, header_recs) = DocArgParam::new_read_header_config_params();
-    let (offset_conf, offset_args, offset_recs) = DocArgParam::new_read_offset_config_params(None);
+    let (header_conf, header_args, header_recs, _) = DocArgParam::new_read_header_config_params();
+    let (offset_conf, offset_args, offset_recs, _) =
+        DocArgParam::new_read_offset_config_params(None);
 
     let exc = PyException::new_pyreflow(PyreflowError::FileLayout)
         .desc(format!("if {HEADER} offsets are unparsable"));
@@ -142,10 +143,11 @@ pub fn def_fcs_read_flat_text(input: TokenStream) -> TokenStream {
     let conf_path = config_path("ReadFlatTEXTConfig");
 
     let path_arg = DocArg::new_path_param(true);
-    let (header_conf, header_args, header_recs) = DocArgParam::new_read_header_config_params();
-    let (offset_conf, offset_args, offset_recs) = DocArgParam::new_read_offset_config_params(None);
-    let (flat_conf, flat_args, flat_recs) = DocArgParam::new_read_flat_config_params();
-    let (shared_conf, shared_args, shared_recs) = DocArgParam::new_shared_config_params();
+    let (header_conf, header_args, header_recs, _) = DocArgParam::new_read_header_config_params();
+    let (offset_conf, offset_args, offset_recs, _) =
+        DocArgParam::new_read_offset_config_params(None);
+    let (flat_conf, flat_args, flat_recs, _) = DocArgParam::new_read_flat_config_params();
+    let (shared_conf, shared_args, shared_recs, _) = DocArgParam::new_shared_config_params();
     let dataset_offset_arg = DocArg::new_dataset_offset_param(true);
 
     let skip_arg = DocArg::new_skip_param("Number of datasets to skip");
@@ -233,14 +235,15 @@ pub fn def_fcs_read_std_text(input: TokenStream) -> TokenStream {
     let conf_path = config_path("ReadStdTEXTConfig");
 
     let path_arg = DocArg::new_path_param(true);
-    let (header_conf, header_args, header_recs) = DocArgParam::new_read_header_config_params();
-    let (offset_conf, offset_args, offset_recs) = DocArgParam::new_read_offset_config_params(None);
-    let (flat_conf, flat_args, flat_recs) = DocArgParam::new_read_flat_config_params();
-    let (std_conf, std_args, std_recs) = DocArgParam::new_read_std_config_params(None, false);
-    let (repair_conf, repair_args, repair_recs) = DocArgParam::new_read_repair_config_params();
-    let (layout_conf, layout_args, layout_recs) =
+    let (header_conf, header_args, header_recs, _) = DocArgParam::new_read_header_config_params();
+    let (offset_conf, offset_args, offset_recs, _) =
+        DocArgParam::new_read_offset_config_params(None);
+    let (flat_conf, flat_args, flat_recs, _) = DocArgParam::new_read_flat_config_params();
+    let (std_conf, std_args, std_recs, _) = DocArgParam::new_read_std_config_params(None, false);
+    let (repair_conf, repair_args, repair_recs, _) = DocArgParam::new_read_repair_config_params();
+    let (layout_conf, layout_args, layout_recs, _) =
         DocArgParam::new_read_data_schema_config_params(None);
-    let (shared_conf, shared_args, shared_recs) = DocArgParam::new_shared_config_params();
+    let (shared_conf, shared_args, shared_recs, _) = DocArgParam::new_shared_config_params();
     let dataset_offset_arg = DocArg::new_dataset_offset_param(true);
 
     let conf_args = header_args
@@ -345,14 +348,15 @@ pub fn def_fcs_read_flat_dataset(input: TokenStream) -> TokenStream {
     let conf_path = config_path("ReadFlatDatasetConfig");
 
     let path_arg = DocArg::new_path_param(true);
-    let (header_conf, header_args, header_recs) = DocArgParam::new_read_header_config_params();
-    let (offset_conf, offset_args, offset_recs) = DocArgParam::new_read_offset_config_params(None);
-    let (flat_conf, flat_args, flat_recs) = DocArgParam::new_read_flat_config_params();
-    let (repair_conf, repair_args, repair_recs) = DocArgParam::new_read_repair_config_params();
-    let (layout_conf, layout_args, layout_recs) =
+    let (header_conf, header_args, header_recs, _) = DocArgParam::new_read_header_config_params();
+    let (offset_conf, offset_args, offset_recs, _) =
+        DocArgParam::new_read_offset_config_params(None);
+    let (flat_conf, flat_args, flat_recs, _) = DocArgParam::new_read_flat_config_params();
+    let (repair_conf, repair_args, repair_recs, _) = DocArgParam::new_read_repair_config_params();
+    let (layout_conf, layout_args, layout_recs, _) =
         DocArgParam::new_read_data_schema_config_params(None);
-    let (data_conf, data_args, data_recs) = DocArgParam::new_read_dataset_config_params(None);
-    let (shared_conf, shared_args, shared_recs) = DocArgParam::new_shared_config_params();
+    let (data_conf, data_args, data_recs, _) = DocArgParam::new_read_dataset_config_params(None);
+    let (shared_conf, shared_args, shared_recs, _) = DocArgParam::new_shared_config_params();
     let dataset_offset_arg = DocArg::new_dataset_offset_param(true);
 
     let skip_arg = DocArg::new_skip_param(format!(
@@ -475,15 +479,21 @@ pub fn def_fcs_read_std_dataset(input: TokenStream) -> TokenStream {
     let conf_path = config_path("ReadStdDatasetConfig");
 
     let path_arg = DocArg::new_path_param(true);
-    let (header_conf, header_args, header_recs) = DocArgParam::new_read_header_config_params();
-    let (offset_conf, offset_args, offset_recs) = DocArgParam::new_read_offset_config_params(None);
-    let (flat_conf, flat_args, flat_recs) = DocArgParam::new_read_flat_config_params();
-    let (std_conf, std_args, std_recs) = DocArgParam::new_read_std_config_params(None, false);
-    let (repair_conf, repair_args, repair_recs) = DocArgParam::new_read_repair_config_params();
-    let (layout_conf, layout_args, layout_recs) =
+    let (header_conf, header_args, header_recs, header_fields) =
+        DocArgParam::new_read_header_config_params();
+    let (offset_conf, offset_args, offset_recs, offset_fields) =
+        DocArgParam::new_read_offset_config_params(None);
+    let (flat_conf, flat_args, flat_recs, flat_fields) = DocArgParam::new_read_flat_config_params();
+    let (std_conf, std_args, std_recs, std_fields) =
+        DocArgParam::new_read_std_config_params(None, false);
+    let (repair_conf, repair_args, repair_recs, repair_fields) =
+        DocArgParam::new_read_repair_config_params();
+    let (layout_conf, layout_args, layout_recs, layout_fields) =
         DocArgParam::new_read_data_schema_config_params(None);
-    let (data_conf, data_args, data_recs) = DocArgParam::new_read_dataset_config_params(None);
-    let (shared_conf, shared_args, shared_recs) = DocArgParam::new_shared_config_params();
+    let (data_conf, data_args, data_recs, data_fields) =
+        DocArgParam::new_read_dataset_config_params(None);
+    let (shared_conf, shared_args, shared_recs, shared_fields) =
+        DocArgParam::new_shared_config_params();
     let dataset_offset_arg = DocArg::new_dataset_offset_param(true);
 
     let conf_args = header_args
@@ -556,7 +566,19 @@ pub fn def_fcs_read_std_dataset(input: TokenStream) -> TokenStream {
 
     let stub0 = one_doc.impl_function_stub("fcs_read_std_dataset");
     let stub1 = many_doc.impl_function_stub("fcs_read_std_datasets");
+
     quote! {
+        // define all the config fields here since they are all required for
+        // this function and therefore together in one place
+        #header_fields
+        #offset_fields
+        #flat_fields
+        #std_fields
+        #repair_fields
+        #layout_fields
+        #data_fields
+        #shared_fields
+
         #stub0
         #stub1
 
@@ -593,11 +615,12 @@ pub fn def_fcs_read_flat_dataset_with_keywords(input: TokenStream) -> TokenStrea
     let scan_next_dataset_arg = DocArg::new_scan_param();
     let mmap_arg = DocArg::new_mmap_param();
 
-    let (offset_conf, offset_args, offset_recs) = DocArgParam::new_read_offset_config_params(None);
-    let (layout_conf, layout_args, layout_recs) =
+    let (offset_conf, offset_args, offset_recs, _) =
+        DocArgParam::new_read_offset_config_params(None);
+    let (layout_conf, layout_args, layout_recs, _) =
         DocArgParam::new_read_data_schema_config_params(None);
-    let (data_conf, data_args, data_recs) = DocArgParam::new_read_dataset_config_params(None);
-    let (shared_conf, shared_args, shared_recs) = DocArgParam::new_shared_config_params();
+    let (data_conf, data_args, data_recs, _) = DocArgParam::new_read_dataset_config_params(None);
+    let (shared_conf, shared_args, shared_recs, _) = DocArgParam::new_shared_config_params();
 
     let exc0 = PyException::new_pyreflow(PyreflowError::FileLayout)
         .desc(format!("If {DATA} is unparsable"));
@@ -5045,10 +5068,10 @@ pub fn impl_coretext_from_kws(input: TokenStream) -> TokenStream {
     let core_conf = config_path("NewCoreTEXTConfig");
 
     let v = Some(version);
-    let (std_conf, std_args, std_recs) = DocArgParam::new_read_std_config_params(v, true);
-    let (layout_conf, layout_args, layout_recs) =
+    let (std_conf, std_args, std_recs, _) = DocArgParam::new_read_std_config_params(v, true);
+    let (layout_conf, layout_args, layout_recs, _) =
         DocArgParam::new_read_data_schema_config_params(v);
-    let (shared_conf, shared_args, shared_recs) = DocArgParam::new_shared_config_params();
+    let (shared_conf, shared_args, shared_recs, _) = DocArgParam::new_shared_config_params();
 
     let other_kws = if version == Version::FCS2_0 {
         TOT
@@ -5150,12 +5173,12 @@ pub fn impl_coredataset_from_kws(input: TokenStream) -> TokenStream {
     let core_conf = config_path("NewCoreDatasetConfig");
 
     let v = Some(version);
-    let (offset_conf, offset_args, offset_recs) = DocArgParam::new_read_offset_config_params(v);
-    let (std_conf, std_args, std_recs) = DocArgParam::new_read_std_config_params(v, true);
-    let (layout_conf, layout_args, layout_recs) =
+    let (offset_conf, offset_args, offset_recs, _) = DocArgParam::new_read_offset_config_params(v);
+    let (std_conf, std_args, std_recs, _) = DocArgParam::new_read_std_config_params(v, true);
+    let (layout_conf, layout_args, layout_recs, _) =
         DocArgParam::new_read_data_schema_config_params(v);
-    let (data_conf, data_args, data_recs) = DocArgParam::new_read_dataset_config_params(v);
-    let (shared_conf, shared_args, shared_recs) = DocArgParam::new_shared_config_params();
+    let (data_conf, data_args, data_recs, _) = DocArgParam::new_read_dataset_config_params(v);
+    let (shared_conf, shared_args, shared_recs, _) = DocArgParam::new_shared_config_params();
 
     let config_args: Vec<_> = offset_args
         .into_iter()
@@ -10974,7 +10997,7 @@ impl DocArgParam {
         Self::new_param("others", PyList::new_others(), desc).def_auto_if(default)
     }
 
-    fn new_read_header_config_params() -> (Path, Vec<Self>, Vec<TokenStream2>) {
+    fn new_read_header_config_params() -> (Path, Vec<Self>, Vec<TokenStream2>, TokenStream2) {
         let conf = types_config_path("ReadHeaderInnerConfig");
         let ps = vec![
             Self::new_text_correction_param(),
@@ -10987,12 +11010,13 @@ impl DocArgParam {
             Self::new_squish_offsets_param(),
         ];
         let js = ps.iter().map(IsDocArg::record_into).collect();
-        (conf, ps, js)
+        let fields = decl_pydantic_fields("READ_HEADER_INNER_CONFIG", &ps[..]);
+        (conf, ps, js, fields)
     }
 
     fn new_read_offset_config_params(
         version: Option<Version>,
-    ) -> (Path, Vec<Self>, Vec<TokenStream2>) {
+    ) -> (Path, Vec<Self>, Vec<TokenStream2>, TokenStream2) {
         let conf = types_config_path("ReadOffsetConfig");
         // If version is provided, it means we are constructing this for a
         // function that assumes HEADER and flat keywords have already been
@@ -11010,10 +11034,11 @@ impl DocArgParam {
             ]
         };
         let js = ps.iter().map(IsDocArg::record_into).collect();
-        (conf, ps, js)
+        let fields = decl_pydantic_fields("READ_OFFSET_CONFIG", &ps[..]);
+        (conf, ps, js, fields)
     }
 
-    fn new_read_flat_config_params() -> (Path, Vec<Self>, Vec<TokenStream2>) {
+    fn new_read_flat_config_params() -> (Path, Vec<Self>, Vec<TokenStream2>, TokenStream2) {
         let conf = types_config_path("ReadFlatTEXTInnerConfig");
         let ps = vec![
             Self::new_version_override(),
@@ -11037,13 +11062,14 @@ impl DocArgParam {
             Self::new_trim_value_whitespace(),
         ];
         let js = ps.iter().map(IsDocArg::record_into).collect();
-        (conf, ps, js)
+        let fields = decl_pydantic_fields("READ_FLAT_TEXT_INNER_CONFIG", &ps[..]);
+        (conf, ps, js, fields)
     }
 
     fn new_read_std_config_params(
         version: Option<Version>,
         evaled: bool,
-    ) -> (Path, Vec<Self>, Vec<TokenStream2>) {
+    ) -> (Path, Vec<Self>, Vec<TokenStream2>, TokenStream2) {
         let parse_indexed_spillover = Self::new_spillover_meas_mode_param();
         let disallow_localtime = Self::new_disallow_localtime_param();
         let add_missing_timestep = Self::new_add_missing_timestep_param();
@@ -11090,10 +11116,11 @@ impl DocArgParam {
             config_path("ReadStdKeywordsConfig")
         };
         let js = ps.iter().map(IsDocArg::record_into).collect();
-        (conf, ps, js)
+        let fields = decl_pydantic_fields("READ_STD_KEYWORDS_CONFIG", &ps[..]);
+        (conf, ps, js, fields)
     }
 
-    fn new_read_repair_config_params() -> (Path, Vec<Self>, Vec<TokenStream2>) {
+    fn new_read_repair_config_params() -> (Path, Vec<Self>, Vec<TokenStream2>, TokenStream2) {
         let conf = config_path("ReadRepairKeywordsConfig");
         let ps = vec![
             Self::new_ignore_standard_keys(),
@@ -11107,12 +11134,13 @@ impl DocArgParam {
             Self::new_allow_repair_non_unique_param(),
         ];
         let js = ps.iter().map(IsDocArg::record_into).collect();
-        (conf, ps, js)
+        let fields = decl_pydantic_fields("READ_REPAIR_KEYWORDS_CONFIG", &ps[..]);
+        (conf, ps, js, fields)
     }
 
     fn new_read_data_schema_config_params(
         version: Option<Version>,
-    ) -> (Path, Vec<Self>, Vec<TokenStream2>) {
+    ) -> (Path, Vec<Self>, Vec<TokenStream2>, TokenStream2) {
         let offset_ps: Vec<_> = match version {
             // none of these apply to 2.0 since there are no offsets in TEXT
             Some(Version::FCS2_0) => vec![],
@@ -11150,12 +11178,13 @@ impl DocArgParam {
         let conf = types_config_path("ReadDataKeywordsConfig");
         let ps: Vec<_> = offset_ps.into_iter().chain(data_schema_ps).collect();
         let js = ps.iter().map(IsDocArg::record_into).collect();
-        (conf, ps, js)
+        let fields = decl_pydantic_fields("READ_DATA_KEYWORDS_CONFIG", &ps[..]);
+        (conf, ps, js, fields)
     }
 
     fn new_read_dataset_config_params(
         version: Option<Version>,
-    ) -> (Path, Vec<Self>, Vec<TokenStream2>) {
+    ) -> (Path, Vec<Self>, Vec<TokenStream2>, TokenStream2) {
         let conf = types_config_path("ReadDatasetConfig");
         let args0 = [
             Self::new_data_remainder_limit_param(),
@@ -11184,7 +11213,18 @@ impl DocArgParam {
             .chain(args2)
             .collect();
         let js = ps.iter().map(IsDocArg::record_into).collect();
-        (conf, ps, js)
+        let fields = decl_pydantic_fields("READ_DATASET_CONFIG", &ps[..]);
+        (conf, ps, js, fields)
+    }
+
+    fn new_shared_config_params() -> (Path, Vec<Self>, Vec<TokenStream2>, TokenStream2) {
+        let conf = types_config_path("ReadSharedConfig");
+        let warnings_are_errors = Self::new_warnings_are_errors_param();
+        let hide_warnings = Self::new_hide_warnings_param();
+        let ps = vec![warnings_are_errors, hide_warnings];
+        let js = ps.iter().map(IsDocArg::record_into).collect();
+        let fields = decl_pydantic_fields("READ_SHARED_CONFIG", &ps[..]);
+        (conf, ps, js, fields)
     }
 
     fn new_write_text_config_params() -> (Path, Vec<Self>, Vec<TokenStream2>) {
@@ -11201,15 +11241,6 @@ impl DocArgParam {
             override_fil,
             allow_non_std_time_name,
         ];
-        let js = ps.iter().map(IsDocArg::record_into).collect();
-        (conf, ps, js)
-    }
-
-    fn new_shared_config_params() -> (Path, Vec<Self>, Vec<TokenStream2>) {
-        let conf = types_config_path("ReadSharedConfig");
-        let warnings_are_errors = Self::new_warnings_are_errors_param();
-        let hide_warnings = Self::new_hide_warnings_param();
-        let ps = vec![warnings_are_errors, hide_warnings];
         let js = ps.iter().map(IsDocArg::record_into).collect();
         (conf, ps, js)
     }
@@ -12026,6 +12057,12 @@ impl DocArgParam {
 
     fn new_hide_warnings_param() -> Self {
         Self::new_bool_param(ta::HIDE_WARNINGS, format!("If {TRUE} hide all warnings."))
+    }
+
+    fn as_pydantic_field(&self) -> String {
+        // It just turns out that the pydantic field is exactly the same as the
+        // stub
+        self.arg_stub()
     }
 }
 
@@ -13395,6 +13432,19 @@ fn decl_propery_stub_data(stubname: &Ident, stub: &String, parentid: &String) ->
         quote! {
             #[distributed_slice(STUBS)]
             static #stubname: StubData = StubData::new(#stub, StubType::Prop(#parentid));
+        }
+    } else {
+        quote!()
+    }
+}
+
+fn decl_pydantic_fields(confname: &str, params: &[DocArgParam]) -> TokenStream2 {
+    let name = format_ident!("{}_FIELDS", confname.to_uppercase());
+    let fields: Vec<_> = params.iter().map(DocArg::as_pydantic_field).collect();
+    let n = params.len();
+    if cfg!(feature = "stub") {
+        quote! {
+            pub const #name: [&'static str; #n] = [#(#fields),*];
         }
     } else {
         quote!()

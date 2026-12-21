@@ -900,6 +900,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fireflow-pygen"
+version = "0.1.1"
+dependencies = [
+ "fireflow-python",
+ "minijinja",
+ "serde",
+]
+
+[[package]]
 name = "fireflow-python"
 version = "0.1.1"
 dependencies = [
@@ -932,16 +941,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
-]
-
-[[package]]
-name = "fireflow-stubgen"
-version = "0.1.1"
-dependencies = [
- "derive-new",
- "fireflow-python",
- "minijinja",
- "serde",
 ]
 
 [[package]]

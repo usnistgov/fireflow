@@ -5585,8 +5585,8 @@ where
         self.meas
             .meta()
             .iter_with(
-                &|i, x| x.value.req_meas_keywords(i).into_iter().collect(),
-                &|i, x| x.value.req_keywords(i).collect::<Vec<_>>(),
+                &|i, x| x.value.req_meas_keyword(i).into_iter().collect(),
+                &|i, x| x.value.req_keyword(i).into_iter().collect::<Vec<_>>(),
             )
             .flatten()
             .chain(ns)
@@ -5782,13 +5782,9 @@ where
             for (i, ((n, m), (req_l, opt_l))) in ne {
                 let mut row = vec![None; header.len()];
                 let j = MeasIndex::from(i);
-                let req: Vec<_> = match m {
-                    Element::Center(t) => t
-                        .req_meas_keywords(j)
-                        .into_iter()
-                        .map(MeasKeyword::from)
-                        .collect(),
-                    Element::NonCenter(o) => o.req_keywords(j).map(MeasKeyword::from).collect(),
+                let req = match m {
+                    Element::Center(t) => t.req_meas_keyword(j).map(MeasKeyword::from),
+                    Element::NonCenter(o) => o.req_keyword(j).map(MeasKeyword::from),
                 };
                 let opt: Vec<_> = match m {
                     Element::Center(t) => t

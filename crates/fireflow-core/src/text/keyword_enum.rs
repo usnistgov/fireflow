@@ -594,7 +594,7 @@ pub enum AnyOpticalToTemporalKeyLossError {
     MeasType(KeyLossError<kws::OpticalType>),
     Analyte(KeyLossError<kws::Analyte>),
     Tag(KeyLossError<kws::Tag>),
-    Scale(NonLinearScaleError),
+    NonLinearScale(NonLinearScaleError),
     Gain(NonUnitGainError),
     DetectorName(KeyLossError<kws::DetectorName>),
     Feature(KeyLossError<kws::Feature>),
@@ -1062,6 +1062,17 @@ impl HasDelim for GateMeasKeyword<'_> {
             Self::DetectorType(x) => x.value.has_delim(d),
             Self::Shortname(x) => x.value.has_delim(d),
             _ => None,
+        }
+    }
+}
+
+impl ReqMeasKeyword<'_> {
+    pub(crate) fn as_temporal_loss_error(&self) -> Option<AnyOpticalToTemporalKeyLossError> {
+        if let Self::Scale(kw) = self {
+            let i = kw.key.index();
+            (!matches!(kw.value, kws::Scale::Linear)).then_some(NonLinearScaleError(i).into())
+        } else {
+            None
         }
     }
 }

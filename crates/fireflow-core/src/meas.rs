@@ -72,7 +72,7 @@ use thiserror::Error;
 
 use std::borrow::Cow;
 use std::fmt;
-use std::iter::{empty, once, repeat};
+use std::iter::{once, repeat};
 use std::marker::PhantomData;
 use std::mem;
 use std::time::Instant;
@@ -1239,14 +1239,14 @@ impl<X> AsRef<CommonMeasurement> for Temporal<X> {
 // Implement Scale -> $Pn* keywords methods
 
 pub trait OpticalScaleKeywords: Sized {
-    fn req_keywords(&self, i: MeasIndex) -> impl Iterator<Item = ReqMeasKeyword<'_>>;
+    fn req_keyword(&self, i: MeasIndex) -> Option<ReqMeasKeyword<'_>>;
 
     fn opt_keywords(&self, i: MeasIndex) -> impl Iterator<Item = OptScaleKeyword>;
 }
 
 impl OpticalScaleKeywords for OpticalScale2_0 {
-    fn req_keywords(&self, _: MeasIndex) -> impl Iterator<Item = ReqMeasKeyword<'_>> {
-        empty()
+    fn req_keyword(&self, _: MeasIndex) -> Option<ReqMeasKeyword<'_>> {
+        None
     }
 
     fn opt_keywords(&self, i: MeasIndex) -> impl Iterator<Item = OptScaleKeyword> {
@@ -1257,8 +1257,8 @@ impl OpticalScaleKeywords for OpticalScale2_0 {
 }
 
 impl OpticalScaleKeywords for OpticalScale3_0 {
-    fn req_keywords(&self, i: MeasIndex) -> impl Iterator<Item = ReqMeasKeyword<'_>> {
-        once(self.req_keyword(i))
+    fn req_keyword(&self, i: MeasIndex) -> Option<ReqMeasKeyword<'_>> {
+        Some(self.req_keyword(i))
     }
 
     fn opt_keywords(&self, i: MeasIndex) -> impl Iterator<Item = OptScaleKeyword> {
@@ -1569,9 +1569,11 @@ pub trait TemporalFromOptical<O: OpticalKeywords>: Sized {
     where
         X: OpticalScaleKeywords,
     {
-        let es = opt
+        let opt_es = opt
             .opt_keywords(i)
             .filter_map(|x| x.as_temporal_loss_error());
+        let req_es = opt.req_keyword(i).and_then(|x| x.as_temporal_loss_error());
+        let es = opt_es.chain(req_es);
 
         let s = OpticalToTemporalSummary::new(i);
         ErrorGroup::try_new_with(s, es)
@@ -2638,12 +2640,14 @@ impl<X, O> ScaledOptical<X, O> {
         (res, es)
     }
 
-    pub(crate) fn req_keywords(&self, i: MeasIndex) -> impl Iterator<Item = ReqMeasKeyword<'_>>
+    pub(crate) fn req_keyword(&self, i: MeasIndex) -> Option<ReqMeasKeyword<'_>>
     where
         O: OpticalKeywords,
         X: OpticalScaleKeywords,
     {
-        self.scale.req_keywords(i)
+        // NOTE there are no required keywords in the inner structs for any
+        // version so this only needs to return scale keywords
+        self.scale.req_keyword(i)
     }
 
     pub(crate) fn opt_keywords(
@@ -3023,7 +3027,7 @@ impl<T> Temporal<T> {
         )
     }
 
-    pub(crate) fn req_meas_keywords(&self, i: MeasIndex) -> Option<ReqMeasKeyword<'_>>
+    pub(crate) fn req_meas_keyword(&self, i: MeasIndex) -> Option<ReqMeasKeyword<'_>>
     where
         T: TemporalKeywords,
     {

@@ -343,10 +343,10 @@ permit the time measurement to be missing.
 
 ## Missing *$TIMESTEP*
 
-Files with a time measurement should include *$TIMESTEP*. It may be missing for
-various reasons.
+Files with a time measurement should include *$TIMESTEP*. It may be missing
+or invalid for various reasons.
 
-Use `add_missing_timestep` to add *$TIMESTEP* to the file of a given value.
+Use `process_invalid_timestep` to add *$TIMESTEP* to the file with a given value.
 
 ## Optical keywords
 

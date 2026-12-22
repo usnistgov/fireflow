@@ -262,7 +262,7 @@ pub(crate) fn eval_std_conf(
         trim_intra_value_whitespace: conf.trim_intra_value_whitespace,
         time_meas_pattern: conf.time_meas_pattern.eval(kws),
         allow_missing_time: conf.allow_missing_time,
-        add_missing_timestep: conf.add_missing_timestep,
+        process_invalid_timestep: conf.process_invalid_timestep,
         force_linear_scale: conf.force_linear_scale,
         ignore_optical_only_keys: conf.ignore_optical_only_keys.clone(),
         process_optical_only_keys: conf.process_optical_only_keys,
@@ -532,7 +532,7 @@ mod python {
     fn new_core_text_remove_by_version(dict: &Bound<'_, PyDict>, version: Version) -> PyResult<()> {
         if version == Version::FCS2_0 {
             // 2.0 doesn't have $TIMESTEP.
-            dict.del_item(ta::ADD_MISSING_TIMESTEP)?;
+            dict.del_item(ta::PROCESS_INVALID_TIMESTEP)?;
 
             // 2.0 doesn't allow offsets in TEXT. None of these options apply.
             dict.del_item(ta::TEXT_DATA_CORR)?;

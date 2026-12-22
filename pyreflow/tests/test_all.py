@@ -5574,16 +5574,18 @@ class TestConfig:
         self._test_tri_flag(go, True, [pf.RelationalError])
 
     @all_versions
-    def test_add_missing_timestep(self, version: pt.FCSVersion, tmp_path: Path) -> None:
-        """Test the add_missing_timestep arg."""
+    def test_process_invalid_timestep(
+        self, version: pt.FCSVersion, tmp_path: Path
+    ) -> None:
+        """Test the process_invalid_timestep arg."""
         kws = {"$P1N": "TIME", "$P1E": "0,0", "$P1B": "32", "$P1R": "32"}
         p = tmp_path / "thing.fcs"
         self.mock_header_std_text(p, version, kws=kws, par=1, tot=0)
 
-        def go(f: float | None) -> tuple[float | None, bool]:
+        def go(f: pt.ProcessInvalidTimestep) -> tuple[float | None, bool]:
             core, uncore = pf.api.fcs_read_std_text(
                 p,
-                add_missing_timestep=f,
+                process_invalid_timestep=f,
             )
             assert core.temporal is not None
             t = core.temporal[2]
@@ -5593,12 +5595,15 @@ class TestConfig:
                 return (t.timestep, uncore.std_diagnostics.timestep_added)
 
         if version == "FCS2.0":
-            assert go(None) == (None, False)
-            assert go(1.0) == (None, False)
+            assert go("error") == (None, False)
+            assert go(("warn", 1.0)) == (None, False)
+            assert go(("silent", 1.0)) == (None, False)
         else:
             with pytest.RaisesGroup(pf.ParseKeywordValueError):
-                assert go(None) == (None, False)
-            assert go(1.0) == (1.0, True)
+                assert go("error") == (None, False)
+            with pytest.warns(pf.PyreflowWarning):
+                assert go(("warn", 1.0)) == (1.0, True)
+            assert go(("silent", 1.0)) == (1.0, True)
 
     @all_versions
     @pytest.mark.parametrize("datatype", ["A", "F", "D", "I"])

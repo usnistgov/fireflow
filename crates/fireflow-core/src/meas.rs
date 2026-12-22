@@ -663,6 +663,9 @@ pub enum LookupTemporalWarning {
     TemporalType(OptKeyError<TemporalType>),
     Display(OptStKeyError<Display>),
     Peak(LookupPeakWarning),
+    // TODO this error might be misleading since it won't say that $TIMESTEP was
+    // actually replaced.
+    ReplacedTimestep(ReqKeyError<Timestep>),
 }
 
 /// Error when parsing $PKn or $PKNn
@@ -1956,6 +1959,7 @@ pub struct LookupTemporalResult<V> {
     pub opt_errors: LookupTemporalErrorTable,
     pub ignore_nongain_errors: OpticalOnlyErrors,
     pub ignore_gain_error: Option<TemporalGainError>,
+    pub lookup_timestep_warning: Option<ReqKeyError<Timestep>>,
 }
 
 pub trait LookupTemporal: TemporalKeywords {
@@ -1989,7 +1993,7 @@ impl LookupTemporal for InnerTemporal2_0 {
         let es = LookupTemporalErrorTable::new(se, None, None, None, pe);
         let this = Self::new(peak);
         let diag = DiagnosedTemporal::new(this, scale.diagnostic, vec![], opt_only.pairs, false);
-        LookupTemporalResult::new(Ok(diag), es, opt_only.errors, None)
+        LookupTemporalResult::new(Ok(diag), es, opt_only.errors, None, None)
     }
 }
 
@@ -2009,13 +2013,20 @@ impl LookupTemporal for InnerTemporal3_0 {
         let (peak, pe) = PeakData::lookup(kws, i, conf.as_ref());
         let scale = TemporalScale3_0::remove_meas_req_with(kws, i, (), conf.as_ref())
             .map_err(LookupTemporalError::from);
-        let timestep = Timestep::lookup(kws, conf.as_ref()).map_err(LookupTemporalError::from);
-        let res = scale.zip_fixed(timestep).map(|(s, t)| {
+        let timestep = Timestep::lookup(kws, conf.as_ref());
+        let ts_res = timestep.result.map_err(LookupTemporalError::from);
+        let res = scale.zip_fixed(ts_res).map(|(s, t)| {
             let this = Self::new(t.inner, peak);
             DiagnosedTemporal::new(this, s.diagnostic, vec![], opt_only.pairs, t.diagnostic)
         });
         let es = LookupTemporalErrorTable::new(None, opt_only.lookup_gain_error, None, None, pe);
-        LookupTemporalResult::new(res, es, opt_only.errors, opt_only.ignore_gain_warning)
+        LookupTemporalResult::new(
+            res,
+            es,
+            opt_only.errors,
+            opt_only.ignore_gain_warning,
+            timestep.warning,
+        )
     }
 }
 
@@ -2036,15 +2047,22 @@ impl LookupTemporal for InnerTemporal3_1 {
         let (peak, pe) = PeakData::lookup(kws, i, conf.as_ref());
         let scale = TemporalScale3_0::remove_meas_req_with(kws, i, (), conf.as_ref())
             .map_err(LookupTemporalError::from);
-        let timestep = Timestep::lookup(kws, conf.as_ref()).map_err(LookupTemporalError::from);
-        let res = scale.zip_fixed(timestep).map(|(s, t)| {
+        let timestep = Timestep::lookup(kws, conf.as_ref());
+        let ts_res = timestep.result.map_err(LookupTemporalError::from);
+        let res = scale.zip_fixed(ts_res).map(|(s, t)| {
             let (d, d_trimmed) = dpy.into_opt_indexed_pair(&i);
             let trimmed = d_trimmed.into_iter().collect();
             let ret = Self::new(t.inner, d, peak);
             DiagnosedTemporal::new(ret, s.diagnostic, trimmed, opt_only.pairs, t.diagnostic)
         });
         let es = LookupTemporalErrorTable::new(None, opt_only.lookup_gain_error, de, None, pe);
-        LookupTemporalResult::new(res, es, opt_only.errors, opt_only.ignore_gain_warning)
+        LookupTemporalResult::new(
+            res,
+            es,
+            opt_only.errors,
+            opt_only.ignore_gain_warning,
+            timestep.warning,
+        )
     }
 }
 
@@ -2065,8 +2083,9 @@ impl LookupTemporal for InnerTemporal3_2 {
         let (meas, me) = TemporalType::remove_or_drop_meas_opt(kws, i, conf.as_ref());
         let scale = TemporalScale3_0::remove_meas_req_with(kws, i, (), conf.as_ref())
             .map_err(LookupTemporalError::from);
-        let timestep = Timestep::lookup(kws, conf.as_ref()).map_err(LookupTemporalError::from);
-        let res = scale.zip_fixed(timestep).map(|(s, t)| {
+        let timestep = Timestep::lookup(kws, conf.as_ref());
+        let ts_res = timestep.result.map_err(LookupTemporalError::from);
+        let res = scale.zip_fixed(ts_res).map(|(s, t)| {
             let (d, d_trimmed) = dpy.into_opt_indexed_pair(&i);
             let trimmed = d_trimmed.into_iter().collect();
             let ret = Self::new(t.inner, d, meas);
@@ -2074,7 +2093,13 @@ impl LookupTemporal for InnerTemporal3_2 {
         });
         let pe = PeakDataWarningTable::default();
         let es = LookupTemporalErrorTable::new(None, opt_only.lookup_gain_error, de, me, pe);
-        LookupTemporalResult::new(res, es, opt_only.errors, opt_only.ignore_gain_warning)
+        LookupTemporalResult::new(
+            res,
+            es,
+            opt_only.errors,
+            opt_only.ignore_gain_warning,
+            timestep.warning,
+        )
     }
 }
 
@@ -2994,6 +3019,7 @@ impl<T> Temporal<T> {
             spec_res.opt_errors,
             spec_res.ignore_nongain_errors,
             spec_res.ignore_gain_error,
+            spec_res.lookup_timestep_warning,
         )
     }
 

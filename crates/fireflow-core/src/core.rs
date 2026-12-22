@@ -5929,13 +5929,20 @@ where
                             .map(LookupMeasurementError::from),
                     );
                     warnings.extend(tmp_opt_es.warnings().map(LookupMeasurementWarning::from));
-                    // The gain warning is the only weird thing here because it
+                    // The gain warning is one weird thing here because it
                     // is all by itself and the flag is used deep within the
                     // call logic.
                     warnings.extend(
                         spec_res
                             .ignore_gain_error
                             .map(LookupTemporalGainError::from)
+                            .map(LookupTemporalWarning::from)
+                            .map(LookupMeasurementWarning::from),
+                    );
+                    // Ditto timestep lookup warning
+                    warnings.extend(
+                        spec_res
+                            .lookup_timestep_warning
                             .map(LookupTemporalWarning::from)
                             .map(LookupMeasurementWarning::from),
                     );

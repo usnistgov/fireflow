@@ -35,8 +35,9 @@ use crate::types::shortname::{NoCommaNEString, Shortname};
 
 use fireflow_types::byteord::ConfigByteOrd;
 use fireflow_types::config::{
-    ConfigFlag as _, ForceLinearScale, NumericByteWidth, ProcessOptionalFailure,
-    ReadDataKeywordsConfig, ReadFlatTEXTInnerConfig, TrimIntraValueWhitespace,
+    ConfigFlag as _, ForceLinearScale, NumericByteWidth, ProcessInvalidTimestep,
+    ProcessOptionalFailure, ReadDataKeywordsConfig, ReadFlatTEXTInnerConfig,
+    TrimIntraValueWhitespace,
 };
 use fireflow_types::identity::PartialOne as _;
 use fireflow_types::impl_str_enum_kw;
@@ -510,17 +511,27 @@ impl Default for Timestep {
     }
 }
 
+// funny return type is because the callers for this are highly optimized
+// and don't use the LogResult type.
+#[derive(New)]
+pub(crate) struct LookupTimestepResult {
+    pub(crate) result: Result<Diagnosed<Timestep, TimestepAdded>, ReqKeyError<Timestep>>,
+    pub(crate) warning: Option<ReqKeyError<Timestep>>,
+}
+
 impl Timestep {
-    // TODO error W12
     pub(crate) fn lookup(
         std: &mut StdLookupTx,
         conf: &EvaledReadStdKeywordsConfig,
-    ) -> Result<Diagnosed<Self, TimestepAdded>, ReqKeyError<Self>> {
+    ) -> LookupTimestepResult {
+        let replace = |ts| Ok(Diagnosed::new(Self(ts), true));
         match Self::remove_metaroot_req(std) {
-            Ok(x) => Ok(Diagnosed::new(x, false)),
-            Err(e) => conf
-                .add_missing_timestep
-                .map_or(Err(e), |x| Ok(Diagnosed::new(Self(x), true))),
+            Ok(x) => LookupTimestepResult::new(Ok(Diagnosed::new(x, false)), None),
+            Err(e) => match conf.process_invalid_timestep {
+                ProcessInvalidTimestep::Error => LookupTimestepResult::new(Err(e), None),
+                ProcessInvalidTimestep::Warn(f) => LookupTimestepResult::new(replace(f), Some(e)),
+                ProcessInvalidTimestep::Silent(f) => LookupTimestepResult::new(replace(f), None),
+            },
         }
     }
 }

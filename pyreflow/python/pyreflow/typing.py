@@ -148,6 +148,16 @@ All values must be unique and no value can match its own key.
 type StdKeyValues = dict[StdKey, NEStr]
 """Mapping between a standard key from *TEXT* and a value."""
 
+type ProcessInvalidTimestep = (
+    Literal["error"] | tuple[Literal["warn", "silent"], Timestep]
+)
+"""Choose how to handle missing or invalid *TIMESTEP* values.
+
+If ``"error"``, throw error. If ``"warn"``, throw warning and set to provided
+value. If ``"silent"``, only set to provided value.
+
+"""
+
 type ProcessKeywordFailure = Literal[
     "error",
     "demote_warn",

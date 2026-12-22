@@ -84,7 +84,7 @@ macro_rules! make_args {
         pub const TRIM_INTRA_VALUE_WHITESPACE: &str = std_kw_arg!(trim_intra_value_whitespace);
         pub const TIME_MEAS_PATTERN: &str = std_kw_arg!(time_meas_pattern);
         pub const ALLOW_MISSING_TIME: &str = std_kw_arg!(allow_missing_time);
-        pub const ADD_MISSING_TIMESTEP: &str = std_kw_arg!(add_missing_timestep);
+        pub const PROCESS_INVALID_TIMESTEP: &str = std_kw_arg!(process_invalid_timestep);
         pub const FORCE_LINEAR_SCALE: &str = std_kw_arg!(force_linear_scale);
         pub const IGNORE_OPTICAL_ONLY_KEYS: &str = std_kw_arg!(ignore_optical_only_keys);
         pub const PROCESS_OPTICAL_ONLY_KEYS: &str = std_kw_arg!(process_optical_only_keys);

@@ -9033,6 +9033,13 @@ impl PyAlias {
         Self::new_py("Timestep").rstype(path)
     }
 
+    fn new_process_invalid_timestep() -> Self {
+        let path = types_config_path("ProcessInvalidTimestep");
+        Self::new_py("ProcessInvalidTimestep")
+            .rstype(path)
+            .set_default(PyStr::default())
+    }
+
     fn new_endian() -> Self {
         let path = parse_quote!(fireflow_core::text::byteord::Endian);
         Self::new_py("Endian").rstype(path)
@@ -10647,12 +10654,13 @@ impl DocArgParam {
 
     fn new_add_missing_timestep_param() -> Self {
         let d = format!(
-            "Set {TIMESTEP} if it is not present and required. \
+            "Choose how to handle {TIMESTEP} if it is missing or invalid. \
              This will do nothing on FCS2.0 files since this version \
              does not specify {TIMESTEP}."
         );
-        let pt = PyOpt::new1(PyAlias::new_timestep());
-        Self::new_param(ta::ADD_MISSING_TIMESTEP, pt, d).def_auto()
+        let pt = PyAlias::new_process_invalid_timestep();
+        let def = DocDefault::Str(tc::PROCESS_INVALID_TIMESTEP_ERROR_LEVEL.as_str().to_owned());
+        Self::new_param(ta::PROCESS_INVALID_TIMESTEP, pt, d).def(def)
     }
 
     fn new_force_linear_scale_param() -> Self {

@@ -63,7 +63,7 @@ fn render_common_issues(tmpl_env: &Environment, outdir: &Path) -> Result<(), Box
         replace_standard_key_values => fa::REPLACE_STD_KEY_VALS,
         time_meas_pattern => fa::TIME_MEAS_PATTERN,
         allow_missing_time => fa::ALLOW_MISSING_TIME,
-        add_missing_timestep => fa::ADD_MISSING_TIMESTEP,
+        process_invalid_timestep => fa::PROCESS_INVALID_TIMESTEP,
         ignore_time_optical_keys => fa::IGNORE_OPTICAL_ONLY_KEYS,
         process_time_optical_keys => fa::PROCESS_OPTICAL_ONLY_KEYS,
         guess_other_width => fa::GUESS_OTHER_WIDTH,

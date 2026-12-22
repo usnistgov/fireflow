@@ -590,8 +590,17 @@ struct ReadStdKeywordsConfigArgs {
     #[command(flatten)]
     allow_missing_time: AllowMissingTimeArg,
 
-    #[command(flatten)]
-    add_missing_timestep: AddMissingTimestepArg,
+    #[arg(long = ta::PROCESS_INVALID_TIMESTEP)]
+    #[arg(name = formatcp!("LEVEL[,TIMESTEP]"))]
+    #[arg(help = format!(
+        "Choose how to handle invalid {TIMESTEP} values. If {} (default), throw \
+         error. If {}, throw warning and set to provided value. If {}, only set \
+         to provided value.",
+        tc::PROCESS_INVALID_TIMESTEP_ERROR_LEVEL,
+        tc::PROCESS_INVALID_TIMESTEP_WARN_LEVEL,
+        tc::PROCESS_INVALID_TIMESTEP_SILENT_LEVEL
+    ))]
+    process_invalid_timestep: Option<CliProcessInvalidTimestep>,
 
     #[arg(long = ta::FORCE_LINEAR_SCALE)]
     #[arg(value_name = "WHICH")]
@@ -1072,13 +1081,13 @@ struct CliOtherOffsetCorrections(Vec<HeaderCorrection<OtherSegmentId>>);
     "{OTHER_SEG} offsets must be a pairs of integers \
      like 'X,Y' separated by {OFFSET_DELIM}"
 )]
-struct ParseCliOtherOffsetCorrections;
+struct ParseCliOtherOffsetCorrectionsError;
 
 impl FromStr for CliOtherOffsetCorrections {
-    type Err = ParseCliOtherOffsetCorrections;
+    type Err = ParseCliOtherOffsetCorrectionsError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let go = |pair: &str| parse_offset_pair(pair).ok_or(ParseCliOtherOffsetCorrections);
+        let go = |pair: &str| parse_offset_pair(pair).ok_or(ParseCliOtherOffsetCorrectionsError);
 
         let ret = if s.is_empty() {
             vec![]
@@ -1086,6 +1095,46 @@ impl FromStr for CliOtherOffsetCorrections {
             s.split(OFFSET_DELIM).map(go).collect::<Result<_, _>>()?
         };
         Ok(Self(ret))
+    }
+}
+
+/// CLI wrapper for [`tc::ProcessInvalidTimestep`].
+///
+/// This will be parsed as a single comma-separated string value.
+#[derive(Clone, Into)]
+struct CliProcessInvalidTimestep(tc::ProcessInvalidTimestep);
+
+#[derive(Error, Debug)]
+#[error(
+    "must be one of '{}', '{},<float>', or '{},<float>'",
+    tc::PROCESS_INVALID_TIMESTEP_ERROR_LEVEL,
+    tc::PROCESS_INVALID_TIMESTEP_WARN_LEVEL,
+    tc::PROCESS_INVALID_TIMESTEP_SILENT_LEVEL
+)]
+struct ParseCliProcessInvalidTimestepError;
+
+impl FromStr for CliProcessInvalidTimestep {
+    type Err = ParseCliProcessInvalidTimestepError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if tc::PROCESS_INVALID_TIMESTEP_ERROR_LEVEL == s {
+            Ok(Self(tc::ProcessInvalidTimestep::Error))
+        } else {
+            let mut it = s.split(',');
+            if let (Some(s0), Some(s1), None) = (it.next(), it.next(), it.next())
+                && let Ok(f) = s1.parse::<PositiveFloat>()
+            {
+                if tc::PROCESS_INVALID_TIMESTEP_WARN_LEVEL == s0 {
+                    Ok(Self(tc::ProcessInvalidTimestep::Warn(f)))
+                } else if tc::PROCESS_INVALID_TIMESTEP_SILENT_LEVEL == s0 {
+                    Ok(Self(tc::ProcessInvalidTimestep::Silent(f)))
+                } else {
+                    Err(ParseCliProcessInvalidTimestepError)
+                }
+            } else {
+                Err(ParseCliProcessInvalidTimestepError)
+            }
+        }
     }
 }
 
@@ -1505,14 +1554,6 @@ nullable_arg!(
     "BYTES",
     usize,
     formatcp!("Max number of {OTHER_SEG} segments to parse.")
-);
-
-nullable_arg!(
-    AddMissingTimestepArg,
-    ta::ADD_MISSING_TIMESTEP,
-    "TIMESTEP",
-    PositiveFloat,
-    formatcp!("Add {TIMESTEP} if it is missing.")
 );
 
 // Implement std key patterns args.
@@ -2562,7 +2603,7 @@ impl ReadStdKeywordsConfigArgs {
             ignore_optical_only_keys,
             process_optical_only_keys,
             allow_missing_time,
-            add_missing_timestep,
+            process_invalid_timestep,
             spillover_measurement_mode,
             allow_other_feature,
             process_pseudostandard,

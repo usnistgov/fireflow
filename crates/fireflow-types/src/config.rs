@@ -403,16 +403,21 @@ pub struct ReadStdKeywordsConfig_<TMP, DP, TP, DTP, LMP> {
     /// If matched, the time measurement must conform to the requirements of the
     /// target FCS version, such as having $TIMESTEP present and having a PnE
     /// set to `"0,0"`.
+    ///
+    /// If not set, do not try to find a time measurement.
     pub time_meas_pattern: TMP,
 
-    /// Allow time to be absent even [`Self::time_meas_pattern`] is set.
+    /// Allow time to be absent.
+    ///
+    /// This will have no effect if [`Self::time_meas_pattern`] is not set or if
+    /// the version is FCS 2.0.
     pub allow_missing_time: AllowMissingTime,
 
-    /// Set $TIMESTEP if it is not present and required.
+    /// Handle invalid or missing $TIMESTEP values.
     ///
-    /// This will do nothing on FCS2.0 files since this version does not
-    /// specify $TIMESTEP.
-    pub add_missing_timestep: Option<PositiveFloat>,
+    /// This will have no effect if [`Self::time_meas_pattern`] is not set or if
+    /// the version is FCS 2.0.
+    pub process_invalid_timestep: ProcessInvalidTimestep,
 
     /// Force $PnE to be linear (`"0,0"`) if it is not already.
     ///
@@ -1886,6 +1891,20 @@ impl TrimValueWhitespace {
     }
 }
 
+pub const PROCESS_INVALID_TIMESTEP_ERROR_LEVEL: &NEStr = ERROR_LEVEL;
+pub const PROCESS_INVALID_TIMESTEP_WARN_LEVEL: &NEStr = WARN_LEVEL;
+pub const PROCESS_INVALID_TIMESTEP_SILENT_LEVEL: &NEStr = SILENT_LEVEL;
+
+/// Choose how to handle invalid or missing $TIMESTEP values.
+#[derive(Clone, Copy, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+pub enum ProcessInvalidTimestep {
+    #[default]
+    Error,
+    Warn(PositiveFloat),
+    Silent(PositiveFloat),
+}
+
 pub const FORCE_LINEAR_NONE_LEVEL: &NEStr = NONE_LEVEL;
 pub const FORCE_LINEAR_TIME_LEVEL: &NEStr = ne_str!("time_only");
 pub const FORCE_LINEAR_NON_INT_LEVEL: &NEStr = ne_str!("all_non_int");
@@ -2450,7 +2469,7 @@ impl HasStrategy for ReadFlatTEXTInnerConfig {
 impl<TMP, DP, TP, DTP, LMP> HasStrategy for ReadStdKeywordsConfig_<TMP, DP, TP, DTP, LMP> {
     fn with_scalpel(&mut self) {
         self.dedup_measurement_names = true.into();
-        self.add_missing_timestep = Some(PositiveFloat::one());
+        self.process_invalid_timestep = ProcessInvalidTimestep::Warn(PositiveFloat::one());
         self.force_linear_scale = ForceLinearScale::AllNonInt;
         self.trim_intra_value_whitespace = true.into();
         self.spillover_measurement_mode = SpilloverMeasurementMode::Guess;
@@ -2574,14 +2593,63 @@ mod python {
     use super::{
         BYTEORD_OVERRIDE_ENDIAN_LEVEL, BYTEORD_OVERRIDE_NONE_LEVEL, ByteordOverride,
         FIX_INT_WIDTH_NEVER_LEVEL, FIX_INT_WIDTH_NEXT_BYTE_LEVEL, IntWidthOverride,
-        OpticalOnlyKeys,
+        OpticalOnlyKeys, PROCESS_INVALID_TIMESTEP_ERROR_LEVEL,
+        PROCESS_INVALID_TIMESTEP_SILENT_LEVEL, PROCESS_INVALID_TIMESTEP_WARN_LEVEL,
+        ProcessInvalidTimestep,
     };
 
     use crate::byteord::ConfigByteOrd;
     use crate::python::ConfigError;
+    use crate::ranged_float::PositiveFloat;
 
     use nonempty::NEStr;
-    use pyo3::{IntoPyObjectExt as _, prelude::*};
+
+    use pyo3::IntoPyObjectExt as _;
+    use pyo3::prelude::*;
+
+    impl<'py> FromPyObject<'_, 'py> for ProcessInvalidTimestep {
+        type Error = PyErr;
+        fn extract(obj: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+            let err = || {
+                Err(ConfigError::new_err(format!(
+                    "must be '{PROCESS_INVALID_TIMESTEP_ERROR_LEVEL}' or a tuple \
+                     like '(<s>, <value>)' where <s> is either \
+                     '{PROCESS_INVALID_TIMESTEP_WARN_LEVEL}' or \
+                     '{PROCESS_INVALID_TIMESTEP_SILENT_LEVEL}' and <value> is a \
+                     float"
+                )))
+            };
+            if let Ok(s) = obj.extract::<&NEStr>()
+                && PROCESS_INVALID_TIMESTEP_ERROR_LEVEL == s
+            {
+                Ok(Self::Error)
+            } else if let Ok((s, f)) = obj.extract::<(&NEStr, PositiveFloat)>() {
+                if PROCESS_INVALID_TIMESTEP_WARN_LEVEL == s {
+                    Ok(Self::Warn(f))
+                } else if PROCESS_INVALID_TIMESTEP_SILENT_LEVEL == s {
+                    Ok(Self::Silent(f))
+                } else {
+                    err()
+                }
+            } else {
+                err()
+            }
+        }
+    }
+
+    impl<'py> IntoPyObject<'py> for ProcessInvalidTimestep {
+        type Target = PyAny;
+        type Output = Bound<'py, Self::Target>;
+        type Error = PyErr;
+
+        fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, PyErr> {
+            match self {
+                Self::Error => PROCESS_INVALID_TIMESTEP_ERROR_LEVEL.into_bound_py_any(py),
+                Self::Warn(f) => (PROCESS_INVALID_TIMESTEP_WARN_LEVEL, f).into_bound_py_any(py),
+                Self::Silent(f) => (PROCESS_INVALID_TIMESTEP_SILENT_LEVEL, f).into_bound_py_any(py),
+            }
+        }
+    }
 
     impl<'py> FromPyObject<'_, 'py> for OpticalOnlyKeys {
         type Error = PyErr;

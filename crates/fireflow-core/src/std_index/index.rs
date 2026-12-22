@@ -884,12 +884,12 @@ impl StdLookupTx<'_> {
         self.meas.len()
     }
 
-    pub(crate) fn max_gate(&self) -> usize {
-        self.gate
-            .iter()
-            .map(|(k, _)| k.index)
-            .max()
-            .map_or_default(|x| usize::from(x.0).saturating_add(1))
+    pub(crate) fn iter_gate_keys(&self) -> impl Iterator<Item = GateKey> {
+        self.gate.iter().map(|(k, _)| *k)
+    }
+
+    pub(crate) fn iter_csv_flag_keys(&self) -> impl Iterator<Item = CsvFlagKey> {
+        self.csv_flag.iter().map(|(k, _)| *k)
     }
 
     pub(crate) fn iter_region_keys(&self) -> impl Iterator<Item = RegionKey> {

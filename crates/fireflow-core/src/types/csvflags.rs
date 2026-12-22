@@ -7,13 +7,14 @@ use crate::text::lookup::{OptKeyError, OptValue as _};
 use fireflow_types::config::ReadDataKeywordsConfig;
 
 use derive_more::{Display, From};
+use itertools::Itertools as _;
 use thiserror::Error;
 
 #[cfg(feature = "serde")]
 use serde::Serialize;
 
 #[cfg(feature = "python")]
-use {fireflow_core_proc::AllIntoPyErr, itertools::Itertools as _};
+use fireflow_core_proc::AllIntoPyErr;
 
 /// Values of $CSVnFLAG and $CSMODE.
 #[derive(Clone, PartialEq, Default, Debug)]
@@ -49,12 +50,21 @@ impl CSVFlags {
         // 1994) which seems to say they are required. Either way, I'm still not
         // sure how these were ever supposed to be used. Good luck ;)
         let n = csmode.map_or_default(|x| x.0);
-        // TODO error W20
-        let flags = (0..n)
+        #[allow(
+            clippy::needless_collect,
+            reason = "false positive, next loop has mutable borrow"
+        )]
+        let flag_indices: Vec<_> = kws
+            .iter_csv_flag_keys()
+            .filter_map(|k| (usize::from(k.index) < n).then_some(k.index))
+            .sorted()
+            .collect();
+        let flags = flag_indices
+            .into_iter()
             .filter_map(|i| {
-                let (f, fe) = CSVFlag::remove_or_drop_meas_opt(kws, i.into(), conf);
+                let (f, fe) = CSVFlag::remove_or_drop_meas_opt(kws, i, conf);
                 es.extend(fe.map(LookupCSVFlagsError::from));
-                f.map(|x| (i, x))
+                f.map(|x| (i.into(), x))
             })
             .collect();
         let ret = Self {

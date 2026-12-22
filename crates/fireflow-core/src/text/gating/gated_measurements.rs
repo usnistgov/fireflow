@@ -81,23 +81,21 @@ impl GatedMeasurements {
         let (maybe_gate, ge) = Gate::remove_or_drop_root_opt(kws, conf.as_ref());
         let mut errors = vec![];
         if let Some(n) = maybe_gate {
-            // $GATE has the same problem as $PAR where a large value triggers a
-            // giant allocation which could create a black hole out of RAM
-            // (expensive these days). Avoid this by getting the minimum index
-            // required to actually look up $Gn* keywords. If $GATE is too big,
-            // this will clamp its value to the maximum index (n) in $Gn*
-            // keywords + 1 when iterating. If $GATE is smaller than this
-            // number, use $GATE (and the unparsed keywords will be flagged
-            // later as "hyper gate").
-            //
-            // Note that the value of $GATE is saved as-is when finalizing this
-            // struct.
-            let max_gate = kws.max_gate();
-            let gate_upper = n.0.min(max_gate);
-            let (gs, ds) = (0..gate_upper)
+            #[allow(
+                clippy::needless_collect,
+                reason = "false positive, next loop has mutable borrow"
+            )]
+            let gate_indices: Vec<_> = kws
+                .iter_gate_keys()
+                .filter_map(|k| (usize::from(k.index) < n.0).then_some(k.index))
+                .unique()
+                .sorted()
+                .collect();
+            let (gs, ds) = gate_indices
+                .into_iter()
                 .filter_map(|i| {
-                    GatedMeasurement::lookup(kws, &mut errors, i.into(), conf)
-                        .map(|diag| ((i.into(), diag.inner), diag.diagnostic))
+                    GatedMeasurement::lookup(kws, &mut errors, i, conf)
+                        .map(|diag| ((i, diag.inner), diag.diagnostic))
                 })
                 .unzip();
             let ret = Diagnosed::new(Self::new(n, gs), ds);

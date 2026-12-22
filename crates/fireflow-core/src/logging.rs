@@ -2228,17 +2228,17 @@ impl<V, WC, E, EC> Deferred<V, WC, E, EC> {
         }
     }
 
-    pub(crate) fn new_deferred_from_err_iter<I>(errors: I, default: V) -> Self
-    where
-        I: IntoIterator<Item = E>,
-        EC: Extend<E> + Default,
-        WC: Default,
-    {
-        match GenNonEmpty::collect(errors) {
-            None => Self::new_ok(default),
-            Some(e) => Fail(Failure::new_from_many(e, default)),
-        }
-    }
+    // pub(crate) fn new_deferred_from_err_iter<I>(errors: I, default: V) -> Self
+    // where
+    //     I: IntoIterator<Item = E>,
+    //     EC: Extend<E> + Default,
+    //     WC: Default,
+    // {
+    //     match GenNonEmpty::collect(errors) {
+    //         None => Self::new_ok(default),
+    //         Some(e) => Fail(Failure::new_from_many(e, default)),
+    //     }
+    // }
 
     pub(crate) fn new_deferred_if(is_ok: bool, value: V, error: E) -> Self
     where

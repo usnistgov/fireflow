@@ -3104,7 +3104,7 @@ pub trait VersionedRootMeta: Sized + Versioned {
 impl VersionedRootMeta for InnerRootMeta2_0 {
     fn gate(&self) -> Option<Gate> {
         let g: &GatedMeasurements = self.applied_gates.as_ref();
-        g.gate()
+        Some(g.gate())
     }
 
     fn meas_invalid_named_links_inner(
@@ -3195,7 +3195,7 @@ impl VersionedRootMeta for InnerRootMeta2_0 {
 impl VersionedRootMeta for InnerRootMeta3_0 {
     fn gate(&self) -> Option<Gate> {
         let g: &GatedMeasurements = self.applied_gates.as_ref();
-        g.gate()
+        Some(g.gate())
     }
 
     fn meas_invalid_named_links_inner(
@@ -3295,7 +3295,7 @@ impl VersionedRootMeta for InnerRootMeta3_0 {
 impl VersionedRootMeta for InnerRootMeta3_1 {
     fn gate(&self) -> Option<Gate> {
         let g: &GatedMeasurements = self.applied_gates.as_ref();
-        g.gate()
+        Some(g.gate())
     }
 
     fn meas_invalid_named_links_inner(

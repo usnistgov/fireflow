@@ -1,29 +1,32 @@
-pub mod scheme;
+mod gated_measurement;
+mod gated_measurements;
+mod scheme;
+
+pub use self::gated_measurement::{GatedMeasurement, LookupGatedMeasError};
+pub use self::gated_measurements::{GatedMeasurements, NewGatedMeasError};
+pub use self::scheme::{ConvertSchemeError, GatingScheme, LookupGatingSchemeError};
 
 use crate::config::EvaledReadStdKeywordsConfig;
 use crate::core::TrimmedKeywords;
 use crate::fixed_vec::OneOrTwo;
 use crate::logging::{
-    DeferredIter as _, DeferredSwitchableErrors, DeferredWarningsAndErrors, LogResult,
-    ResultExt as _, WarningsAndErrorsResult,
+    DeferredSwitchableErrors, DeferredWarningsAndErrors, ResultExt as _, WarningsAndErrorsResult,
 };
 use crate::std_index::index::StdLookupTx;
-use crate::text::gating::scheme::{ConvertSchemeError, GatingScheme, LookupGatingSchemeError};
 use crate::text::keyword_enum::{
-    AsStdKeywordPair as _, DollarKey, GateMeasKeyword, Keyword0FromValue as _,
-    Keyword1FromValue as _, OptRootKeyword, RefKeyword, RegionKeyword, SplitKeyword, SplitKeyword_,
+    AsStdKeywordPair as _, DollarKey, Keyword1FromValue as _, OptRootKeyword, RefKeyword,
+    RegionKeyword, RegionWindowSplitKeyword, SplitKeyword, SplitKeyword_,
 };
 use crate::text::keywords::{
-    Gate, GateDetectorType, GateDetectorVoltage, GateFilter, GateLongname, GatePercentEmitted,
-    GateRange, GateScale, GateShortname, Gating, Gating3_2, IndexPair, MeasOrGateIndex, Par,
-    PrefixedMeasIndex, RegionGateIndex, RegionWindow, RegionWindowInner, RegionWindowRef, ScaleFix,
-    UniGate, ValueToStdKey, Vertex,
+    Gate, Gating, Gating3_2, IndexPair, MeasOrGateIndex, Par, PrefixedMeasIndex, RegionGateIndex,
+    RegionWindow, RegionWindowInner, RegionWindowRef, ScaleFix, UniGate, ValueToStdKey, Vertex,
 };
 use crate::text::lookup::{Diagnosed, OptKeyError, OptStKeyError, OptValue};
 use crate::text::relational::{
     BrokenRegionLinkError, DependentKeyError, ExistingIndexedLinkError, HasLink, RemovedLink,
 };
 
+use derive_new::New;
 use fireflow_types::config::{AllowLoss, ProcessOptionalFailure, ReadDataKeywordsConfig};
 use fireflow_types::index::{GateIndex, MeasIndex, RegionIndex};
 use fireflow_types::keys::nonstd::DollarWrap;
@@ -35,16 +38,14 @@ use type_families::{
 };
 
 use derive_more::{AsRef, Display, From};
-use derive_new::New;
 use itertools::Itertools as _;
+use thiserror::Error;
+
 use std::collections::HashMap;
 use std::str::FromStr;
-use thiserror::Error;
 
 #[cfg(feature = "serde")]
 use serde::Serialize;
-
-use super::keyword_enum::RegionWindowSplitKeyword;
 
 #[cfg(feature = "python")]
 use {
@@ -63,7 +64,7 @@ pub type AppliedGates3_0 = AppliedGatesPre3_2<MeasOrGateIndex>;
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct AppliedGatesPre3_2<I> {
     #[as_ref(GatedMeasurements)]
-    #[as_ref([GatedMeasurement])]
+    #[as_ref([(GateIndex, GatedMeasurement)])]
     gated_measurements: GatedMeasurements,
     #[as_ref(Option<Gating<I>>)]
     #[as_ref(HashMap<RegionIndex, Region<I>>)]
@@ -85,14 +86,6 @@ impl<I> Default for AppliedGatesPre3_2<I> {
 #[as_ref(HashMap<RegionIndex, Region3_2>)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct AppliedGates3_2(pub GatingScheme<PrefixedMeasIndex>);
-
-/// A list of $Gn* keywords for indices 1-n.
-///
-/// $GATE is equal to length of this.
-#[derive(Clone, PartialEq, Default, From, AsRef)]
-#[as_ref([GatedMeasurement])]
-#[cfg_attr(feature = "serde", derive(Serialize))]
-pub struct GatedMeasurements(pub Vec<GatedMeasurement>);
 
 /// A uni/bivariate region corresponding to an $RnI/$RnW keyword pair
 #[derive(Clone, PartialEq)]
@@ -116,6 +109,134 @@ pub type Region3_2 = Region<PrefixedMeasIndex>;
 pub struct UnivariateRegion<I> {
     pub gate: UniGate,
     pub index: I,
+}
+
+/// Error when building new applied gates object with both scheme and gated measurements.
+///
+/// This only applies to 2.0/3.0/3.1
+#[derive(From, Display, Debug, Error, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
+pub enum NewAppliedGatesPre3_2Error {
+    Link(GateMeasurementLinkError),
+    GatedMeas(NewGatedMeasError),
+}
+
+/// Error when building new applied gates object with both scheme and gated measurements.
+///
+/// This only applies to 2.0/3.0/3.1
+#[derive(From, Display, Debug, Error, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
+pub enum NewAppliedGatesWithSchemeError<I> {
+    Link(GateMeasurementLinkError),
+    Scheme(DependentKeyError<Gating<I>>),
+}
+
+/// Error when converting gating keywords from 3.0/3.1 to 2.0
+#[derive(From, Display, Debug, Error, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
+pub enum AppliedGates3_0To2_0Error {
+    Scheme(ConvertSchemeError<GateIndex, MeasIndex>),
+    Link(GateMeasurementLinkError),
+}
+
+/// Error when converting gating keywords from 3.0/3.1 to 3.2
+pub type AppliedGates3_0To3_2Error = ConvertSchemeError<PrefixedMeasIndex, GateIndex>;
+
+/// Error when converting between region index types
+#[derive(From, Debug, PartialEq, Clone)]
+pub(crate) enum AnyIndexForRegionError<I> {
+    Univariate(UniIndexForRegionError<I>),
+    Bivariate(BiIndexForRegionError<I>),
+}
+
+/// Error when converting between region index types (bivariate)
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) enum BiIndexForRegionError<I> {
+    LeftBivariate(I),
+    RightBivariate(I),
+    Bivariate(I, I),
+}
+
+/// Error when converting between region index types (univariate)
+#[derive(Debug, Display, PartialEq, Clone)]
+pub struct UniIndexForRegionError<I>(pub(crate) I);
+
+impl<J1> BiIndexForRegionError<J1> {
+    fn try_from2<I, J0>(x0: I, x1: I) -> Result<(J0, J0), Self>
+    where
+        I: Copy,
+        J0: TryFrom<I, Error = UniIndexForRegionError<J1>>,
+    {
+        match (J0::try_from(x0), J0::try_from(x1)) {
+            (Ok(y0), Ok(y1)) => Ok((y0, y1)),
+            (Err(y0), Ok(_)) => Err(Self::LeftBivariate(y0.0)),
+            (Ok(_), Err(y1)) => Err(Self::RightBivariate(y1.0)),
+            (Err(y0), Err(y1)) => Err(Self::Bivariate(y0.0, y1.0)),
+        }
+    }
+}
+
+/// Error when parsing $GATING/$RnI/$RnW/$Gn*/$GATE keywords for 2.0-3.2
+pub type LookupAppliedGatesPre3_2Error<I> = LookupAppliedGatesError<I, LookupRegionIndexError<I>>;
+
+/// Error when parsing $GATING/$RnI/$RnW/$Gn*/$GATE keywords for 2.0
+pub type LookupAppliedGates2_0Error = LookupAppliedGatesPre3_2Error<GateIndex>;
+
+/// Error when parsing $GATING/$RnI/$RnW/$Gn*/$GATE keywords for 3.0 and 3.1
+pub type LookupAppliedGates3_0Error = LookupAppliedGatesPre3_2Error<MeasOrGateIndex>;
+
+/// Error when parsing $GATING/$RnI/$RnW keywords for 3.2
+pub type LookupAppliedGates3_2Error =
+    LookupGatingSchemeError<PrefixedMeasIndex, LookupRegionIndexError<PrefixedMeasIndex>>;
+
+/// Error when parsing $RnI keyword (generic)
+pub type LookupRegionIndexError<I> = OptStKeyError<RegionGateIndex<I>>;
+
+/// Error when parsing $GATING/$RnI/$RnW/$Gn*/$GATE keywords
+#[derive(Display, Debug, Error, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(AllIntoPyErr), bound(E: Into<Self>))]
+pub enum LookupAppliedGatesError<I, E> {
+    Scheme(LookupGatingSchemeError<I, E>),
+    GatedMeas(LookupGatedMeasurementsError),
+    Link(GateMeasurementLinkError),
+}
+
+/// Error when $RnI keywords reference nonexistent $Gn* keywords
+#[derive(Debug, Error, PartialEq, Clone)]
+#[error("$RnI keywords reference nonexistent $Gn* indices: {}", .0.iter().join(","))]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(feature = "python", pyerr(py::RelationalError))]
+pub struct GateMeasurementLinkError(NEVec<GateIndex>);
+
+/// Error when parsing $RnI/$RnW keywords
+#[derive(Display, Debug, Error, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
+#[cfg_attr(feature = "python", bound(E: Into<Self>))]
+pub enum LookupRegionError<I, E> {
+    Mismatch(IndexWindowMismatchError),
+    Region(E),
+    Window(OptStKeyError<RegionWindow<I>>),
+}
+
+/// Error when $RnI and $RnW keywords mismatch
+#[derive(Debug, Error, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(feature = "python", pyerr(py::RelationalError))]
+pub enum IndexWindowMismatchError {
+    #[error("values for $R{0}I and $R{0}W must both be univariate or bivariate")]
+    Both(RegionIndex),
+    #[error("$R{0}I not found when $R{0}W was given")]
+    NoIndex(RegionIndex),
+    #[error("$R{0}W not found when $R{0}I was given")]
+    NoWindow(RegionIndex),
+}
+
+/// Error when parsing $Gn* and $GATE keywords
+#[derive(From, Display, Debug, Error, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
+pub enum LookupGatedMeasurementsError {
+    Gate(OptKeyError<Gate>),
+    Meas(LookupGatedMeasError),
 }
 
 #[cfg(feature = "python")]
@@ -184,42 +305,9 @@ impl BivariateRegion<MeasOrGateIndex> {
     }
 }
 
-/// The values for $Gm* keywords (2.0-3.1)
-#[derive(Clone, Default, PartialEq, New)]
-#[cfg_attr(feature = "serde", derive(Serialize))]
-pub struct GatedMeasurement {
-    /// Value for $GmE
-    #[new(into)]
-    pub scale: Option<GateScale>,
-
-    /// Value for $GmF
-    pub filter: GateFilter,
-
-    /// Value for $GmN
-    #[new(into)]
-    pub shortname: Option<GateShortname>,
-
-    /// Value for $GmP
-    #[new(into)]
-    pub percent_emitted: Option<GatePercentEmitted>,
-
-    /// Value for $GmR
-    #[new(into)]
-    pub range: Option<GateRange>,
-
-    /// Value for $GmS
-    pub longname: GateLongname,
-
-    /// Value for $GmT
-    pub detector_type: GateDetectorType,
-
-    /// Value for $GmV
-    #[new(into)]
-    pub detector_voltage: Option<GateDetectorVoltage>,
-}
-
 type SplitAppliedGatesPre3_2<I> = (
-    Vec<GatedMeasurement>,
+    Gate,
+    Vec<(GateIndex, GatedMeasurement)>,
     HashMap<RegionIndex, Region<I>>,
     Option<Gating<I>>,
 );
@@ -332,27 +420,39 @@ impl<I> BivariateRegion<I> {
 
 impl<I> AppliedGatesPre3_2<I> {
     pub fn try_new(
-        gated_measurements: Vec<GatedMeasurement>,
+        gate: Gate,
+        meas: impl IntoIterator<Item = (GateIndex, GatedMeasurement)>,
+        scheme: GatingScheme<I>,
+    ) -> Result<Self, NewAppliedGatesPre3_2Error>
+    where
+        I: Copy,
+        GateIndex: TryFrom<I>,
+    {
+        let gated_measurements = GatedMeasurements::try_new(gate, meas)?;
+        Ok(Self::try_new_inner(gated_measurements, scheme)?)
+    }
+
+    fn try_new_inner(
+        gated_measurements: GatedMeasurements,
         scheme: GatingScheme<I>,
     ) -> Result<Self, GateMeasurementLinkError>
     where
         I: Copy,
         GateIndex: TryFrom<I>,
     {
-        let n = gated_measurements.len();
         if let Some(xs) = scheme
             .regions()
             .values()
             .flat_map(|r| r.indices())
             .copied()
             .flat_map(GateIndex::try_from)
-            .filter(|&i| usize::from(i) >= n)
+            .filter(|&i| usize::from(i) >= gated_measurements.gate().0)
             .try_into_nonempty_iter()
         {
             Err(GateMeasurementLinkError(xs.collect()))
         } else {
             Ok(Self {
-                gated_measurements: gated_measurements.into(),
+                gated_measurements,
                 scheme,
             })
         }
@@ -373,8 +473,9 @@ impl<I> AppliedGatesPre3_2<I> {
 
     #[must_use]
     pub fn split(self) -> SplitAppliedGatesPre3_2<I> {
-        let (r, g) = self.scheme.split();
-        (self.gated_measurements.0, r, g)
+        let (gate, meas) = self.gated_measurements.split();
+        let (regions, gating) = self.scheme.split();
+        (gate, meas, regions, gating)
     }
 
     pub(crate) fn lookup<C>(
@@ -401,7 +502,7 @@ impl<I> AppliedGatesPre3_2<I> {
         ag.zip_f2_once(gm)
             .and_then_deferred_switchable_result3(flag, |(scheme, gated_ms)| {
                 let diag = AppliedGatesDiagnostics::new(scheme.diagnostic, gated_ms.diagnostic);
-                Self::try_new(gated_ms.inner.0, scheme.inner)
+                Self::try_new_inner(gated_ms.inner, scheme.inner)
                     .map_err(LookupAppliedGatesError::Link)
                     .map(|x| Diagnosed::new(x, diag))
             })
@@ -420,17 +521,8 @@ impl<I> AppliedGatesPre3_2<I> {
             From<SplitKeyword<RegionGateIndex<I>>> + From<RegionWindowSplitKeyword<'a, I>>,
         OptRootKeyword<'a>: From<RefKeyword<'a, Gating<I>>>,
     {
-        let gate = self
-            .gated_measurements
-            .gate()
-            .map(OptRootKeyword::from_value);
         self.gated_measurements
-            .0
-            .iter()
-            .enumerate()
-            .flat_map(|(i, m)| m.opt_keywords(i.into()))
-            .map(OptRootKeyword::GateMeas)
-            .chain(gate)
+            .opt_keywords()
             .chain(self.scheme.opt_keywords())
     }
 }
@@ -482,7 +574,7 @@ impl AppliedGates3_0 {
             .convert_indices(flag)
             .map_switchable_errors(AppliedGates3_0To2_0Error::from)
             .and_then_switchable(|scheme| {
-                AppliedGates2_0::try_new(self.gated_measurements.0, scheme)
+                AppliedGates2_0::try_new_inner(self.gated_measurements, scheme)
                     .map_err(AppliedGates3_0To2_0Error::from)
                     .into_nowarn()
                     .set_err_value(AppliedGates2_0::default())
@@ -569,68 +661,6 @@ impl AppliedGates3_2 {
 
     pub(crate) fn opt_keywords(&self) -> impl Iterator<Item = OptRootKeyword<'_>> {
         self.0.opt_keywords()
-    }
-}
-
-impl GatedMeasurement {
-    fn lookup<C>(
-        kws: &mut StdLookupTx,
-        i: GateIndex,
-        conf: &C,
-    ) -> DeferredWarningsAndErrors<
-        Diagnosed<Self, ScaleFix>,
-        LookupGatedMeasError,
-        LookupGatedMeasError,
-    >
-    where
-        C: AsRef<ReadDataKeywordsConfig> + AsRef<EvaledReadStdKeywordsConfig>,
-    {
-        let (scale, se) = GateScale::remove_or_drop_meas_opt_with(kws, i, (), conf);
-        let filter = GateFilter::remove_meas_opt_nofail(kws, i);
-        let (sname, ne) = GateShortname::remove_or_drop_meas_opt(kws, i, conf.as_ref());
-        let (pemit, pe) = GatePercentEmitted::remove_or_drop_meas_opt(kws, i, conf.as_ref());
-        let (rng, re) = GateRange::remove_or_drop_meas_opt(kws, i, conf.as_ref());
-        let lname = GateLongname::remove_meas_opt_nofail(kws, i);
-        let dtype = GateDetectorType::remove_meas_opt_nofail(kws, i);
-        let (dvolt, de) = GateDetectorVoltage::remove_or_drop_meas_opt(kws, i, conf.as_ref());
-        let es = [
-            se.map(LookupGatedMeasError::from),
-            pe.map(LookupGatedMeasError::from),
-            ne.map(LookupGatedMeasError::from),
-            re.map(LookupGatedMeasError::from),
-            de.map(LookupGatedMeasError::from),
-        ]
-        .into_iter()
-        .flatten();
-        let ret = Self::new(scale.inner, filter, sname, pemit, rng, lname, dtype, dvolt);
-        let diag = Diagnosed::new(ret, scale.diagnostic);
-        LogResult::new_deferred_from_err_iter(es, diag)
-    }
-
-    fn opt_keywords(&self, i: GateIndex) -> impl IntoIterator<Item = GateMeasKeyword<'_>> {
-        let x0 = GateMeasKeyword::from_str(&self.filter, i);
-        let x1 = GateMeasKeyword::from_str(&self.longname, i);
-        let x2 = GateMeasKeyword::from_str(&self.detector_type, i);
-        let x3 = self.scale.map(|v| GateMeasKeyword::from_value(v, i));
-        let x4 = self
-            .shortname
-            .as_ref()
-            .map(|v| GateMeasKeyword::from_ref(v, i));
-        let x5 = self
-            .percent_emitted
-            .map(|v| GateMeasKeyword::from_value(v, i));
-        let x6 = self.range.as_ref().map(|v| GateMeasKeyword::from_ref(v, i));
-        let x7 = self
-            .detector_voltage
-            .map(|v| GateMeasKeyword::from_value(v, i));
-        [x0, x1, x2, x3, x4, x5, x6, x7].into_iter().flatten()
-    }
-
-    fn set_failure_flag(self, i: GateIndex, kws: &mut StdLookupTx, flag: ProcessOptionalFailure) {
-        for x in self.opt_keywords(i) {
-            let k = x.as_std_key();
-            kws.set_failure_flag(&DollarWrap(k), flag);
-        }
     }
 }
 
@@ -860,72 +890,6 @@ impl TryFrom<MeasOrGateIndex> for GateIndex {
     }
 }
 
-impl GatedMeasurements {
-    pub(crate) fn gate(&self) -> Option<Gate> {
-        if self.0.is_empty() {
-            None
-        } else {
-            Some(Gate(self.0.len()))
-        }
-    }
-
-    fn set_failure_flag(self, kws: &mut StdLookupTx, flag: ProcessOptionalFailure) {
-        if let Some(k) = self.gate().map(|v| v.std0_()) {
-            kws.set_failure_flag(&k, flag);
-        }
-        for (i, g) in self.0.into_iter().enumerate() {
-            g.set_failure_flag(i.into(), kws, flag);
-        }
-    }
-
-    fn lookup<C>(
-        kws: &mut StdLookupTx,
-        conf: &C,
-    ) -> DeferredWarningsAndErrors<
-        Diagnosed<Self, Vec<ScaleFix>>,
-        LookupGatedMeasurementsError,
-        LookupGatedMeasurementsError,
-    >
-    where
-        C: AsRef<ReadDataKeywordsConfig> + AsRef<EvaledReadStdKeywordsConfig>,
-    {
-        let rconf: &ReadDataKeywordsConfig = conf.as_ref();
-        let flag = rconf.process_optional_failure;
-        // $GATE has the same problem as $PAR where a large value triggers a
-        // giant allocation which could create a black hole out of RAM
-        // (expensive these days). Avoid this by getting the minimum index
-        // required to actually look up $Gn* keywords. If $GATE is too big, this
-        // will clamp its value to the maximum index (n) in $Gn* keywords + 1.
-        // If $GATE is smaller than this number, use $GATE (and the unparsed
-        // keywords will be flagged later as "hyper gate").
-        let max_gate = kws.max_gate();
-        let (maybe_gate, ge) = Gate::remove_or_drop_root_opt(kws, conf.as_ref());
-        // TODO error W4
-        if let Some(n) = maybe_gate.map(|n| n.min(Gate(max_gate))) {
-            (0..n.0)
-                .map(|i| {
-                    GatedMeasurement::lookup(kws, i.into(), conf)
-                        .map_commutative_warnings(LookupGatedMeasurementsError::Meas)
-                        .map_errors(LookupGatedMeasurementsError::Meas)
-                })
-                .sequence_def()
-                .map_deferred_value(|xs| {
-                    let (gs, ds) = xs.into_iter().map(|x| (x.inner, x.diagnostic)).unzip();
-                    Diagnosed::new(Self(gs), ds)
-                })
-                .extend_warnings_or_errors3(
-                    ge,
-                    |v| v,
-                    LookupGatedMeasurementsError::Gate,
-                    LookupGatedMeasurementsError::Gate,
-                    flag,
-                )
-        } else {
-            LogResult::new_ok_default()
-        }
-    }
-}
-
 impl From<AppliedGates2_0> for AppliedGates3_0 {
     fn from(value: AppliedGates2_0) -> Self {
         Self {
@@ -938,137 +902,8 @@ impl From<AppliedGates2_0> for AppliedGates3_0 {
 impl From<AppliedGates3_2> for AppliedGates3_0 {
     fn from(value: AppliedGates3_2) -> Self {
         Self {
-            gated_measurements: vec![].into(),
             scheme: value.0.fmap_into(),
+            ..Default::default()
         }
     }
-}
-
-/// Error when building new applied gates object with both scheme and gated measurements.
-///
-/// This only applies to 2.0/3.0/3.1
-#[derive(From, Display, Debug, Error, PartialEq, Clone)]
-#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
-pub enum NewAppliedGatesWithSchemeError<I> {
-    Link(GateMeasurementLinkError),
-    Scheme(DependentKeyError<Gating<I>>),
-}
-
-/// Error when converting gating keywords from 3.0/3.1 to 2.0
-#[derive(From, Display, Debug, Error, PartialEq, Clone)]
-#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
-pub enum AppliedGates3_0To2_0Error {
-    Scheme(ConvertSchemeError<GateIndex, MeasIndex>),
-    Link(GateMeasurementLinkError),
-}
-
-/// Error when converting gating keywords from 3.0/3.1 to 3.2
-pub type AppliedGates3_0To3_2Error = ConvertSchemeError<PrefixedMeasIndex, GateIndex>;
-
-/// Error when converting between region index types
-#[derive(From, Debug, PartialEq, Clone)]
-pub(crate) enum AnyIndexForRegionError<I> {
-    Univariate(UniIndexForRegionError<I>),
-    Bivariate(BiIndexForRegionError<I>),
-}
-
-/// Error when converting between region index types (bivariate)
-#[derive(Debug, PartialEq, Clone)]
-pub(crate) enum BiIndexForRegionError<I> {
-    LeftBivariate(I),
-    RightBivariate(I),
-    Bivariate(I, I),
-}
-
-/// Error when converting between region index types (univariate)
-#[derive(Debug, Display, PartialEq, Clone)]
-pub struct UniIndexForRegionError<I>(pub(crate) I);
-
-impl<J1> BiIndexForRegionError<J1> {
-    fn try_from2<I, J0>(x0: I, x1: I) -> Result<(J0, J0), Self>
-    where
-        I: Copy,
-        J0: TryFrom<I, Error = UniIndexForRegionError<J1>>,
-    {
-        match (J0::try_from(x0), J0::try_from(x1)) {
-            (Ok(y0), Ok(y1)) => Ok((y0, y1)),
-            (Err(y0), Ok(_)) => Err(Self::LeftBivariate(y0.0)),
-            (Ok(_), Err(y1)) => Err(Self::RightBivariate(y1.0)),
-            (Err(y0), Err(y1)) => Err(Self::Bivariate(y0.0, y1.0)),
-        }
-    }
-}
-
-/// Error when parsing $GATING/$RnI/$RnW/$Gn*/$GATE keywords for 2.0-3.2
-pub type LookupAppliedGatesPre3_2Error<I> = LookupAppliedGatesError<I, LookupRegionIndexError<I>>;
-
-/// Error when parsing $GATING/$RnI/$RnW/$Gn*/$GATE keywords for 2.0
-pub type LookupAppliedGates2_0Error = LookupAppliedGatesPre3_2Error<GateIndex>;
-
-/// Error when parsing $GATING/$RnI/$RnW/$Gn*/$GATE keywords for 3.0 and 3.1
-pub type LookupAppliedGates3_0Error = LookupAppliedGatesPre3_2Error<MeasOrGateIndex>;
-
-/// Error when parsing $GATING/$RnI/$RnW keywords for 3.2
-pub type LookupAppliedGates3_2Error =
-    LookupGatingSchemeError<PrefixedMeasIndex, LookupRegionIndexError<PrefixedMeasIndex>>;
-
-/// Error when parsing $RnI keyword (generic)
-pub type LookupRegionIndexError<I> = OptStKeyError<RegionGateIndex<I>>;
-
-/// Error when parsing $GATING/$RnI/$RnW/$Gn*/$GATE keywords
-#[derive(Display, Debug, Error, PartialEq, Clone)]
-#[cfg_attr(feature = "python", derive(AllIntoPyErr), bound(E: Into<Self>))]
-pub enum LookupAppliedGatesError<I, E> {
-    Scheme(LookupGatingSchemeError<I, E>),
-    GatedMeas(LookupGatedMeasurementsError),
-    Link(GateMeasurementLinkError),
-}
-
-/// Error when $RnI keywords reference nonexistent $Gn* keywords
-#[derive(Debug, Error, PartialEq, Clone)]
-#[error("$RnI keywords reference nonexistent $Gn* indices: {}", .0.iter().join(","))]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
-#[cfg_attr(feature = "python", pyerr(py::RelationalError))]
-pub struct GateMeasurementLinkError(NEVec<GateIndex>);
-
-/// Error when parsing $RnI/$RnW keywords
-#[derive(Display, Debug, Error, PartialEq, Clone)]
-#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
-#[cfg_attr(feature = "python", bound(E: Into<Self>))]
-pub enum LookupRegionError<I, E> {
-    Mismatch(IndexWindowMismatchError),
-    Region(E),
-    Window(OptStKeyError<RegionWindow<I>>),
-}
-
-/// Error when $RnI and $RnW keywords mismatch
-#[derive(Debug, Error, PartialEq, Clone)]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
-#[cfg_attr(feature = "python", pyerr(py::RelationalError))]
-pub enum IndexWindowMismatchError {
-    #[error("values for $R{0}I and $R{0}W must both be univariate or bivariate")]
-    Both(RegionIndex),
-    #[error("$R{0}I not found when $R{0}W was given")]
-    NoIndex(RegionIndex),
-    #[error("$R{0}W not found when $R{0}I was given")]
-    NoWindow(RegionIndex),
-}
-
-/// Error when parsing $Gn* and $GATE keywords
-#[derive(From, Display, Debug, Error, PartialEq, Clone)]
-#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
-pub enum LookupGatedMeasurementsError {
-    Gate(OptKeyError<Gate>),
-    Meas(LookupGatedMeasError),
-}
-
-/// Error when parsing $Gn* keywords
-#[derive(From, Display, Debug, Error, PartialEq, Clone)]
-#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
-pub enum LookupGatedMeasError {
-    Scale(OptStKeyError<GateScale>),
-    Shortname(OptKeyError<GateShortname>),
-    PercentEmitted(OptKeyError<GatePercentEmitted>),
-    Range(OptKeyError<GateRange>),
-    DetectorVoltage(OptKeyError<GateDetectorVoltage>),
 }

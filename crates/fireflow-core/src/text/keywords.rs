@@ -3525,6 +3525,16 @@ kw_opt_meas!(PeakCount, Pkn, Option<Self>);
 // 2.0-3.1 gating parameters
 kw_opt_root_int!(Gate, usize, Gate);
 
+#[allow(
+    clippy::derivable_impls,
+    reason = "The above macro is used on types that don't all have a Default inner type"
+)]
+impl Default for Gate {
+    fn default() -> Self {
+        Self(0)
+    }
+}
+
 kw_opt_gate_other!(GateScale, E);
 kw_opt_gate_string!(GateFilter, F);
 kw_opt_gate_other!(GatePercentEmitted, P);

@@ -6219,31 +6219,28 @@ pub fn impl_gated_meas(input: TokenStream) -> TokenStream {
     let path: Path = syn::parse(input).unwrap();
     let name = path.segments.last().unwrap().ident.clone();
 
-    let exc = PyreflowError::InvalidKeywordValue.fmt_ref();
+    let rel_exc = PyreflowError::Relational.fmt_ref();
+    let kw_exc = PyreflowError::InvalidKeywordValue.fmt_ref();
 
-    let scale = DocArg::new_opt_ivar_rw(
+    let scale = DocArg::new_opt_ivar_ro(
         "scale",
         PyUnion::new_gate_scale(),
         format!(
             "The {gme} keyword. {UNIT} means linear scaling and 2-tuple \
-             specifies decades and offset for log scaling. Raise {exc} if \
+             specifies decades and offset for log scaling. Raise {kw_exc} if \
              scale is logarithmic and both floats are not positive.",
             gme = fcs_kw("$GmE")
         ),
-        false,
-        |n, _| quote!(self.0.#n.as_ref().cloned()),
-        |n, _| quote!(self.0.#n = #n.into()),
+        |n, _| quote!(self.0.#n()),
     );
 
     let make_arg_str = |kw_name: &str, kw_sym: &str, t: &str| {
         let kw_path = keyword_path(t);
-        DocArg::new_ivar_rw(
+        DocArg::new_ivar_ro(
             kw_name,
             PyStr::default().rstype(kw_path),
             format!("The {} keyword.", fcs_kw(format!("$Gm{kw_sym}"))),
-            false,
-            |n, _| quote!(self.0.#n.clone()),
-            |n, _| quote!(self.0.#n = #n),
+            |n, _| quote!(self.0.#n().clone()),
         )
         .def_auto()
     };
@@ -6253,26 +6250,22 @@ pub fn impl_gated_meas(input: TokenStream) -> TokenStream {
     let detector_type = make_arg_str("detector_type", "T", "GateDetectorType");
 
     let make_arg_opt = |kw_name: &str, kw_sym: &str, pytype: PyType| {
-        DocArg::new_opt_ivar_rw(
+        DocArg::new_opt_ivar_ro(
             kw_name,
             pytype,
             format!("The {} keyword.", fcs_kw(format!("$Gm{kw_sym}"))),
-            false,
-            |n, _| quote!(self.0.#n.as_ref().cloned()),
-            |n, _| quote!(self.0.#n = #n),
+            |n, _| quote!(self.0.#n().cloned()),
         )
     };
 
     let make_arg_float = |kw_name: &str, kw_sym: &str, t: &str| {
         let kw_path = keyword_path(t);
         let pytype = PyFloat::new_non_negative_float().rstype(kw_path);
-        DocArg::new_opt_ivar_rw(
+        DocArg::new_opt_ivar_ro(
             kw_name,
             pytype,
             format!("The {} keyword.", fcs_kw(format!("$Gm{kw_sym}"))),
-            false,
-            |n, _| quote!(self.0.#n.as_ref().cloned()),
-            |n, _| quote!(self.0.#n = #n),
+            |n, _| quote!(self.0.#n()),
         )
     };
 
@@ -6286,7 +6279,9 @@ pub fn impl_gated_meas(input: TokenStream) -> TokenStream {
     let range = make_arg_opt("range", "R", range_pytype.into());
 
     let summary = format!("The {GM_ANY} keywords for one gated measurement.");
+    let p0 = format!("Raise {rel_exc} if all inputs are non-empty.");
     let doc = DocString::new_class(summary)
+        .para(p0)
         .arg(scale)
         .arg(filter)
         .arg(shortname)
@@ -6300,8 +6295,8 @@ pub fn impl_gated_meas(input: TokenStream) -> TokenStream {
 
     let new = |fun_args| {
         quote! {
-            fn new(#fun_args) -> Self {
-                #path::new(#inner_args).into()
+            fn new(#fun_args) -> PyResult<Self> {
+                Ok(#path::try_new(#inner_args)?.into())
             }
         }
     };
@@ -9636,7 +9631,7 @@ impl DocArgRWIvar {
         let path: Path = parse_quote!(fireflow_core::types::csvflags::CSVFlags);
         let pt = PyAlias::new_py("CsvFlags")
             .rstype(path.clone())
-            .set_default(PyList::new_dummy());
+            .set_default(PyTuple::new1(RsInt::Usize).add(PyList::new_dummy()));
         Self::new_ivar_rw(
             "csvflags",
             pt,
@@ -9682,11 +9677,13 @@ impl DocArgRWIvar {
         let rstype_inner = format_ident!("AppliedGates{vsu}");
         let full_rstype: Path = parse_quote!(fireflow_core::text::gating::#rstype_inner);
         let rstype = format_ident!("Py{rstype_inner}");
-        let gm_pytype = (collapsed_version < Version::FCS3_2).then(|| PyList::new_dummy().into());
+        let gm_pytype = (collapsed_version < Version::FCS3_2)
+            .then(|| [PyType::from(RsInt::Usize), PyList::new_dummy().into()]);
         let reg_pytype = PyDict::new_dummy().into();
         let gtype = PyType::from(PyOpt::new_dummy());
         let inner = gm_pytype
             .into_iter()
+            .flatten()
             .chain([reg_pytype, gtype])
             .collect::<PyTuple>();
 
@@ -9792,12 +9789,22 @@ impl DocArgRWIvar {
 
 impl DocArgROIvar {
     fn new_ivar_ro(
-        argname: impl fmt::Display + Clone,
+        argname: impl fmt::Display,
         pytype: impl Into<PyType>,
         desc: impl fmt::Display,
         f: impl FnOnce(&Ident, &PyType) -> TokenStream2,
     ) -> Self {
         DocArgParam::new_param(argname, pytype, desc).into_ro(f)
+    }
+
+    fn new_opt_ivar_ro(
+        argname: impl fmt::Display,
+        pytype: impl Into<PyType>,
+        desc: impl fmt::Display,
+        f: impl FnOnce(&Ident, &PyType) -> TokenStream2,
+    ) -> Self {
+        let pt = PyOpt::new1(pytype.into());
+        Self::new_ivar_ro(argname, pt, desc, f).def_auto()
     }
 
     fn new_version_ivar() -> Self {

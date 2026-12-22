@@ -66,6 +66,7 @@ use fireflow_core::segment;
 use fireflow_core::text::byteord::{ArrayByteOrd, Endian};
 use fireflow_core::text::gating::{self, Region};
 use fireflow_core::text::keywords as kws;
+use fireflow_core::text::keywords::Gate;
 use fireflow_core::text::named_vec::Element;
 use fireflow_core::types::{
     data::{AnyPrimitiveSeries, PrimitiveDataFrame, PrimitiveSeries},
@@ -449,13 +450,14 @@ struct PyAppliedGates3_2(gating::AppliedGates3_2);
 impl<'py> FromPyObject<'_, 'py> for PyAppliedGates2_0 {
     type Error = PyErr;
     fn extract(obj: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
-        let (gated_measurements, regions, gating): (
+        let (gate, gated_measurements, regions, gating): (
+            Gate,
             PyGatedMeasurements,
             PyRegionMapping<PyRegion2_0>,
             Option<kws::Gating2_0>,
         ) = obj.extract()?;
-        let scheme = gating::scheme::GatingScheme::try_new(gating, regions.into())?;
-        Ok(gating::AppliedGates2_0::try_new(gated_measurements.into(), scheme)?.into())
+        let scheme = gating::GatingScheme::try_new(gating, regions.into())?;
+        Ok(gating::AppliedGates2_0::try_new(gate, Vec::from(gated_measurements), scheme)?.into())
     }
 }
 
@@ -465,26 +467,24 @@ impl<'py> IntoPyObject<'py> for PyAppliedGates2_0 {
     type Error = PyErr;
 
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
-        let (gms, rs, g) = self.0.split();
-        (
-            PyGatedMeasurements::from(gms),
-            PyRegionMapping::<PyRegion2_0>::from(rs),
-            g,
-        )
-            .into_pyobject(py)
+        let (gate, meas, regions, gating) = self.0.split();
+        let pymeas = PyGatedMeasurements::from(meas);
+        let pyregion = PyRegionMapping::<PyRegion2_0>::from(regions);
+        (gate, pymeas, pyregion, gating).into_pyobject(py)
     }
 }
 
 impl<'py> FromPyObject<'_, 'py> for PyAppliedGates3_0 {
     type Error = PyErr;
     fn extract(obj: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
-        let (gated_measurements, regions, gating): (
+        let (gate, gated_measurements, regions, gating): (
+            Gate,
             PyGatedMeasurements,
             PyRegionMapping<PyRegion3_0>,
             Option<kws::Gating3_0>,
         ) = obj.extract()?;
-        let scheme = gating::scheme::GatingScheme::try_new(gating, regions.into())?;
-        Ok(gating::AppliedGates3_0::try_new(Vec::from(gated_measurements), scheme)?.into())
+        let scheme = gating::GatingScheme::try_new(gating, regions.into())?;
+        Ok(gating::AppliedGates3_0::try_new(gate, Vec::from(gated_measurements), scheme)?.into())
     }
 }
 
@@ -494,13 +494,10 @@ impl<'py> IntoPyObject<'py> for PyAppliedGates3_0 {
     type Error = PyErr;
 
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
-        let (gms, rs, g) = self.0.split();
-        (
-            PyGatedMeasurements::from(gms),
-            PyRegionMapping::<PyRegion3_0>::from(rs),
-            g,
-        )
-            .into_pyobject(py)
+        let (gate, meas, regions, gating) = self.0.split();
+        let pymeas = PyGatedMeasurements::from(meas);
+        let pyregions = PyRegionMapping::<PyRegion3_0>::from(regions);
+        (gate, pymeas, pyregions, gating).into_pyobject(py)
     }
 }
 
@@ -644,17 +641,17 @@ where
 fpp::impl_gated_meas!(gating::GatedMeasurement);
 
 #[derive(FromPyObject, IntoPyObject)]
-struct PyGatedMeasurements(Vec<PyGatedMeasurement>);
+struct PyGatedMeasurements(Vec<(GateIndex, PyGatedMeasurement)>);
 
-impl From<PyGatedMeasurements> for Vec<gating::GatedMeasurement> {
+impl From<PyGatedMeasurements> for Vec<(GateIndex, gating::GatedMeasurement)> {
     fn from(value: PyGatedMeasurements) -> Self {
-        value.0.into_iter().map(|x| x.0).collect()
+        value.0.into_iter().map(|(i, g)| (i, g.into())).collect()
     }
 }
 
-impl From<Vec<gating::GatedMeasurement>> for PyGatedMeasurements {
-    fn from(value: Vec<gating::GatedMeasurement>) -> Self {
-        Self(value.into_iter().map(Into::into).collect())
+impl From<Vec<(GateIndex, gating::GatedMeasurement)>> for PyGatedMeasurements {
+    fn from(value: Vec<(GateIndex, gating::GatedMeasurement)>) -> Self {
+        Self(value.into_iter().map(|(i, g)| (i, g.into())).collect())
     }
 }
 

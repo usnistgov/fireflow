@@ -202,7 +202,7 @@ class CoreTEXT2_0:
         src: str = "",
         sys: str = "",
         tr: pft.Trigger | None = None,
-        applied_gates: pft.AppliedGates2_0 = ([], {}, None),
+        applied_gates: pft.AppliedGates2_0 = (0, [], {}, None),
         pseudo_nonstandard_keywords: pft.PseudoNonStdKeywords = {},
         nonstandard_keywords: pft.NonStdKeywords = {},
     ) -> Self: ...
@@ -429,7 +429,7 @@ class CoreTEXT3_0:
         unicode: pft.Unicode | None = None,
         csvbits: int = 0,
         cstot: int = 0,
-        csvflags: pft.CsvFlags = [],
+        csvflags: pft.CsvFlags = (0, []),
         abrt: int | None = None,
         com: str = "",
         cells: str = "",
@@ -443,7 +443,7 @@ class CoreTEXT3_0:
         src: str = "",
         sys: str = "",
         tr: pft.Trigger | None = None,
-        applied_gates: pft.AppliedGates3_0 = ([], {}, None),
+        applied_gates: pft.AppliedGates3_0 = (0, [], {}, None),
         pseudo_nonstandard_keywords: pft.PseudoNonStdKeywords = {},
         nonstandard_keywords: pft.NonStdKeywords = {},
     ) -> Self: ...
@@ -698,7 +698,7 @@ class CoreTEXT3_1:
         vol: float | None = None,
         csvbits: int = 0,
         cstot: int = 0,
-        csvflags: pft.CsvFlags = [],
+        csvflags: pft.CsvFlags = (0, []),
         abrt: int | None = None,
         com: str = "",
         cells: str = "",
@@ -712,7 +712,7 @@ class CoreTEXT3_1:
         src: str = "",
         sys: str = "",
         tr: pft.Trigger | None = None,
-        applied_gates: pft.AppliedGates3_0 = ([], {}, None),
+        applied_gates: pft.AppliedGates3_0 = (0, [], {}, None),
         pseudo_nonstandard_keywords: pft.PseudoNonStdKeywords = {},
         nonstandard_keywords: pft.NonStdKeywords = {},
     ) -> Self: ...
@@ -1400,7 +1400,7 @@ class CoreDataset2_0:
         src: str = "",
         sys: str = "",
         tr: pft.Trigger | None = None,
-        applied_gates: pft.AppliedGates2_0 = ([], {}, None),
+        applied_gates: pft.AppliedGates2_0 = (0, [], {}, None),
         pseudo_nonstandard_keywords: pft.PseudoNonStdKeywords = {},
         nonstandard_keywords: pft.NonStdKeywords = {},
         analysis: pft.AnalysisBytes = "",
@@ -1676,7 +1676,7 @@ class CoreDataset3_0:
         unicode: pft.Unicode | None = None,
         csvbits: int = 0,
         cstot: int = 0,
-        csvflags: pft.CsvFlags = [],
+        csvflags: pft.CsvFlags = (0, []),
         abrt: int | None = None,
         com: str = "",
         cells: str = "",
@@ -1690,7 +1690,7 @@ class CoreDataset3_0:
         src: str = "",
         sys: str = "",
         tr: pft.Trigger | None = None,
-        applied_gates: pft.AppliedGates3_0 = ([], {}, None),
+        applied_gates: pft.AppliedGates3_0 = (0, [], {}, None),
         pseudo_nonstandard_keywords: pft.PseudoNonStdKeywords = {},
         nonstandard_keywords: pft.NonStdKeywords = {},
         analysis: pft.AnalysisBytes = "",
@@ -2000,7 +2000,7 @@ class CoreDataset3_1:
         vol: float | None = None,
         csvbits: int = 0,
         cstot: int = 0,
-        csvflags: pft.CsvFlags = [],
+        csvflags: pft.CsvFlags = (0, []),
         abrt: int | None = None,
         com: str = "",
         cells: str = "",
@@ -2014,7 +2014,7 @@ class CoreDataset3_1:
         src: str = "",
         sys: str = "",
         tr: pft.Trigger | None = None,
-        applied_gates: pft.AppliedGates3_0 = ([], {}, None),
+        applied_gates: pft.AppliedGates3_0 = (0, [], {}, None),
         pseudo_nonstandard_keywords: pft.PseudoNonStdKeywords = {},
         nonstandard_keywords: pft.NonStdKeywords = {},
         analysis: pft.AnalysisBytes = "",
@@ -2806,14 +2806,22 @@ class GatedMeasurement:
         detector_voltage: float | None = None,
     ) -> Self: ...
     def __deepcopy__(self, memo: Any) -> Self: ...
-    scale: tuple[()] | tuple[float, float] | None
-    filter: str
-    shortname: pft.Shortname | None
-    percent_emitted: float | None
-    range: float | None
-    longname: str
-    detector_type: str
-    detector_voltage: float | None
+    @property
+    def scale(self) -> tuple[()] | tuple[float, float] | None: ...
+    @property
+    def filter(self) -> str: ...
+    @property
+    def shortname(self) -> pft.Shortname | None: ...
+    @property
+    def percent_emitted(self) -> float | None: ...
+    @property
+    def range(self) -> float | None: ...
+    @property
+    def longname(self) -> str: ...
+    @property
+    def detector_type(self) -> str: ...
+    @property
+    def detector_voltage(self) -> float | None: ...
 
 @final
 class StdDatasetOutput:

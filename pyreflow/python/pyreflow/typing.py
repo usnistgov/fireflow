@@ -525,11 +525,14 @@ comma-separated list.
 
 """
 
-type CsvFlags = list[int | None]
+type CSMode = int
+"""The value of *$CSMODE*."""
+
+type CsvFlags = tuple[CSMode, list[tuple[int, int]]]
 """Combined values for *$CSVnFLAG* and *$CSMODE*.
 
-Each element in the list corresponds to $CSVnFLAG and the length of the
-list corresponds to $CSMODE.
+Each element in the list corresponds to the 'n' and value of $CSVnFLAG
+respectively.
 
 """
 
@@ -718,14 +721,28 @@ multiple data types.
 
 """
 
+type Gate = int
+"""The value of *$GATE*."""
+
+type GatedMeasurements = list[tuple[int, pf.GatedMeasurement]]
+"""The value of all *$Gn\\** keywords.
+
+The two elements in the tuple correspond to the 'n' and values in the *$Gn\\**
+keywords.
+
+"""
+
 type AppliedGates2_0 = tuple[
-    list[pf.GatedMeasurement],
+    Gate,
+    GatedMeasurements,
     dict[int, pf.UnivariateRegion2_0 | pf.BivariateRegion2_0],
     str | None,
 ]
 """Value for *$Gm\\*/$Rn\\*/$GATING/$GATE* keywords.
 
-The first element corresponds to the *$Gm\\** keywords, where ``m`` is
+The first element corresponds to *$GATE*.
+
+The second element corresponds to the *$Gm\\** keywords, where ``m`` is
 given by position in the list.
 
 The second element corresponds to the *$RnI* and *$RnW* keywords and is
@@ -740,13 +757,16 @@ string must reference a key in the dict of the second member.
 """
 
 type AppliedGates3_0 = tuple[
-    list[pf.GatedMeasurement],
+    Gate,
+    GatedMeasurements,
     dict[int, pf.UnivariateRegion3_0 | pf.BivariateRegion3_0],
     str | None,
 ]
 """Value for *$Gm\\*/$Rn\\*/$GATING/$GATE keywords*.
 
-The first element corresponds to the *$Gm\\** keywords, where ``m`` is
+The first element corresponds to *$GATE*.
+
+The second element corresponds to the *$Gm\\** keywords, where ``m`` is
 given by position in the list.
 
 The second element corresponds to the *$RnI* and *$RnW* keywords and is

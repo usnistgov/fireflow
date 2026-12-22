@@ -110,7 +110,22 @@ def endian_int_tests(
 
 @pytest.fixture
 def blank_gated_meas() -> pf.GatedMeasurement:
-    return pf.GatedMeasurement()
+    # this isn't actually blank because at least one keyword needs to be non-empty
+    return pf.GatedMeasurement(shortname="psychotron")
+
+
+@pytest.fixture
+def non_blank_gated_meas() -> pf.GatedMeasurement:
+    return pf.GatedMeasurement(
+        scale=(1.0, 2.0),
+        range=1.0,
+        percent_emitted=2.0,
+        detector_voltage=2.0,
+        filter="string cheese",
+        longname="string cheese",
+        detector_type="string cheese",
+        shortname="shorty",
+    )
 
 
 @pytest.fixture
@@ -1207,7 +1222,7 @@ class TestCore:
         keyword set.
         """
         ur = pf.UnivariateRegion2_0(0, (Decimal(0.0), Decimal(1.0)))
-        ag: pt.AppliedGates2_0 = ([blank_gated_meas], {0: ur}, "NOT R1")
+        ag: pt.AppliedGates2_0 = (1, [(0, blank_gated_meas)], {0: ur}, "NOT R1")
         core.applied_gates = ag
 
     @parameterize_versions("core", ["2_0"], ["text2", "dataset2"])
@@ -1219,7 +1234,7 @@ class TestCore:
         """Test gating keywords for 2.0 (invalid gating index error case)."""
         # index 1 does not exist
         ur = pf.UnivariateRegion2_0(1, (Decimal(0.0), Decimal(1.0)))
-        ag: pt.AppliedGates2_0 = ([blank_gated_meas], {0: ur}, "NOT R1")
+        ag: pt.AppliedGates2_0 = (1, [(0, blank_gated_meas)], {0: ur}, "NOT R1")
         with pytest.raises(pf.RelationalError):
             core.applied_gates = ag
 
@@ -1232,7 +1247,7 @@ class TestCore:
         """Test gating keywords for 2.0 (invalid $GATING pointer case)."""
         ur = pf.UnivariateRegion2_0(0, (Decimal(0.0), Decimal(1.0)))
         # R2 does not exist
-        ag: pt.AppliedGates2_0 = ([blank_gated_meas], {0: ur}, "NOT R2")
+        ag: pt.AppliedGates2_0 = (1, [(0, blank_gated_meas)], {0: ur}, "NOT R2")
         with pytest.raises(pf.RelationalError):
             core.applied_gates = ag
 
@@ -1248,7 +1263,7 @@ class TestCore:
         keyword set or an existing measurement.
         """
         ur = pf.UnivariateRegion3_0(0, (Decimal(0.0), Decimal(1.0)))
-        ag: pt.AppliedGates3_0 = ([], {0: ur}, "NOT R1")
+        ag: pt.AppliedGates3_0 = (0, [], {0: ur}, "NOT R1")
         core.applied_gates = ag
 
     @parameterize_versions("core", ["3_0", "3_1"], ["text2", "dataset2"])
@@ -1261,7 +1276,7 @@ class TestCore:
         with pytest.RaisesGroup(pf.RelationalError):
             # P3 does not point to anything
             ur_bad = pf.UnivariateRegion3_0(2, (Decimal(0.0), Decimal(1.0)))
-            ag_bad = cast(pt.AppliedGates3_0, ([], {0: ur_bad}, None))
+            ag_bad = cast(pt.AppliedGates3_0, (0, [], {0: ur_bad}, None))
             core.applied_gates = ag_bad
 
     @parameterize_versions("core", ["3_0", "3_1"], ["text2", "dataset2"])
@@ -1274,7 +1289,7 @@ class TestCore:
         with pytest.raises(pf.RelationalError):
             # there are no gating keywords to reference here
             ur_bad = pf.UnivariateRegion3_0(0, (Decimal(0.0), Decimal(1.0)), True)
-            ag_bad = cast(pt.AppliedGates3_0, ([], {0: ur_bad}, None))
+            ag_bad = cast(pt.AppliedGates3_0, (0, [], {0: ur_bad}, None))
             core.applied_gates = ag_bad
 
     @parameterize_versions("core", ["3_0", "3_1"], ["text2", "dataset2"])
@@ -1287,7 +1302,7 @@ class TestCore:
         with pytest.raises(pf.RelationalError):
             # there are no gating keywords to reference here
             ur_bad = pf.UnivariateRegion3_0(0, (Decimal(0.0), Decimal(1.0)))
-            ag_bad = cast(pt.AppliedGates3_0, ([], {0: ur_bad}, "NOT R2"))
+            ag_bad = cast(pt.AppliedGates3_0, (0, [], {0: ur_bad}, "NOT R2"))
             core.applied_gates = ag_bad
 
     @parameterize_versions("core", ["3_2"], ["text2", "dataset2"])
@@ -2172,7 +2187,7 @@ class TestCore:
     ) -> None:
         """Test removing measurement with $RnI pointing to it (3.0/3.1) (should error)."""
         ur = pf.UnivariateRegion3_0(0, (Decimal(0.0), Decimal(1.0)))
-        ag: pt.AppliedGates3_0 = ([], {0: ur}, "NOT R1")
+        ag: pt.AppliedGates3_0 = (0, [], {0: ur}, "NOT R1")
         core.applied_gates = ag
         core.remove_measurement_by_index(1)
         with pytest.RaisesGroup(pf.RelationalError):
@@ -3668,65 +3683,63 @@ class TestCore:
 
 
 class TestGating:
-    def test_scale(self, blank_gated_meas: pf.GatedMeasurement) -> None:
+    def test_scale(
+        self,
+        blank_gated_meas: pf.GatedMeasurement,
+        non_blank_gated_meas: pf.GatedMeasurement,
+    ) -> None:
         """Test $GnE" keyword property.
 
         Must be either '()' or a tuple like (float, float).
         """
         assert blank_gated_meas.scale is None
-        blank_gated_meas.scale = ()
-        assert blank_gated_meas.scale == ()
-        blank_gated_meas.scale = (1.0, 2.0)
-        assert blank_gated_meas.scale == (1.0, 2.0)
-        with pytest.raises(TypeError):
-            blank_gated_meas.scale = cast(tuple[()], "the new abnormal")
+        assert non_blank_gated_meas.scale == (1.0, 2.0)
 
-    def test_range(self, blank_gated_meas: pf.GatedMeasurement) -> None:
+    def test_range(
+        self,
+        blank_gated_meas: pf.GatedMeasurement,
+        non_blank_gated_meas: pf.GatedMeasurement,
+    ) -> None:
         """Test $GnR" keyword property.
 
         Must be a decimal/float/int.
         """
         assert blank_gated_meas.range is None
-        blank_gated_meas.range = 1.0
-        assert blank_gated_meas.range == 1.0
-        with pytest.raises(ValueError):
-            blank_gated_meas.range = cast(float, "hail stan")
+        assert non_blank_gated_meas.range == 1.0
 
     @pytest.mark.parametrize("attr", ["percent_emitted", "detector_voltage"])
-    def test_floats(self, blank_gated_meas: pf.GatedMeasurement, attr: str) -> None:
+    def test_floats(
+        self,
+        blank_gated_meas: pf.GatedMeasurement,
+        non_blank_gated_meas: pf.GatedMeasurement,
+        attr: str,
+    ) -> None:
         """Test all $Gn* keyword properties which accept non-negative floats."""
         assert getattr(blank_gated_meas, attr) is None
-        new = 1.0
-        setattr(blank_gated_meas, attr, new)
-        assert getattr(blank_gated_meas, attr) == new
-        with pytest.raises(pf.InvalidKeywordValueError):
-            setattr(blank_gated_meas, attr, -1.0)
-        with pytest.raises(TypeError):
-            setattr(blank_gated_meas, attr, "3.14...4...4...4...4...uuuuuuuuhhhhh")
+        assert getattr(non_blank_gated_meas, attr) == 2.0
 
     @pytest.mark.parametrize("attr", ["filter", "longname", "detector_type"])
-    def test_strs(self, blank_gated_meas: pf.GatedMeasurement, attr: str) -> None:
+    def test_strs(
+        self,
+        blank_gated_meas: pf.GatedMeasurement,
+        non_blank_gated_meas: pf.GatedMeasurement,
+        attr: str,
+    ) -> None:
         """Test all $Gn* keyword properties which accept strings (possibly empty)."""
         assert getattr(blank_gated_meas, attr) == ""
-        new = "string cheese"
-        setattr(blank_gated_meas, attr, new)
-        assert getattr(blank_gated_meas, attr) == new
-        with pytest.raises(TypeError):
-            setattr(blank_gated_meas, attr, 1.0)
+        assert getattr(non_blank_gated_meas, attr) == "string cheese"
 
-    def test_shortname(self, blank_gated_meas: pf.GatedMeasurement) -> None:
+    def test_shortname(
+        self,
+        blank_gated_meas: pf.GatedMeasurement,
+        non_blank_gated_meas: pf.GatedMeasurement,
+    ) -> None:
         """Test $GnN keyword property.
 
         Must be None or nonempty string without commas.
         """
-        assert blank_gated_meas.shortname is None
-        new = "shorty"
-        blank_gated_meas.shortname = new
-        blank_gated_meas.shortname == new
-        with pytest.raises(TypeError):
-            blank_gated_meas.shortname = cast(str, 1.0)
-        with pytest.raises(pf.ParseKeywordValueError):
-            blank_gated_meas.shortname = "shor,ty"
+        assert blank_gated_meas.shortname == "psychotron"
+        assert non_blank_gated_meas.shortname == "shorty"
 
     def test_uvregion2_0(self) -> None:
         """Test $RnI/$RnW object creation for one dimension (2.0)."""
@@ -7590,17 +7603,20 @@ class TestReadWrite:
                 (Decimal(4.0), Decimal(5.0)),
             ],
         )
-        blank_gated_meas.longname = "marty"
-        blank_gated_meas.filter = "kiko"
-        blank_gated_meas.shortname = "chris"
-        blank_gated_meas.detector_type = "teemu"
-        blank_gated_meas.scale = ()
-        blank_gated_meas.percent_emitted = 101.0
-        blank_gated_meas.range = 420
-        blank_gated_meas.detector_voltage = 9.75
-        gm2 = deepcopy(blank_gated_meas)
+        gated_meas = pf.GatedMeasurement(
+            longname="marty",
+            filter="kiko",
+            shortname="chris",
+            detector_type="teemu",
+            scale=(),
+            percent_emitted=101.0,
+            range=420,
+            detector_voltage=9.75,
+        )
+        gm2 = deepcopy(gated_meas)
         test: pt.AppliedGates2_0 = (
-            [blank_gated_meas, gm2],
+            2,
+            [(0, gated_meas), (1, gm2)],
             {0: ur, 1: br},
             "((NOT R1) AND R2)",
         )
@@ -7621,14 +7637,16 @@ class TestReadWrite:
         d = tmp_path
         d.mkdir(exist_ok=True)
         p = d / "text.fcs"
-        blank_gated_meas.longname = "marty"
-        blank_gated_meas.filter = "kiko"
-        blank_gated_meas.shortname = "chris"
-        blank_gated_meas.detector_type = "teemu"
-        blank_gated_meas.scale = ()
-        blank_gated_meas.percent_emitted = 101.0
-        blank_gated_meas.range = 420
-        blank_gated_meas.detector_voltage = 9.75
+        gated_meas = pf.GatedMeasurement(
+            longname="marty",
+            filter="kiko",
+            shortname="chris",
+            detector_type="teemu",
+            scale=(),
+            percent_emitted=101.0,
+            range=420,
+            detector_voltage=9.75,
+        )
         ur = pf.UnivariateRegion3_0(0, (Decimal(0.0), Decimal(1.0)))
         br = pf.BivariateRegion3_0(
             0,
@@ -7640,7 +7658,8 @@ class TestReadWrite:
             ],
         )
         test: pt.AppliedGates3_0 = (
-            [blank_gated_meas],
+            1,
+            [(0, gated_meas)],
             {0: ur, 1: br},
             "((NOT R1) AND R2)",
         )

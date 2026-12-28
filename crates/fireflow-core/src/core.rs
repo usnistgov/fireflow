@@ -7646,7 +7646,7 @@ impl AllFinalOffsets {
             .and_then(|s| s.as_nonempty())
             .map(|o| o.abs_end());
         let analysis_end = self.analysis.as_nonempty().map(|o| o.abs_end());
-        let data_end = self.analysis.as_nonempty().map(|o| o.abs_end());
+        let data_end = self.data.as_nonempty().map(|o| o.abs_end());
         let other_max = self
             .other
             .iter()

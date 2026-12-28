@@ -17,10 +17,13 @@ use derive_new::New;
 use fireflow_types::config::ReadOffsetConfig;
 use fireflow_types::offset::{AbsoluteOffset, NBytes, NonZeroNBytes, RelativeOffset};
 
+use derive_where::derive_where;
+
 use std::marker::PhantomData;
 
 /// A mutable reference to offsets which are guaranteed to be non-empty.
-#[derive(Debug, New)]
+#[derive(New)]
+#[derive_where(Debug)]
 #[new(visibility = "pub")]
 pub struct NonEmptyOffsetsMut<'a, I, S> {
     inner: &'a mut AbsoluteNEOffsetPair,

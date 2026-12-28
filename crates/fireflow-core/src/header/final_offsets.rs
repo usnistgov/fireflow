@@ -1,7 +1,7 @@
 use super::primary::{InPrimaryHeaderError, PrimaryHeaderOffsets};
 
 use crate::core::{DatasetOffsets, OthersReader, TEXTOffsetsOrigin};
-use crate::logging::{DeferredErrors, ErrorGroup, ErrorsResult, LogResult};
+use crate::logging::{DeferredError, DeferredErrors, ErrorGroup, ErrorsResult, LogResult};
 use crate::macros::def_summary;
 use crate::segment::read::{
     AreNamedOffsets, DatasetOverflowError, HasOneName, HasRegion, HasSource, HeaderAnalysisOffsets,
@@ -189,10 +189,19 @@ impl FinalHeaderOffsets {
         let contains = self
             .contains_offsets(s, ())
             .map(OffsetsValidationError::from);
-        let hs = self.as_mut_nonempty_offsets();
-        Self::fix_offsets_from_text_overlap(hs, s, limit)
+        let hs = self.as_mut_nonempty_non_ptext_offsets();
+        Self::fix_offsets_from_text_overlap_non_ptext(hs, s, limit)
             .map_errors(OffsetsValidationError::from)
             .extend_errors(contains, |v| v)
+            .and_then_deferred(|mut overlaps| {
+                self.fix_offsets_from_text_overlap_ptext(s, limit)
+                    .map_errors(OffsetsValidationError::from)
+                    .repack_errors()
+                    .map_deferred_value(|overlap| {
+                        overlaps.extend(overlap);
+                        overlaps
+                    })
+            })
     }
 
     /// Ensure DATA/ANALYSIS from TEXT do not overlap other offsets or HEADER.
@@ -211,9 +220,18 @@ impl FinalHeaderOffsets {
             .contains_offsets(s, ())
             .map(OffsetsValidationError::from);
         let hs = self.as_mut_nonempty_offsets_no_data_analysis::<I>();
-        Self::fix_offsets_from_text_overlap(hs, s, limit)
+        Self::fix_offsets_from_text_overlap_non_ptext(hs, s, limit)
             .map_errors(OffsetsValidationError::from)
             .extend_errors(contains, |v| v)
+            .and_then_deferred(|mut overlaps| {
+                self.fix_offsets_from_text_overlap_ptext(s, limit)
+                    .map_errors(OffsetsValidationError::from)
+                    .repack_errors()
+                    .map_deferred_value(|overlap| {
+                        overlaps.extend(overlap);
+                        overlaps
+                    })
+            })
     }
 
     /// Return number of bytes required to encode HEADER (including OTHER)
@@ -279,7 +297,7 @@ impl FinalHeaderOffsets {
         let limit = conf.dataset_overflow_limit;
         let mut overlaps = vec![];
         let mut errors = vec![];
-        for ne in self.as_mut_nonempty_offsets_no_text() {
+        for ne in self.as_mut_nonempty_non_ptext_offsets() {
             if let Some(res) = ne.tail_overlap_offset_and_truncate(dataset_end, limit.0) {
                 let o = OffsetsOverflow::new(
                     res.offsets,
@@ -329,8 +347,54 @@ impl FinalHeaderOffsets {
         self.other.iter().flat_map(|(os, _)| os.iter())
     }
 
-    fn fix_offsets_from_text_overlap<'a, I, N>(
-        xs: impl IntoIterator<Item = AnyHeaderOffsetsMut<'a>>,
+    fn fix_offsets_from_text_overlap_ptext<I, N>(
+        &self,
+        offsets: &mut TEXTOffsets<I>,
+        limit: OverlapCorrectionLimit,
+    ) -> DeferredError<
+        Option<OffsetsOverlap<N, HeaderOffsetsName>>,
+        OffsetPairsOverlapError<N, HeaderOffsetsName>,
+    >
+    where
+        N: Copy,
+        I: HasRegion + AreNamedOffsets<N, Params = ()>,
+    {
+        let mut error = None;
+        let mut overlap = None;
+        // TODO primary should be non-empty here since we are correcting offsets
+        // from primary text itself
+        let ptext = self
+            .text
+            .as_nonempty()
+            .expect("primary text should be non-empty");
+        if let Some(txt_ne) = offsets.as_nonempty_mut() {
+            if ptext.begin() < txt_ne.begin() {
+                let txt_named = txt_ne.as_named1();
+                // Primary TEXT starts before other. If any overlap throw error
+                // because primary TEXT has already been read and cannot be
+                // altered.
+                if let Some(overlap_len) = ptext.tail_overlap_pair(&txt_ne) {
+                    let e = OffsetsOverlap::new(txt_named, ptext.as_named1(), overlap_len);
+                    error = Some(OffsetPairsOverlapError(e));
+                }
+            } else {
+                // HEADER begins within TEXT or after. Truncate TEXT if
+                // within limit or throw error. In former case, return early
+                // since we know that no more HEADER offsets can overlap.
+                if let Some(res) = txt_ne.tail_overlap_pair_and_truncate(&ptext, limit.0, ()) {
+                    if res.truncated {
+                        overlap = Some(res.overlap);
+                        return LogResult::new_ok(overlap);
+                    }
+                    error = Some(OffsetPairsOverlapError(res.overlap));
+                }
+            }
+        }
+        LogResult::new_deferred_maybe(overlap, error)
+    }
+
+    fn fix_offsets_from_text_overlap_non_ptext<'a, I, N>(
+        xs: impl IntoIterator<Item = AnyNonPrimaryTextHeaderOffsetsMut<'a>>,
         offsets: &mut TEXTOffsets<I>,
         limit: OverlapCorrectionLimit,
     ) -> DeferredErrors<
@@ -371,9 +435,7 @@ impl FinalHeaderOffsets {
                     // pair is for TEXT itself. If so, throw error regardless
                     // since we already read it at this point and thus should
                     // not alter it. If not, truncate if within the limit.
-                    if let Some(overlap_len) = hdr_ne.tail_overlap_pair(&txt_ne)
-                        && matches!(hdr_ne, AnyHeaderOffsetsMut::Text(_))
-                    {
+                    if let Some(overlap_len) = hdr_ne.tail_overlap_pair(&txt_ne) {
                         errors.push(err(txt_named, hdr_ne.as_named1(), overlap_len));
                     } else if let Some(res) =
                         hdr_ne.tail_overlap_pair_and_truncate(&txt_ne, limit.0)
@@ -470,13 +532,16 @@ impl FinalHeaderOffsets {
             .then_some(InHeaderError::new(full_header_len, q.as_named(args)))
     }
 
-    fn as_mut_nonempty_offsets(&mut self) -> impl Iterator<Item = AnyHeaderOffsetsMut<'_>> {
+    fn as_mut_nonempty_non_ptext_offsets(
+        &mut self,
+    ) -> impl Iterator<Item = AnyNonPrimaryTextHeaderOffsetsMut<'_>> {
         let req = [
-            self.text.as_nonempty_mut().map(AnyHeaderOffsetsMut::Text),
-            self.data.as_nonempty_mut().map(AnyHeaderOffsetsMut::Data),
+            self.data
+                .as_nonempty_mut()
+                .map(AnyNonPrimaryTextHeaderOffsetsMut::Data),
             self.analysis
                 .as_nonempty_mut()
-                .map(AnyHeaderOffsetsMut::Analysis),
+                .map(AnyNonPrimaryTextHeaderOffsetsMut::Analysis),
         ];
         self.other
             .iter_mut()
@@ -484,27 +549,49 @@ impl FinalHeaderOffsets {
             .filter_map(|x| {
                 x.offsets
                     .as_nonempty_mut()
-                    .map(|y| AnyHeaderOffsetsMut::Other(y, x.index))
+                    .map(|y| AnyNonPrimaryTextHeaderOffsetsMut::Other(y, x.index))
             })
             .chain(req.into_iter().flatten())
             .sorted_by_key(IsOffsetPair::slice_pair)
     }
 
-    fn as_mut_nonempty_offsets_no_text(&mut self) -> impl Iterator<Item = AnyHeaderOffsetsMut<'_>> {
-        self.as_mut_nonempty_offsets()
-            .filter(|k| !matches!(k, AnyHeaderOffsetsMut::Text(_)))
+    // TODO not DRY
+    fn as_mut_nonempty_offsets(&mut self) -> impl Iterator<Item = AnyHeaderOffsetsMut<'_>> {
+        let req = [
+            self.text.as_nonempty_mut().map(AnyHeaderOffsetsMut::Text),
+            self.data
+                .as_nonempty_mut()
+                .map(AnyNonPrimaryTextHeaderOffsetsMut::Data)
+                .map(AnyHeaderOffsetsMut::NonText),
+            self.analysis
+                .as_nonempty_mut()
+                .map(AnyNonPrimaryTextHeaderOffsetsMut::Analysis)
+                .map(AnyHeaderOffsetsMut::NonText),
+        ];
+        self.other
+            .iter_mut()
+            .flat_map(|(os, _)| os.iter_mut())
+            .filter_map(|x| {
+                x.offsets
+                    .as_nonempty_mut()
+                    .map(|y| AnyNonPrimaryTextHeaderOffsetsMut::Other(y, x.index))
+                    .map(AnyHeaderOffsetsMut::NonText)
+            })
+            .chain(req.into_iter().flatten())
+            .sorted_by_key(IsOffsetPair::slice_pair)
     }
 
     fn as_mut_nonempty_offsets_no_data_analysis<I>(
         &mut self,
-    ) -> impl Iterator<Item = AnyHeaderOffsetsMut<'_>>
+    ) -> impl Iterator<Item = AnyNonPrimaryTextHeaderOffsetsMut<'_>>
     where
         I: IsDataOrAnalysis,
     {
-        self.as_mut_nonempty_offsets().filter(|k| {
+        self.as_mut_nonempty_non_ptext_offsets().filter(|k| {
             !matches!(
                 (k, I::IS_DATA),
-                (AnyHeaderOffsetsMut::Data(_), true) | (AnyHeaderOffsetsMut::Analysis(_), false)
+                (AnyNonPrimaryTextHeaderOffsetsMut::Data(_), true)
+                    | (AnyNonPrimaryTextHeaderOffsetsMut::Analysis(_), false)
             )
         })
     }
@@ -586,6 +673,12 @@ impl FinalHeaderOffsets {
 #[derive(Debug)]
 enum AnyHeaderOffsetsMut<'a> {
     Text(NonEmptyOffsetsMut<'a, PrimaryTextSegmentId, OffsetsFromHeader>),
+    NonText(AnyNonPrimaryTextHeaderOffsetsMut<'a>),
+}
+
+/// Any mutable reference to offsets from HEADER (no primary TEXT).
+#[derive(Debug)]
+enum AnyNonPrimaryTextHeaderOffsetsMut<'a> {
     Data(NonEmptyOffsetsMut<'a, DataSegmentId, OffsetsFromHeader>),
     Analysis(NonEmptyOffsetsMut<'a, AnalysisSegmentId, OffsetsFromHeader>),
     Other(
@@ -600,18 +693,14 @@ impl IsOffsetPair for AnyHeaderOffsetsMut<'_> {
     fn as_offset_pair(&self) -> SegmentOffsetPair {
         match self {
             Self::Text(s) => s.as_offset_pair(),
-            Self::Data(s) => s.as_offset_pair(),
-            Self::Analysis(s) => s.as_offset_pair(),
-            Self::Other(s, _) => s.as_offset_pair(),
+            Self::NonText(s) => s.as_offset_pair(),
         }
     }
 
     fn nbytes(&self) -> Self::NBytes {
         match self {
             Self::Text(s) => s.nbytes(),
-            Self::Data(s) => s.nbytes(),
-            Self::Analysis(s) => s.nbytes(),
-            Self::Other(s, _) => s.nbytes(),
+            Self::NonText(s) => s.nbytes(),
         }
     }
 }
@@ -620,6 +709,34 @@ impl HasOneName<HeaderOffsetsName> for AnyHeaderOffsetsMut<'_> {
     fn segname1(&self) -> HeaderOffsetsName {
         match self {
             Self::Text(s) => s.segname(()),
+            Self::NonText(s) => s.segname1(),
+        }
+    }
+}
+
+impl IsOffsetPair for AnyNonPrimaryTextHeaderOffsetsMut<'_> {
+    type NBytes = NonZeroNBytes;
+
+    fn as_offset_pair(&self) -> SegmentOffsetPair {
+        match self {
+            Self::Data(s) => s.as_offset_pair(),
+            Self::Analysis(s) => s.as_offset_pair(),
+            Self::Other(s, _) => s.as_offset_pair(),
+        }
+    }
+
+    fn nbytes(&self) -> Self::NBytes {
+        match self {
+            Self::Data(s) => s.nbytes(),
+            Self::Analysis(s) => s.nbytes(),
+            Self::Other(s, _) => s.nbytes(),
+        }
+    }
+}
+
+impl HasOneName<HeaderOffsetsName> for AnyNonPrimaryTextHeaderOffsetsMut<'_> {
+    fn segname1(&self) -> HeaderOffsetsName {
+        match self {
             Self::Data(s) => s.segname(()),
             Self::Analysis(s) => s.segname(()),
             Self::Other(s, i) => s.segname(*i),
@@ -631,6 +748,28 @@ impl AnyHeaderOffsetsMut<'_> {
     fn exceeds_limit(&self, offset: RelativeOffset, limit: NBytes) -> Option<NonZeroNBytes> {
         match self {
             Self::Text(s) => s.exceeds_limit(offset, limit),
+            Self::NonText(s) => s.exceeds_limit(offset, limit),
+        }
+    }
+
+    fn tail_overlap_pair_and_truncate<P, N>(
+        self,
+        other: &P,
+        limit: NBytes,
+    ) -> Option<OverlapResult<HeaderOffsetsName, N>>
+    where
+        P: IsOffsetPair + HasOneName<N>,
+    {
+        match self {
+            Self::Text(s) => s.tail_overlap_pair_and_truncate(other, limit, ()),
+            Self::NonText(s) => s.tail_overlap_pair_and_truncate(other, limit),
+        }
+    }
+}
+
+impl AnyNonPrimaryTextHeaderOffsetsMut<'_> {
+    fn exceeds_limit(&self, offset: RelativeOffset, limit: NBytes) -> Option<NonZeroNBytes> {
+        match self {
             Self::Data(s) => s.exceeds_limit(offset, limit),
             Self::Analysis(s) => s.exceeds_limit(offset, limit),
             Self::Other(s, _) => s.exceeds_limit(offset, limit),
@@ -646,7 +785,6 @@ impl AnyHeaderOffsetsMut<'_> {
         P: IsOffsetPair + HasOneName<N>,
     {
         match self {
-            Self::Text(s) => s.tail_overlap_pair_and_truncate(other, limit, ()),
             Self::Data(s) => s.tail_overlap_pair_and_truncate(other, limit, ()),
             Self::Analysis(s) => s.tail_overlap_pair_and_truncate(other, limit, ()),
             Self::Other(s, i) => s.tail_overlap_pair_and_truncate(other, limit, i),
@@ -659,7 +797,6 @@ impl AnyHeaderOffsetsMut<'_> {
         limit: NBytes,
     ) -> Option<OverflowResult<HeaderOffsetsName>> {
         match self {
-            Self::Text(s) => s.tail_overlap_offset_and_truncate(other, limit, ()),
             Self::Data(s) => s.tail_overlap_offset_and_truncate(other, limit, ()),
             Self::Analysis(s) => s.tail_overlap_offset_and_truncate(other, limit, ()),
             Self::Other(s, i) => s.tail_overlap_offset_and_truncate(other, limit, i),

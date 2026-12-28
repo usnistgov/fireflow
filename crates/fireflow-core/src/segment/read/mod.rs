@@ -306,6 +306,7 @@ impl<I, S> NewOffsetsConfig<I, S> {
 
 /// A segment offset pair which is guaranteed to be non-empty.
 #[derive(New)]
+#[derive_where(Debug)]
 pub struct NonEmptyOffsets<I, S> {
     inner: AbsoluteNEOffsetPair,
     _id: PhantomData<I>,
@@ -1531,6 +1532,15 @@ impl<N: Clone> HasOneName<N> for NamedOffsets<N> {
     }
 }
 
+impl<N: Clone, I, S> HasOneName<N> for NonEmptyOffsets<I, S>
+where
+    I: AreNamedOffsets<N, Params = ()>,
+{
+    fn segname1(&self) -> N {
+        self.segname(())
+    }
+}
+
 // Implement mapping between segment ID and segment name.
 //
 // All IDs map one-to-one to a single name except for OTHER segments which
@@ -1796,6 +1806,14 @@ impl InnerOffsets {
 // Implement methods for non-empty read-only offset wrapper
 
 impl<I, S> NonEmptyOffsets<I, S> {
+    #[allow(clippy::unused_self, reason = "needed for coherence")]
+    pub(crate) fn segname<N>(&self, args: I::Params) -> N
+    where
+        I: AreNamedOffsets<N>,
+    {
+        I::segname(args)
+    }
+
     /// Read bytes within this segment using [`Read`].
     pub(crate) fn read_contents<'a>(
         &self,

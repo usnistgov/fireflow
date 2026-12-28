@@ -1046,6 +1046,15 @@ pub enum TableDelim {
 #[cfg(feature = "serde")]
 pub struct ParseTableDelimError;
 
+/// Final offsets in one dataset.
+pub(crate) struct AllFinalOffsets {
+    pub(crate) ptext: PrimaryTextOffsets,
+    pub(crate) stext: Option<SupplementalTextOffsets>,
+    pub(crate) data: AnyDataOffsets,
+    pub(crate) analysis: AnyAnalysisOffsets,
+    pub(crate) other: Vec<IndexedOtherOffsets>,
+}
+
 /// Internal configuration options used when writing HEADER+TEXT
 pub(crate) struct WriteHeaderAndTextConfig<'a> {
     pub(crate) delim: TEXTDelim,
@@ -6567,13 +6576,20 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
                     let pns = core.pseudo_nonstandard_keywords;
                     let ns = core.nonstandard_keywords;
                     let new = Self::new(core.rootmeta, df_out.inner, pns, ns, analysis, other);
+                    let final_offsets = AllFinalOffsets {
+                        ptext: hns.header.final_offsets.text(),
+                        stext: hns.supp_text.as_offset_pair(),
+                        data: d.final_data,
+                        analysis: d.final_analysis,
+                        other: hns.header.final_offsets.other_ref().to_vec(),
+                    };
                     let ts = LookupFlatDatasetTimings::new(
                         df_out.read_data_time,
                         df_out.check_ranges_time,
                         read_other_anal_time,
                         df_out.read_end,
                     );
-                    DatasetDiagnostics::from_parts(reader, v, ed, hns, d, s, &ts, conf)
+                    DatasetDiagnostics::from_parts(reader, v, ed, &final_offsets, s, &ts, conf)
                         .map_commutative_warnings(StdDatasetFromTxWarning::from)
                         .map_pure_errors(StdDatasetFromTxError::from)
                         .repack_warnings()
@@ -7490,15 +7506,6 @@ impl DatasetOffsets {
         let (aseg, aorig) = analysis.into_any();
         Ok(Self::new(dseg, aseg, dorig, aorig, da_overlap))
     }
-
-    /// Return maximum ending offset for DATA or ANALYSIS segments.
-    ///
-    /// Return `None` if both are empty.
-    pub(crate) fn max_end_offset(&self) -> Option<AbsoluteOffset> {
-        let d = self.final_data.as_nonempty().map(|o| o.abs_end());
-        let a = self.final_analysis.as_nonempty().map(|o| o.abs_end());
-        d.max(a)
-    }
 }
 
 impl TEXTOffsetsOrigin {
@@ -7600,60 +7607,6 @@ impl TEXTOffsetsOrigin {
     }
 }
 
-impl IntraSegmentDarkBytes {
-    pub(crate) fn read_all(
-        reader: &mut TEXTReader,
-        ptext: PrimaryTextOffsets,
-        stext: Option<SupplementalTextOffsets>,
-        data: AnyDataOffsets,
-        analysis: AnyAnalysisOffsets,
-        other: &[IndexedOtherOffsets],
-    ) -> io::Result<Vec<Self>> {
-        macro_rules! go {
-            ($pair:expr, $name:expr) => {
-                $pair
-                    .as_nonempty()
-                    .map(|ne| (ne.abs_begin(), ne.abs_end(), $name))
-            };
-        }
-        let mut ret = vec![];
-        let pairs = [
-            go!(ptext, FlankingSegmentName::PrimaryText),
-            go!(data, FlankingSegmentName::Data),
-            go!(analysis, FlankingSegmentName::Analysis),
-        ]
-        .into_iter()
-        .flatten()
-        .chain(stext.and_then(|s| go!(s, FlankingSegmentName::SupplementalText)))
-        .chain(
-            other
-                .iter()
-                .filter_map(|o| go!(o.offsets, FlankingSegmentName::Other(o.index))),
-        )
-        .sorted_by_key(|(b, _, _)| *b)
-        .tuple_windows();
-        for ((_, end0, n0), (start1, _, n1)) in pairs {
-            if let Some(nbytes) = start1
-                .checked_diff(end0)
-                .expect("offsets should not overlap")
-                .to_semigroup()
-            {
-                let bytes = reader.inner_mut().read_ne_bytes(end0, nbytes)?;
-                let dark_bytes = DarkBytes::from_ne_bytes(bytes);
-                let dark = Self {
-                    prev: n0,
-                    next: n1,
-                    begin: end0,
-                    end: start1,
-                    bytes: dark_bytes,
-                };
-                ret.push(dark);
-            }
-        }
-        Ok(ret)
-    }
-}
-
 impl DarkBytes {
     pub(crate) fn try_from_bytes(bytes: Cow<[u8]>) -> Option<Self> {
         NESlice::try_from_cow_slice(bytes).map(Self::from_ne_bytes)
@@ -7681,13 +7634,84 @@ impl DarkBytes {
     }
 }
 
+impl AllFinalOffsets {
+    fn max_offset(&self) -> AbsoluteOffset {
+        let text_end = self
+            .ptext
+            .as_nonempty()
+            .expect("TEXT should not be empty")
+            .abs_end();
+        let supp_end = self
+            .stext
+            .and_then(|s| s.as_nonempty())
+            .map(|o| o.abs_end());
+        let analysis_end = self.analysis.as_nonempty().map(|o| o.abs_end());
+        let data_end = self.analysis.as_nonempty().map(|o| o.abs_end());
+        let other_max = self
+            .other
+            .iter()
+            .filter_map(|o| o.offsets.as_nonempty())
+            .map(|o| o.abs_end())
+            .chain([supp_end, analysis_end, data_end].into_iter().flatten())
+            .max();
+        other_max.map_or(text_end, |o| o.max(text_end))
+    }
+
+    fn read_intra_dark(&self, reader: &mut TEXTReader) -> io::Result<Vec<IntraSegmentDarkBytes>> {
+        macro_rules! go {
+            ($pair:expr, $name:expr) => {
+                $pair
+                    .as_nonempty()
+                    .map(|ne| (ne.abs_begin(), ne.abs_end(), $name))
+            };
+        }
+        let mut ret = vec![];
+        let pairs = [
+            go!(self.ptext, FlankingSegmentName::PrimaryText),
+            go!(self.data, FlankingSegmentName::Data),
+            go!(self.analysis, FlankingSegmentName::Analysis),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(
+            self.stext
+                .and_then(|s| go!(s, FlankingSegmentName::SupplementalText)),
+        )
+        .chain(
+            self.other
+                .iter()
+                .filter_map(|o| go!(o.offsets, FlankingSegmentName::Other(o.index))),
+        )
+        .sorted_by_key(|(b, _, _)| *b)
+        .tuple_windows();
+        for ((_, end0, n0), (start1, _, n1)) in pairs {
+            if let Some(nbytes) = start1
+                .checked_diff(end0)
+                .expect("offsets should not overlap")
+                .to_semigroup()
+            {
+                let bytes = reader.inner_mut().read_ne_bytes(end0, nbytes)?;
+                let dark_bytes = DarkBytes::from_ne_bytes(bytes);
+                let dark = IntraSegmentDarkBytes {
+                    prev: n0,
+                    next: n1,
+                    begin: end0,
+                    end: start1,
+                    bytes: dark_bytes,
+                };
+                ret.push(dark);
+            }
+        }
+        Ok(ret)
+    }
+}
+
 impl DatasetDiagnostics {
     pub(crate) fn from_parts<C>(
         reader: &mut TEXTReader,
         version: Version,
         events: EventsDiagnostics,
-        header_supp_offsets: &HeaderAndSuppOffsets,
-        dataset_offsets: &DatasetOffsets,
+        final_offsets: &AllFinalOffsets,
         scan_next_dataset: bool,
         timings: &LookupFlatDatasetTimings,
         conf: C,
@@ -7696,29 +7720,17 @@ impl DatasetDiagnostics {
         C: AsRef<ReadDatasetConfig>,
     {
         let dconf: &ReadDatasetConfig = conf.as_ref();
-        // First, find next byte after the last segment in the dataset. Find the
-        // max of the TEXT+STEXT+OTHER first followed by DATA+ANALYSIS. The
-        // latter are separate since these could come from either TEXT or
-        // HEADER, and this data is in a separate struct. At minimum, this
-        // should always be at least the byte after TEXT since TEXT should be
-        // valid and non-empty if we got this far.
-        let hns_max = header_supp_offsets.text_other_max_end_offset();
-        let da_max = dataset_offsets.max_end_offset();
-        let max_abs_end_offset = da_max.map_or(hns_max, |x| x.max(hns_max));
+        // First, find next byte after the last segment in the dataset. At
+        // minimum, this should always be at least the byte after TEXT since
+        // TEXT should be valid and non-empty if we got this far.
+        let max_abs_end_offset = final_offsets.max_offset();
 
         // If desired, read any "dark bytes" between segments that have been
         // previously read. This involves many scattered reads across the file
         // so it is turned off by default.
         let (intra_seg_dark, read_intra_dark_end) = if dconf.read_intra_segment_dark_bytes.is_set()
         {
-            let dark = io_to_log!(IntraSegmentDarkBytes::read_all(
-                reader,
-                header_supp_offsets.header.final_offsets.text(),
-                header_supp_offsets.supp_text.final_offsets(),
-                dataset_offsets.final_data,
-                dataset_offsets.final_analysis,
-                header_supp_offsets.header.final_offsets.other_ref(),
-            ));
+            let dark = io_to_log!(final_offsets.read_intra_dark(reader));
             (dark, Instant::now())
         } else {
             (vec![], timings.end)

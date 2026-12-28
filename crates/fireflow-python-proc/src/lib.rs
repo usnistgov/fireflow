@@ -5092,6 +5092,7 @@ pub fn impl_coretext_from_kws(input: TokenStream) -> TokenStream {
         format!("Standard keywords. {no_kws}"),
     );
 
+    // TODO make these two default to empty dicts
     let pnonstd_param = DocArg::new_param(
         "pnonstd",
         PyAlias::new_pnonstd_keywords(),

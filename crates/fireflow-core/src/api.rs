@@ -8,7 +8,7 @@ use crate::config::{
 };
 use crate::convert::InstantExt as _;
 use crate::core::{
-    Analysis, AnyCoreDataset, AnyCoreTEXT, AnyStdDatasetFromKeywordsError,
+    AllFinalOffsets, Analysis, AnyCoreDataset, AnyCoreTEXT, AnyStdDatasetFromKeywordsError,
     AnyStdDatasetFromKeywordsWarning, AnyStdTEXTFromKeywordsError, AnyStdTEXTFromKeywordsWarning,
     CRCOutput, DatasetDiagnostics, DatasetOffsets, LookupAndReadDataAnalysisError,
     LookupAndReadDataAnalysisWarning, Others, PrivVersionSet as _, StdDatasetFromKwsOutput,
@@ -804,12 +804,16 @@ pub struct ValidKeywords {
     pub nonstd: NonStdKeywords,
 }
 
+/// Standard keywords.
 pub type StdKeywords = RawStdKeyIndex<true>;
 
+/// Keywords whose keys are actually standard but do not start with '$'.
 pub type PseudoNonStdKeywords = RawStdKeyIndex<false>;
 
+/// Non-standard keywords.
 pub type NonStdKeywords = HashMap<NonStdKey, NEString>;
 
+/// Keywords whose keys are actually non-standard but start with '$'.
 pub type PseudoStdKeywords = HashMap<PseudoStdKey, NEString>;
 
 /// Diagnostic output from repairing the keyword list.
@@ -1604,7 +1608,14 @@ impl FlatDatasetFromKwsOutput {
                 let d = &out.ds_offsets;
                 let ed = out.event_diag;
                 let t = &out.timings;
-                DatasetDiagnostics::from_parts(reader, v, ed, hns, d, snd, t, conf)
+                let final_offsets = AllFinalOffsets {
+                    ptext: hns.header.final_offsets.text(),
+                    stext: hns.supp_text.as_offset_pair(),
+                    data: d.final_data,
+                    analysis: d.final_analysis,
+                    other: hns.header.final_offsets.other_ref().to_vec(),
+                };
+                DatasetDiagnostics::from_parts(reader, v, ed, &final_offsets, snd, t, conf)
                     .map_commutative_warnings(ReadFlatDatasetFromKwsOutputWarning::from)
                     .map_pure_errors(ReadFlatDatasetFromKwsOutputError::from)
                     .repack_warnings()
@@ -2608,7 +2619,7 @@ impl SplitTEXTDiagnostics {
 }
 
 impl SuppTEXTOffsetsOutput {
-    fn as_offset_pair(&self) -> Option<SupplementalTextOffsets> {
+    pub(crate) fn as_offset_pair(&self) -> Option<SupplementalTextOffsets> {
         if let Self::Valid(valid) = self {
             Some(valid.final_)
         } else {

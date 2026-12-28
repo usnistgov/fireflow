@@ -277,6 +277,8 @@ pub struct OffsetsFromAnywhere;
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct IndexedOtherOffsets {
     pub index: usize,
+    // TODO this should be non-empty since we filter out empty offsets and index
+    // the ones we keep
     pub offsets: OtherOffsets20,
 }
 

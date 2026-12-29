@@ -1,15 +1,20 @@
 use super::primary::{InPrimaryHeaderError, PrimaryHeaderOffsets};
 
+use crate::api::STextOffsetsError;
 use crate::core::{DatasetOffsets, OthersReader, TEXTOffsetsOrigin};
-use crate::logging::{DeferredError, DeferredErrors, ErrorGroup, ErrorsResult, LogResult};
+use crate::logging::{
+    DeferredError, DeferredErrors, ErrorGroup, ErrorsResult, LogResult, ResultExt,
+    WarningsAndErrorsResult,
+};
 use crate::macros::def_summary;
 use crate::segment::read::{
     AreNamedOffsets, DatasetOverflowError, HasOneName, HasRegion, HasSource, HeaderAnalysisOffsets,
     HeaderDataOffsets, HeaderOffsetPairOverlapOverlapError, HeaderOffsetsName,
     HeaderOffsetsOverflow, HeaderOrSuppOffsetsName, HeaderToHeaderOffsetsOverlap, InHeaderError,
     IndexedOtherOffsets, IsAbsoluteOffsetPair as _, IsDataOrAnalysis, IsOffsetPair,
-    NonEmptyOffsetsMut, OffsetPairsOverlapError, Offsets, OffsetsOverflow, OffsetsOverlap,
-    OverflowResult, OverlapResult, PrimaryTextOffsets, SuppTextOffsetsName,
+    NonEmptyOffsets, NonEmptyOffsetsMut, NonEmptySupplementalTEXTOffsetsMut,
+    OffsetPairsOverlapError, Offsets, OffsetsOverflow, OffsetsOverlap, OverflowResult,
+    OverlapResult, PrimaryNonEmptyTextOffsets, PrimaryTextOffsets, SuppTextOffsetsName,
     SuppToHeaderOffsetsOverlap, SupplementalTextOffsets, TEXTOffsets, TextOffsetsName,
     TextToHeaderOffsetsOverlap,
 };
@@ -71,6 +76,638 @@ pub type PyFinalOtherOffsets = Option<(NEVec<IndexedOtherOffsets>, OtherWidth)>;
 pub enum NewFinalHeaderOffsetsError {
     Validation(HeaderOffsetsValidationError),
     Primary(InPrimaryHeaderError<HeaderOffsetsName>),
+}
+
+#[derive(New)]
+pub(crate) struct FinalHeaderOffsets_<P, S> {
+    ptext: P,
+    stext: S,
+    data: HeaderDataOffsets,
+    analysis: HeaderAnalysisOffsets,
+    other: FinalOtherOffsets,
+}
+
+/// Offsets from HEADER.
+///
+/// All offsets are validated to not overlap with each other.
+pub(crate) type InnerFinalHeaderOffsets = FinalHeaderOffsets_<PrimaryTextOffsets, ()>;
+
+pub(crate) type InnerFinalHeaderOffsets0 = FinalHeaderOffsets_<PrimaryNonEmptyTextOffsets, ()>;
+
+/// Offsets from HEADER.
+///
+/// All offsets are validated to not overlap with each other.
+pub(crate) type InnerFinalHeaderOffsets1 =
+    FinalHeaderOffsets_<PrimaryNonEmptyTextOffsets, SupplementalTextOffsets>;
+
+impl<P, S> FinalHeaderOffsets_<P, S> {
+    pub(crate) fn ptext(&self) -> &P {
+        &self.ptext
+    }
+
+    fn as_mut_nonempty_non_ptext_offsets(
+        &mut self,
+    ) -> impl Iterator<Item = AnyNonPrimaryTextHeaderOffsetsMut<'_>> {
+        let req = [
+            self.data
+                .as_nonempty_mut()
+                .map(AnyNonPrimaryTextHeaderOffsetsMut::Data),
+            self.analysis
+                .as_nonempty_mut()
+                .map(AnyNonPrimaryTextHeaderOffsetsMut::Analysis),
+        ];
+        self.other
+            .iter_mut()
+            .flat_map(|(os, _)| os.iter_mut())
+            .filter_map(|x| {
+                x.offsets
+                    .as_nonempty_mut()
+                    .map(|y| AnyNonPrimaryTextHeaderOffsetsMut::Other(y, x.index))
+            })
+            .chain(req.into_iter().flatten())
+            .sorted_by_key(IsOffsetPair::slice_pair)
+    }
+
+    fn contains_offsets<I, So, N>(
+        &self,
+        offsets: &Offsets<I, So>,
+        args: I::Params,
+    ) -> Option<InHeaderError<N>>
+    where
+        I: HasRegion + AreNamedOffsets<N>,
+        So: HasSource,
+    {
+        let q = offsets.as_nonempty()?;
+        let full_header_len = self.nbytes();
+        (q.begin().0 < full_header_len.0)
+            .then_some(InHeaderError::new(full_header_len, q.as_named(args)))
+    }
+
+    /// Return number of bytes required to encode HEADER (including OTHER)
+    pub(crate) fn nbytes(&self) -> NBytes {
+        NBytes::from(HEADER_LEN)
+            .checked_add(self.other_offset_nbytes())
+            .expect(
+                "this will never exceed u64::MAX since the total header length \
+                 should reflect what is written in the file which is indexed by u64",
+            )
+    }
+
+    fn other_offset_nbytes(&self) -> NBytes {
+        self.other.as_ref().map_or_default(|(os, width)| {
+            let n = os.len().get().to_u64();
+            let bs = u64::from(u8::from(*width))
+                .checked_mul(n)
+                .and_then(|x| x.checked_mul(2))
+                .expect(
+                    "this will never exceed u64::MAX since it should reflect \
+                     what is written in the file which is indexed by a u64",
+                );
+            NBytes(bs)
+        })
+    }
+
+    fn fix_offsets_from_text_overlap_non_ptext<'a, I, N>(
+        xs: impl IntoIterator<Item = AnyNonPrimaryTextHeaderOffsetsMut<'a>>,
+        offsets: &mut TEXTOffsets<I>,
+        limit: OverlapCorrectionLimit,
+    ) -> DeferredErrors<
+        Vec<OffsetsOverlap<N, HeaderOffsetsName>>,
+        OffsetPairsOverlapError<N, HeaderOffsetsName>,
+    >
+    where
+        N: Copy,
+        I: HasRegion + AreNamedOffsets<N, Params = ()>,
+    {
+        // ASSUME incoming iterator is sorted (no debug assert since this would
+        // consume iterator)
+        let mut it = xs.into_iter().peekable();
+        let mut errors = vec![];
+        let mut overlaps = vec![];
+
+        let err = |txt_named, hdr_named, overlap| {
+            OffsetPairsOverlapError(OffsetsOverlap::new(txt_named, hdr_named, overlap))
+        };
+
+        if let Some(txt_ne) = offsets.as_nonempty_mut() {
+            let mut last_hdr_ne = None;
+            // Skip all HEADER offsets that come before TEXT offsets
+            for hdr_ne in it.by_ref() {
+                let end = hdr_ne.end();
+                last_hdr_ne = Some(hdr_ne);
+                if txt_ne.begin() < end {
+                    break;
+                }
+            }
+            // The next HEADER offset pair has an end offset that starts at or
+            // after the TEXT begin offset, and thus may overlap the beginning
+            // of TEXT, be totally within TEXT, or overlap the ending of TEXT.
+            if let Some(hdr_ne) = last_hdr_ne {
+                if hdr_ne.begin() < txt_ne.begin() {
+                    let txt_named = txt_ne.as_named1();
+                    // HEADER starts before TEXT. Check if the HEADER offsets
+                    // pair is for TEXT itself. If so, throw error regardless
+                    // since we already read it at this point and thus should
+                    // not alter it. If not, truncate if within the limit.
+                    if let Some(overlap_len) = hdr_ne.tail_overlap_pair(&txt_ne) {
+                        errors.push(err(txt_named, hdr_ne.as_named1(), overlap_len));
+                    } else if let Some(res) =
+                        hdr_ne.tail_overlap_pair_and_truncate(&txt_ne, limit.0)
+                    {
+                        let o = res.overlap.flip();
+                        if res.truncated {
+                            overlaps.push(o);
+                        } else {
+                            errors.push(OffsetPairsOverlapError(o));
+                        }
+                    }
+                } else {
+                    // HEADER begins within TEXT or after. Truncate TEXT if
+                    // within limit or throw error. In former case, return early
+                    // since we know that no more HEADER offsets can overlap.
+                    if let Some(res) = txt_ne.tail_overlap_pair_and_truncate(&hdr_ne, limit.0, ()) {
+                        if res.truncated {
+                            overlaps.push(res.overlap);
+                            return LogResult::new_ok(overlaps);
+                        }
+                        errors.push(OffsetPairsOverlapError(res.overlap));
+                    }
+                }
+            }
+        } else {
+            return LogResult::new_ok(vec![]);
+        }
+
+        // All the remaining HEADER offset pairs should now begin within TEXT or
+        // after. Try to get TEXT offsets as non-empty again since we may have
+        // truncated it down to empty in the above code.
+        if let Some(txt_ne) = offsets.as_nonempty_mut() {
+            let exceeded = peekable_map_while(it.by_ref(), |x| {
+                let n = txt_ne.exceeds_limit(x.begin(), limit.0)?;
+                let overlap = OffsetsOverlap::new(txt_ne.as_named1(), x.as_named1(), n);
+                Some(OffsetPairsOverlapError(overlap))
+            });
+            errors.extend(exceeded);
+            if let Some(res) = it
+                .next()
+                .and_then(|x| txt_ne.tail_overlap_pair_and_truncate(&x, limit.0, ()))
+            {
+                assert!(res.truncated, "final offset should be truncatable");
+                overlaps.push(res.overlap);
+            }
+        }
+        LogResult::new_from_err_iter(errors, (), ()).set_deferred_value(overlaps)
+    }
+}
+
+#[derive(From, Display, Error, Debug, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
+pub enum TruncateSuppTEXTOffsetsError {
+    Overlap(SuppToHeaderOffsetsValidationError),
+    Nextdata(DatasetOverflowError<SuppTextOffsetsName>),
+}
+
+impl InnerFinalHeaderOffsets0 {
+    pub(crate) fn into_no_supp_text(self) -> InnerFinalHeaderOffsets1 {
+        FinalHeaderOffsets_::new(
+            self.ptext,
+            Offsets::default(),
+            self.data,
+            self.analysis,
+            self.other,
+        )
+    }
+
+    pub(crate) fn add_supp<C>(
+        mut self,
+        mut stext: SupplementalTextOffsets,
+        reader: &TEXTReader,
+        conf: &C,
+    ) -> ErrorsResult<
+        (
+            InnerFinalHeaderOffsets1,
+            Option<OffsetsOverflow<SuppTextOffsetsName>>,
+            Vec<SuppToHeaderOffsetsOverlap>,
+        ),
+        (),
+        TruncateSuppTEXTOffsetsError,
+    >
+    where
+        C: AsRef<ReadOffsetConfig>,
+    {
+        self.supp_errors(&mut stext, reader, conf)
+            .map_ok_value(|(overflow, overlaps)| {
+                let ret = FinalHeaderOffsets_::new(
+                    self.ptext,
+                    stext,
+                    self.data,
+                    self.analysis,
+                    self.other,
+                );
+                (ret, overflow, overlaps)
+            })
+    }
+
+    pub(crate) fn add_supp_new_other<C>(
+        mut self,
+        mut stext: SupplementalTextOffsets,
+        reader: &TEXTReader,
+        conf: &C,
+    ) -> ErrorsResult<
+        (
+            InnerFinalHeaderOffsets1,
+            usize,
+            Option<OffsetsOverflow<SuppTextOffsetsName>>,
+            Vec<SuppToHeaderOffsetsOverlap>,
+        ),
+        (),
+        TruncateSuppTEXTOffsetsError,
+    >
+    where
+        C: AsRef<ReadOffsetConfig>,
+    {
+        self.supp_errors(&mut stext, reader, conf)
+            .map_ok_value(|(overflow, overlaps)| {
+                let new_index = self.push_other_unchecked(stext);
+                let ret = self.into_no_supp_text();
+                (ret, new_index, overflow, overlaps)
+            })
+    }
+
+    pub(crate) fn add_supp_replace_other<C>(
+        mut self,
+        mut stext: SupplementalTextOffsets,
+        reader: &TEXTReader,
+        other_index: usize,
+        conf: &C,
+    ) -> ErrorsResult<
+        (
+            InnerFinalHeaderOffsets1,
+            Option<OffsetsOverflow<SuppTextOffsetsName>>,
+            Vec<SuppToHeaderOffsetsOverlap>,
+        ),
+        (),
+        TruncateSuppTEXTOffsetsError,
+    >
+    where
+        C: AsRef<ReadOffsetConfig>,
+    {
+        if let Some((xs, _)) = self.other.as_mut() {
+            xs[other_index].offsets = Offsets::default();
+        }
+        self.supp_errors(&mut stext, reader, conf)
+            .map_ok_value(|(overflow, overlaps)| {
+                if let Some((xs, _)) = self.other.as_mut() {
+                    xs[other_index].offsets = stext.to_other();
+                }
+                let ret = self.into_no_supp_text();
+                (ret, overflow, overlaps)
+            })
+    }
+
+    fn push_other_unchecked(&mut self, stext: SupplementalTextOffsets) -> usize {
+        if let Some((xs, _)) = self.other.as_mut() {
+            let i = xs.len().get();
+            xs.push(IndexedOtherOffsets::new(i, stext.to_other()));
+            i
+        } else {
+            let seg = IndexedOtherOffsets::new(0, stext.to_other());
+            // TODO totally arbitrary other width value because there are no
+            // real other segments in this case.
+            self.other = Some((nev![seg], OtherWidth::default()));
+            0
+        }
+    }
+
+    fn supp_errors<C>(
+        &mut self,
+        stext: &mut SupplementalTextOffsets,
+        reader: &TEXTReader,
+        conf: &C,
+    ) -> ErrorsResult<
+        (
+            Option<OffsetsOverflow<SuppTextOffsetsName>>,
+            Vec<SuppToHeaderOffsetsOverlap>,
+        ),
+        (),
+        TruncateSuppTEXTOffsetsError,
+    >
+    where
+        C: AsRef<ReadOffsetConfig>,
+    {
+        let overlap_limit = conf.as_ref().overlap_correction_limit;
+        let overflow_res = if let Some(ne) = stext.as_nonempty_mut() {
+            ne.truncate_dataset_len((), reader, conf)
+                .map_err(TruncateSuppTEXTOffsetsError::from)
+        } else {
+            Ok(None)
+        };
+        let overlap_res = self
+            .validate_supp_text(stext, overlap_limit)
+            .map_errors(TruncateSuppTEXTOffsetsError::from)
+            .set_err_value(());
+        overflow_res.into_nowarn().zip_commutative(overlap_res)
+    }
+
+    /// Ensure supp TEXT does not overlap other offsets or HEADER.
+    ///
+    /// This will either truncate offsets here (the HEADER) or truncate the
+    /// supplied offset (from TEXT), limit permitting.
+    pub(crate) fn validate_supp_text(
+        &mut self,
+        stext: &mut SupplementalTextOffsets,
+        limit: OverlapCorrectionLimit,
+    ) -> DeferredErrors<Vec<SuppToHeaderOffsetsOverlap>, SuppToHeaderOffsetsValidationError> {
+        let contains = self
+            .contains_offsets(stext, ())
+            .map(OffsetsValidationError::from);
+        let hs = self.as_mut_nonempty_non_ptext_offsets();
+        Self::fix_offsets_from_text_overlap_non_ptext(hs, stext, limit)
+            .map_errors(OffsetsValidationError::from)
+            .extend_errors(contains, |v| v)
+            .and_then_deferred(|mut overlaps| {
+                self.fix_offsets_from_text_overlap_ptext(stext, limit)
+                    .map_errors(OffsetsValidationError::from)
+                    .repack_errors()
+                    .map_deferred_value(|overlap| {
+                        overlaps.extend(overlap);
+                        overlaps
+                    })
+            })
+    }
+
+    /// Truncate offsets (not primary TEXT) that exceed EOF or $NEXTDATA.
+    ///
+    /// Return amount truncated for each offset pair or error if truncation
+    /// amount is beyond limit.
+    pub(crate) fn try_truncate_non_primary_text(
+        &mut self,
+        reader: &TEXTReader,
+        conf: &ReadOffsetConfig,
+    ) -> ErrorsResult<Vec<HeaderOffsetsOverflow>, (), DatasetOverflowError<HeaderOffsetsName>> {
+        let bounds = reader.dataset_offsets();
+        let dataset_nbytes = bounds.offsets.nbytes();
+        let dataset_end = RelativeOffset(dataset_nbytes.0);
+        let limit = conf.dataset_overflow_limit;
+        let mut overlaps = vec![];
+        let mut errors = vec![];
+        for ne in self.as_mut_nonempty_non_ptext_offsets() {
+            if let Some(res) = ne.tail_overlap_offset_and_truncate(dataset_end, limit.0) {
+                let o = OffsetsOverflow::new(
+                    res.offsets,
+                    res.overflow,
+                    dataset_nbytes,
+                    bounds.from_nextdata,
+                );
+                if res.truncated {
+                    overlaps.push(o);
+                } else {
+                    errors.push(DatasetOverflowError(o));
+                }
+            }
+        }
+        LogResult::new_from_err_iter(errors, overlaps, ())
+    }
+
+    /// Return overlap or error if `offsets` overlaps primary TEXT.
+    fn fix_offsets_from_text_overlap_ptext<I, N>(
+        &self,
+        offsets: &mut TEXTOffsets<I>,
+        limit: OverlapCorrectionLimit,
+    ) -> DeferredError<
+        Option<OffsetsOverlap<N, HeaderOffsetsName>>,
+        OffsetPairsOverlapError<N, HeaderOffsetsName>,
+    >
+    where
+        N: Copy,
+        I: HasRegion + AreNamedOffsets<N, Params = ()>,
+    {
+        let mut error = None;
+        let mut overlap = None;
+        let ptext = &self.ptext;
+        if let Some(txt_ne) = offsets.as_nonempty_mut() {
+            if ptext.begin() < txt_ne.begin() {
+                let txt_named = txt_ne.as_named1();
+                // Primary TEXT starts before other. If any overlap throw error
+                // because primary TEXT has already been read and cannot be
+                // altered.
+                if let Some(overlap_len) = ptext.tail_overlap_pair(&txt_ne) {
+                    let e = OffsetsOverlap::new(txt_named, ptext.as_named1(), overlap_len);
+                    error = Some(OffsetPairsOverlapError(e));
+                }
+            } else {
+                // HEADER begins within TEXT or after. Truncate TEXT if
+                // within limit or throw error. In former case, return early
+                // since we know that no more HEADER offsets can overlap.
+                if let Some(res) = txt_ne.tail_overlap_pair_and_truncate(ptext, limit.0, ()) {
+                    if res.truncated {
+                        overlap = Some(res.overlap);
+                        return LogResult::new_ok(overlap);
+                    }
+                    error = Some(OffsetPairsOverlapError(res.overlap));
+                }
+            }
+        }
+        LogResult::new_deferred_maybe(overlap, error)
+    }
+}
+
+impl InnerFinalHeaderOffsets {
+    pub(crate) fn into_nonempty(self) -> Option<InnerFinalHeaderOffsets0> {
+        self.ptext
+            .as_nonempty()
+            .map(|ptext| FinalHeaderOffsets_::new(ptext, (), self.data, self.analysis, self.other))
+    }
+
+    // fn add_supp(
+    //     self,
+    //     stext: SupplementalTextOffsets,
+    //     limit: OverlapCorrectionLimit,
+    // ) -> DeferredErrors<
+    //     (InnerFinalHeaderOffsets0, Vec<SuppToHeaderOffsetsOverlap>),
+    //     SuppToHeaderOffsetsValidationError,
+    // > {
+    //     let contains = self
+    //         .contains_offsets(&stext, ())
+    //         .map(OffsetsValidationError::from);
+    //     let hs = self.as_mut_nonempty_non_ptext_offsets();
+    //     Self::fix_offsets_from_text_overlap_non_ptext(hs, &mut stext, limit)
+    //         .map_errors(OffsetsValidationError::from)
+    //         .extend_errors(contains, |v| v)
+    //         .and_then_deferred(|mut overlaps| {
+    //             self.fix_offsets_from_text_overlap_ptext(stext, limit)
+    //                 .map_errors(OffsetsValidationError::from)
+    //                 .repack_errors()
+    //                 .map_deferred_value(|overlap| {
+    //                     overlaps.extend(overlap);
+    //                     overlaps
+    //                 })
+    //         })
+    // }
+
+    /// Truncate primary TEXT offsets that exceed EOF.
+    ///
+    /// Return the amount that was truncated (possibly none) on success, or
+    /// return error if truncation would exceed limit set by user.
+    pub(crate) fn try_truncate_primary_text(
+        &mut self,
+        reader: &HeaderReader,
+        conf: &ReadOffsetConfig,
+    ) -> Result<NBytes, PrimaryTEXTOverflowError> {
+        let dataset_nbytes = reader.dataset_len();
+        let dataset_end = RelativeOffset(dataset_nbytes.0);
+        let limit = conf.dataset_overflow_limit.0;
+        if let Some(ne) = self.ptext.as_nonempty_mut() {
+            if let Some(res) = ne.tail_overlap_offset_and_truncate(dataset_end, limit, ()) {
+                if res.truncated {
+                    Ok(res.overflow.to_monoid())
+                } else {
+                    let e = PrimaryTEXTOverflowError::new(
+                        res.offsets.pair,
+                        reader.dataset_abs_begin(),
+                        reader.inner().file_len(),
+                        res.overflow,
+                    );
+                    Err(e)
+                }
+            } else {
+                Ok(NBytes(0))
+            }
+        } else {
+            Ok(NBytes(0))
+        }
+    }
+
+    /// Make new collection of HEADER offsets.
+    ///
+    /// Will throw errors for overlapping offsets.
+    fn try_new(
+        text: PrimaryTextOffsets,
+        data: HeaderDataOffsets,
+        analysis: HeaderAnalysisOffsets,
+        // TODO ensure all indices are unique.
+        os: FinalOtherOffsets,
+    ) -> Result<
+        (Self, Vec<HeaderToHeaderOffsetsOverlap>),
+        ErrorGroup<NewFinalHeaderOffsetsError, OffsetsValidationSummary>,
+    > {
+        PrimaryHeaderOffsets::try_new(text, data, analysis)
+            .set_err_value(())
+            .map_errors(NewFinalHeaderOffsetsError::from)
+            .and_then_nowarn_commutative(|primary| {
+                // set limit to zero so that any overlap causes an error
+                Self::try_new_with_limit(primary, os, OverlapCorrectionLimit::default())
+                    .map_errors(NewFinalHeaderOffsetsError::from)
+            })
+            .group()
+            .resolve_nowarn()
+    }
+
+    pub(crate) fn try_new_with_limit(
+        primary: PrimaryHeaderOffsets,
+        other: FinalOtherOffsets,
+        limit: OverlapCorrectionLimit,
+    ) -> ErrorsResult<(Self, Vec<HeaderToHeaderOffsetsOverlap>), (), HeaderOffsetsValidationError>
+    {
+        let (ptext, data, analysis) = primary.split();
+        let mut ret = Self::new(ptext, (), data, analysis, other);
+        ret.validate(limit).map_ok_value(|overlaps| (ret, overlaps))
+    }
+
+    /// Ensure HEADER offset pairs don't overlap and start after HEADER itself
+    ///
+    /// HEADER overlap are always fatal since the start of an offset pair cannot
+    /// be changed. Overlaps with other offset pairs may be non-fatal if the
+    /// overlap is smaller than the correction limit.
+    fn validate(
+        &mut self,
+        limit: OverlapCorrectionLimit,
+    ) -> ErrorsResult<Vec<HeaderToHeaderOffsetsOverlap>, (), HeaderOffsetsValidationError> {
+        self.find_or_fix_header_overlaps(limit)
+            .map_errors(OffsetsValidationError::from)
+            .extend_errors(
+                self.contains_header_offsets()
+                    .map(OffsetsValidationError::from),
+                |_| (),
+            )
+    }
+
+    fn contains_header_offsets(&self) -> impl Iterator<Item = InHeaderError<HeaderOffsetsName>> {
+        // Primary offsets were already checked against the first 58 bytes, but
+        // now it may be longer since we are including OTHER so it needs to be
+        // checked again.
+        let t = self.contains_offsets(&self.ptext, ());
+        let d = self.contains_offsets(&self.data, ());
+        let a = self.contains_offsets(&self.analysis, ());
+        let os = self
+            .as_others()
+            .map(|o| self.contains_offsets(&o.offsets, o.index));
+        [t, d, a].into_iter().chain(os).flatten()
+    }
+
+    fn as_others(&self) -> impl Iterator<Item = &IndexedOtherOffsets> {
+        self.other.iter().flat_map(|(os, _)| os.iter())
+    }
+
+    fn find_or_fix_header_overlaps(
+        &mut self,
+        limit: OverlapCorrectionLimit,
+    ) -> ErrorsResult<Vec<HeaderToHeaderOffsetsOverlap>, (), HeaderOffsetPairOverlapOverlapError>
+    {
+        let pairs: Vec<_> = self.as_mut_nonempty_offsets().collect();
+        debug_assert!(
+            pairs.is_sorted_by_key(IsOffsetPair::slice_pair),
+            "not sorted"
+        );
+        let tmp: Vec<_> = pairs.iter().map(|x| (x.begin(), x.as_named1())).collect();
+        let mut errors = vec![];
+        let mut fixed = vec![];
+        let plen = pairs.len().saturating_sub(1);
+        for (i, p) in pairs.into_iter().enumerate().take(plen) {
+            let tail = tmp[i..].split_first().map(|x| x.1);
+            let mut ts = tail.iter().copied().flatten().peekable();
+            let exceeded = peekable_map_while(ts.by_ref(), |(begin, named)| {
+                let n = p.exceeds_limit(*begin, limit.0)?;
+                let overlap = OffsetsOverlap::new(p.as_named1(), *named, n);
+                Some(OffsetPairsOverlapError(overlap))
+            });
+            errors.extend(exceeded);
+            if let Some(res) = ts
+                .next()
+                .and_then(|(_, named)| p.tail_overlap_pair_and_truncate(named, limit.0))
+            {
+                assert!(res.truncated, "final offset should be truncatable");
+                fixed.push(res.overlap);
+            }
+        }
+        LogResult::new_from_err_iter(errors, fixed, ())
+    }
+
+    // TODO not DRY
+    fn as_mut_nonempty_offsets(&mut self) -> impl Iterator<Item = AnyHeaderOffsetsMut<'_>> {
+        let req = [
+            self.ptext.as_nonempty_mut().map(AnyHeaderOffsetsMut::Text),
+            self.data
+                .as_nonempty_mut()
+                .map(AnyNonPrimaryTextHeaderOffsetsMut::Data)
+                .map(AnyHeaderOffsetsMut::NonText),
+            self.analysis
+                .as_nonempty_mut()
+                .map(AnyNonPrimaryTextHeaderOffsetsMut::Analysis)
+                .map(AnyHeaderOffsetsMut::NonText),
+        ];
+        self.other
+            .iter_mut()
+            .flat_map(|(os, _)| os.iter_mut())
+            .filter_map(|x| {
+                x.offsets
+                    .as_nonempty_mut()
+                    .map(|y| AnyNonPrimaryTextHeaderOffsetsMut::Other(y, x.index))
+                    .map(AnyHeaderOffsetsMut::NonText)
+            })
+            .chain(req.into_iter().flatten())
+            .sorted_by_key(IsOffsetPair::slice_pair)
+    }
 }
 
 impl FinalHeaderOffsets {
@@ -206,25 +843,28 @@ impl FinalHeaderOffsets {
 
     /// Ensure DATA/ANALYSIS from TEXT do not overlap other offsets or HEADER.
     ///
-    /// This will either truncate offsets here (the HEADER) or truncate the
-    /// supplied offset (from TEXT), limit permitting.
+    /// Primary and supplemental TEXT offsets will not be modified since
+    /// they have already been read.
+    ///
+    /// Furthermore, the HEADER offset matching `I` in `text_offsets` will also
+    /// not be touched since these are expected to overlap if both are nonempty.
     pub(crate) fn validate_text_data_or_analysis<I>(
         &mut self,
-        s: &mut TEXTOffsets<I>,
+        text_offsets: &mut TEXTOffsets<I>,
         limit: OverlapCorrectionLimit,
     ) -> DeferredErrors<Vec<TextToHeaderOffsetsOverlap>, TextToHeaderOffsetsValidationError>
     where
         I: HasRegion + AreNamedOffsets<TextOffsetsName, Params = ()> + IsDataOrAnalysis,
     {
         let contains = self
-            .contains_offsets(s, ())
+            .contains_offsets(text_offsets, ())
             .map(OffsetsValidationError::from);
         let hs = self.as_mut_nonempty_offsets_no_data_analysis::<I>();
-        Self::fix_offsets_from_text_overlap_non_ptext(hs, s, limit)
+        Self::fix_offsets_from_text_overlap_non_ptext(hs, text_offsets, limit)
             .map_errors(OffsetsValidationError::from)
             .extend_errors(contains, |v| v)
             .and_then_deferred(|mut overlaps| {
-                self.fix_offsets_from_text_overlap_ptext(s, limit)
+                self.fix_offsets_from_text_overlap_ptext(text_offsets, limit)
                     .map_errors(OffsetsValidationError::from)
                     .repack_errors()
                     .map_deferred_value(|overlap| {
@@ -247,72 +887,6 @@ impl FinalHeaderOffsets {
     /// Return reader for OTHER segments.
     pub(crate) fn others_reader(&self) -> OthersReader {
         OthersReader::new(self.as_others().copied().collect())
-    }
-
-    /// Truncate primary TEXT offsets that exceed EOF.
-    ///
-    /// Return the amount that was truncated (possibly none) on success, or
-    /// return error if truncation would exceed limit set by user.
-    pub(crate) fn try_truncate_primary_text(
-        &mut self,
-        reader: &HeaderReader,
-        conf: &ReadOffsetConfig,
-    ) -> Result<NBytes, PrimaryTEXTOverflowError> {
-        let dataset_nbytes = reader.dataset_len();
-        let dataset_end = RelativeOffset(dataset_nbytes.0);
-        let limit = conf.dataset_overflow_limit.0;
-        if let Some(ne) = self.text.as_nonempty_mut() {
-            if let Some(res) = ne.tail_overlap_offset_and_truncate(dataset_end, limit, ()) {
-                if res.truncated {
-                    Ok(res.overflow.to_monoid())
-                } else {
-                    let e = PrimaryTEXTOverflowError::new(
-                        res.offsets.pair,
-                        reader.dataset_abs_begin(),
-                        reader.inner().file_len(),
-                        res.overflow,
-                    );
-                    Err(e)
-                }
-            } else {
-                Ok(NBytes(0))
-            }
-        } else {
-            Ok(NBytes(0))
-        }
-    }
-
-    /// Truncate offsets (not primary TEXT) that exceed EOF or $NEXTDATA.
-    ///
-    /// Return amount truncated for each offset pair or error if truncation
-    /// amount is beyond limit.
-    pub(crate) fn try_truncate_non_primary_text(
-        &mut self,
-        reader: &TEXTReader,
-        conf: &ReadOffsetConfig,
-    ) -> ErrorsResult<Vec<HeaderOffsetsOverflow>, (), DatasetOverflowError<HeaderOffsetsName>> {
-        let bounds = reader.dataset_offsets();
-        let dataset_nbytes = bounds.offsets.nbytes();
-        let dataset_end = RelativeOffset(dataset_nbytes.0);
-        let limit = conf.dataset_overflow_limit;
-        let mut overlaps = vec![];
-        let mut errors = vec![];
-        for ne in self.as_mut_nonempty_non_ptext_offsets() {
-            if let Some(res) = ne.tail_overlap_offset_and_truncate(dataset_end, limit.0) {
-                let o = OffsetsOverflow::new(
-                    res.offsets,
-                    res.overflow,
-                    dataset_nbytes,
-                    bounds.from_nextdata,
-                );
-                if res.truncated {
-                    overlaps.push(o);
-                } else {
-                    errors.push(DatasetOverflowError(o));
-                }
-            }
-        }
-        LogResult::new_from_err_iter(errors, overlaps, ())
     }
 
     /// Set OTHER offsets at index to empty.
@@ -347,6 +921,7 @@ impl FinalHeaderOffsets {
         self.other.iter().flat_map(|(os, _)| os.iter())
     }
 
+    /// Return overlap or error if `offsets` overlaps primary TEXT.
     fn fix_offsets_from_text_overlap_ptext<I, N>(
         &self,
         offsets: &mut TEXTOffsets<I>,

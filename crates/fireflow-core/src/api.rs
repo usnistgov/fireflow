@@ -17,10 +17,14 @@ use crate::core::{
 use crate::data::{DataSchemaDiagnostics, EventOverRangeError};
 use crate::fixed_vec::OneOrTwo;
 use crate::header::final_offsets::{
-    FinalHeaderOffsets, OffsetsValidationError, PrimaryTEXTOverflowError,
-    SuppToHeaderOffsetsValidationError, TextToHeaderOrSuppOffsetsValidationError,
+    FinalHeaderOffsets, InnerFinalHeaderOffsets0, InnerFinalHeaderOffsets1, OffsetsValidationError,
+    PrimaryTEXTOverflowError, TextToHeaderOrSuppOffsetsValidationError,
+    TruncateSuppTEXTOffsetsError,
 };
-use crate::header::{GuessVersionError, Header, HeaderError, KeywordVersionScores};
+use crate::header::{
+    GuessVersionError, Header, HeaderError, HeaderInner, KeywordVersionScores,
+    OriginalHeaderOffsets,
+};
 use crate::io::{
     AnyReader, FlatTEXTOutputInner, scan_dataset_boundaries_buffered, scan_dataset_boundaries_mmap,
 };
@@ -38,8 +42,8 @@ use crate::segment::read::{
     KeyedReqSegment as _, NonEmptyOffsets, OffsetPairsOverlapError, OffsetsOverlap,
     OptOffsetsError, OptPairResult, OptSegmentKeyError, OriginalOffsets, PairResult,
     PrimaryTextOffsets, ReqOffsetsError, ReqSegmentKeyError, SuppOffsetsOverflow,
-    SuppTextOffsetsName, SuppToHeaderOffsetsOverlap, SupplementalTextOffsets, TEXTOffsets,
-    TextOffsetsName, TextToHeaderOrSuppOffsetsOverlap,
+    SuppToHeaderOffsetsOverlap, SupplementalTextOffsets, TEXTOffsets, TextOffsetsName,
+    TextToHeaderOrSuppOffsetsOverlap,
 };
 use crate::std_index::index::{RawStdKeyIndex, StdLookupTx};
 use crate::text::keywords::{
@@ -126,9 +130,10 @@ pub fn fcs_read_header(
         .map_err(IOAnonErrorGroup::new_pure_one)
         .into_log()
         .and_then_commutative(|mut hreader| {
-            Header::read(&mut hreader, conf)
-                .map_error(|e| e.fmap(ReadHeaderError::from))
-                .map_ok_value(|out| out.header)
+            unimplemented!()
+            // Header::read(&mut hreader, conf)
+            //     .map_error(|e| e.fmap(ReadHeaderError::from))
+            //     .map_ok_value(|out| out.header)
             // .warnings_to_pure_errors(&conf.shared, ReadHeaderError::from)
         })
         .deanonymize()
@@ -1022,10 +1027,9 @@ pub enum ReadFlatDatasetFromKwsOutputWarning {
 #[derive(From, Display, Error, Debug, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum STextOffsetsError {
+    Truncate(TruncateSuppTEXTOffsetsError),
     ReqOffsets(ReqOffsetsError<Beginstext, Endstext>),
-    Overlap(SuppToHeaderOffsetsValidationError),
     Duplicated(DuplicateSTextError),
-    Nextdata(DatasetOverflowError<SuppTextOffsetsName>),
 }
 
 /// Warning when looking up and parsing supplemental TEXT offsets from primary TEXT.
@@ -1647,7 +1651,7 @@ impl FlatTEXTOutput {
     where
         C: AsRef<ReadFlatTEXTInnerConfig> + AsRef<ReadHeaderInnerConfig> + AsRef<ReadOffsetConfig>,
     {
-        Header::read(&mut reader, conf)
+        HeaderInner::read(&mut reader, conf)
             .map_commutative_warnings(HeaderOrFlatTEXTWarning::from)
             .map_pure_errors(HeaderOrFlatTextError::from)
             .and_then_commutative(|out| {
@@ -1660,7 +1664,7 @@ impl FlatTEXTOutput {
     /// Read flat TEXT from file handle with offsets from HEADER.
     fn read_from_header<C>(
         mut reader: HeaderReader,
-        mut header: Header,
+        mut header: HeaderInner,
         start_time: Instant,
         conf: &C,
     ) -> WarningsAndIOGroupResult<
@@ -1685,14 +1689,13 @@ impl FlatTEXTOutput {
             }
         };
 
-        let ptext_offsets: &PrimaryTextOffsets = header.final_offsets.as_ref();
-
-        let Some(ne_ptext_offsets) = ptext_offsets.as_nonempty() else {
+        let Some(ne_final) = header.final_offsets.into_nonempty() else {
             let e = IOErrorGroup::new_pure_one(EmptyTEXTError.into());
             return LogResult::new_err(e);
         };
 
-        let ptext_bytes = io_to_log!(ne_ptext_offsets.read_contents(reader.inner_mut()));
+        let ptext_offsets = ne_final.ptext();
+        let ptext_bytes = io_to_log!(ne_final.ptext().read_contents(reader.inner_mut()));
 
         let ptext_ne_slice = ptext_bytes.as_ref();
         let delim_res = split_first_delim(ptext_ne_slice, hconf)
@@ -1733,12 +1736,14 @@ impl FlatTEXTOutput {
             })
             .and_then_commutative(
                 |(delim, prim_idx, mut nonstd, pdiag, nextdata, mut treader)| {
-                    SuppTEXTOffsetsOutput::lookup(&prim_idx.std, &mut header, &treader, conf)
+                    let v = header.version;
+                    let o = &mut header.original_offsets;
+                    SuppTEXTOffsetsOutput::lookup(&prim_idx.std, v, ne_final, o, &treader, conf)
                         .map_commutative_warnings(ParseFlatTEXTWarning::from)
                         .map_errors(ParseFlatTEXTError::from)
                         .group()
                         .map_error(IOErrorGroup::Pure)
-                        .and_then_commutative(|supp_out| {
+                        .and_then_commutative(|(supp_out, supp_final)| {
                             let ne_offsets =
                                 supp_out.as_offset_pair().and_then(|p| p.as_nonempty());
                             if let Some(ne) = ne_offsets {
@@ -1762,7 +1767,7 @@ impl FlatTEXTOutput {
                                         supp_diag
                                             .concat_nonunique(out, c.allow_nonunique)
                                             .map_ok_value(|inner| {
-                                                (inner, supp_out, Some(supp_diag))
+                                                (inner, supp_out, supp_final, Some(supp_diag))
                                             })
                                             .map_warnings_and_errors(ParseKeywordsIssue::from)
                                             .map_commutative_warnings(ParseFlatTEXTWarning::from)
@@ -1772,19 +1777,20 @@ impl FlatTEXTOutput {
                                     },
                                 )
                             } else {
-                                LogResult::new_ok((prim_idx, supp_out, None))
+                                LogResult::new_ok((prim_idx, supp_out, supp_final, None))
                             }
                         })
-                        .map_ok_value(|(idx, supp_out, sdiag)| {
-                            (idx, nonstd, nextdata, supp_out, pdiag, sdiag, treader)
+                        .map_ok_value(|(idx, supp_out, supp_final, sdiag)| {
+                            (
+                                idx, nonstd, nextdata, supp_out, supp_final, pdiag, sdiag, treader,
+                            )
                         })
                 },
             )
             .and_then_commutative(
-                |(idx, nonstd, nextdata, stext_offsets, pout, sout, tread)| {
+                |(idx, nonstd, nextdata, stext_offsets, supp_final, pout, sout, tread)| {
                     // Check if any HEADER offsets exceed $NEXTDATA
-                    let hdr_trunc_res = header
-                        .final_offsets
+                    let hdr_trunc_res = ne_final
                         .try_truncate_non_primary_text(&tread, conf.as_ref())
                         .nowarn_into_warn()
                         .map_errors(ParseFlatTEXTError::from)
@@ -2629,10 +2635,17 @@ impl SuppTEXTOffsetsOutput {
 
     fn lookup<C>(
         index: &StdKeywords,
-        header: &mut Header,
+        version: Version,
+        header: InnerFinalHeaderOffsets0,
+        original_offsets: &mut OriginalHeaderOffsets,
         reader: &TEXTReader,
         conf: &C,
-    ) -> WarningsAndErrorsResult<Self, (), STextOffsetsWarning, STextOffsetsError>
+    ) -> WarningsAndErrorsResult<
+        (Self, InnerFinalHeaderOffsets1),
+        (),
+        STextOffsetsWarning,
+        STextOffsetsError,
+    >
     where
         C: AsRef<ReadFlatTEXTInnerConfig> + AsRef<ReadOffsetConfig>,
     {
@@ -2672,53 +2685,55 @@ impl SuppTEXTOffsetsOutput {
         }
 
         let hconf: &ReadFlatTEXTInnerConfig = conf.as_ref();
-        let oconf: &ReadOffsetConfig = conf.as_ref();
         let config_corr = hconf.supp_text_correction;
 
-        let validate_offsets =
-            |hdr: &mut Header, mut final_supp: SupplementalTextOffsets, orig_supp, other_index| {
-                let overlap_limit = oconf.overlap_correction_limit;
-                let overflow_res = if let Some(ne) = final_supp.as_nonempty_mut() {
-                    ne.truncate_dataset_len((), reader, conf)
-                        .map_err(STextOffsetsError::from)
-                        .into_log()
-                } else {
-                    LogResult::new_ok(None)
-                };
-                let overlap_res = hdr
-                    .final_offsets
-                    .validate_supp_text(&mut final_supp, overlap_limit)
-                    .map_errors(STextOffsetsError::from)
-                    .set_err_value(());
-                match hconf.process_supp_text {
-                    ProcessSuppText::Ignore => panic!("should have been ignored earlier"),
-                    ProcessSuppText::Other => {
-                        let i = hdr.final_offsets.push_other_unchecked(final_supp);
-                        overflow_res
-                            .zip_commutative(overlap_res)
-                            .map_ok_value(|(overflow, overlaps)| {
-                                let converted = ConvertedSuppTEXTOffsets::new(
-                                    final_supp, orig_supp, i, overlaps, overflow,
-                                );
-                                Self::Other(converted)
-                            })
-                            .nowarn_into_warn()
-                    }
-                    ProcessSuppText::AsIs => overflow_res
-                        .zip_commutative(overlap_res)
-                        .map_ok_value(|(overflow, overlaps)| {
-                            let valid = ValidSuppTEXTOffsets::new(
-                                final_supp,
-                                orig_supp,
-                                other_index,
-                                overlaps,
-                                overflow,
-                            );
-                            Self::Valid(valid)
-                        })
-                        .nowarn_into_warn(),
-                }
-            };
+        let process_supp_text = hconf.process_supp_text;
+
+        // let validate_offsets = |hdr: InnerFinalHeaderOffsets0,
+        //                         mut final_supp: SupplementalTextOffsets,
+        //                         orig_supp,
+        //                         other_index| {
+        //     let overlap_limit = oconf.overlap_correction_limit;
+        //     let overflow_res = if let Some(ne) = final_supp.as_nonempty_mut() {
+        //         ne.truncate_dataset_len((), reader, conf)
+        //             .map_err(STextOffsetsError::from)
+        //             .into_log()
+        //     } else {
+        //         LogResult::new_ok(None)
+        //     };
+        //     let overlap_res = hdr
+        //         .validate_supp_text(&mut final_supp, overlap_limit)
+        //         .map_errors(STextOffsetsError::from)
+        //         .set_err_value(());
+        //     match hconf.process_supp_text {
+        //         ProcessSuppText::Ignore => panic!("should have been ignored earlier"),
+        //         ProcessSuppText::Other => {
+        //             let i = hdr.push_other_unchecked(final_supp);
+        //             overflow_res
+        //                 .zip_commutative(overlap_res)
+        //                 .map_ok_value(|(overflow, overlaps)| {
+        //                     let converted = ConvertedSuppTEXTOffsets::new(
+        //                         final_supp, orig_supp, i, overlaps, overflow,
+        //                     );
+        //                     Self::Other(converted)
+        //                 })
+        //                 .nowarn_into_warn()
+        //         }
+        //         ProcessSuppText::AsIs => overflow_res
+        //             .zip_commutative(overlap_res)
+        //             .map_ok_value(|(overflow, overlaps)| {
+        //                 let valid = ValidSuppTEXTOffsets::new(
+        //                     final_supp,
+        //                     orig_supp,
+        //                     other_index,
+        //                     overlaps,
+        //                     overflow,
+        //                 );
+        //                 Self::Valid(valid)
+        //             })
+        //             .nowarn_into_warn(),
+        //     }
+        // };
 
         // At this point, we have not yet overridden the version since we have
         // not read STEXT and therefore might not have all keywords. This puts
@@ -2730,7 +2745,7 @@ impl SuppTEXTOffsetsOutput {
         // despite it being optional pre-3.2. This all likely doesn't matter
         // much anyways since STEXT is seldom used.
         let ver = match hconf.version_override {
-            None => header.version,
+            None => version,
             Some(VersionOverride::Force(v)) => v,
             Some(VersionOverride::AutoDetect { .. }) => {
                 if index.contains_key(&RootKey::Begindata.to_std0())
@@ -2768,7 +2783,7 @@ impl SuppTEXTOffsetsOutput {
                 match res {
                     Ok(x) => LogResult::new_ok(x),
                     Err((x, es)) => {
-                        if hconf.process_supp_text.is_ignore() {
+                        if process_supp_text.is_ignore() {
                             LogResult::new_ok(x)
                         } else {
                             let flag = hconf.allow_missing_supp_text;
@@ -2809,7 +2824,7 @@ impl SuppTEXTOffsetsOutput {
                 match res {
                     Ok(x) => LogResult::new_ok(x),
                     Err((x, es)) => {
-                        if hconf.process_supp_text.is_ignore() {
+                        if process_supp_text.is_ignore() {
                             LogResult::new_ok(x)
                         } else {
                             let mut out = DeferredWarningsAndErrors::new_ok(x);
@@ -2821,79 +2836,102 @@ impl SuppTEXTOffsetsOutput {
             }
         };
 
+        macro_rules! final_no_supp {
+            () => {
+                header.into_no_supp_text()
+            };
+        }
+
+        macro_rules! final_no_supp_ok {
+            ($out:expr) => {
+                LogResult::new_ok(($out, final_no_supp!()))
+            };
+        }
+
         res.set_err_value(()).and_then_commutative(|offset_res| {
             match offset_res {
-                OffsetResult::Empty => LogResult::new_ok(Self::Empty),
+                OffsetResult::Empty => final_no_supp_ok!(Self::Empty),
                 OffsetResult::Malformed(uncorr) => {
-                    let out = if hconf.process_supp_text.is_ignore() {
+                    let out = if process_supp_text.is_ignore() {
                         Self::Ignored(Some(uncorr))
                     } else {
                         Self::Malformed(uncorr)
                     };
-                    LogResult::new_ok(out)
+                    final_no_supp_ok!(out)
                 }
                 OffsetResult::HalfParsed(half_parsed) => {
-                    let out = if hconf.process_supp_text.is_ignore() {
+                    let out = if process_supp_text.is_ignore() {
                         Self::Ignored(None)
                     } else {
                         Self::HalfParsed(half_parsed)
                     };
-                    LogResult::new_ok(out)
+                    final_no_supp_ok!(out)
                 }
                 OffsetResult::Missing => {
-                    let out = if hconf.process_supp_text.is_ignore() {
+                    let out = if process_supp_text.is_ignore() {
                         Self::Ignored(None)
                     } else {
                         Self::Unparsed
                     };
-                    LogResult::new_ok(out)
+                    final_no_supp_ok!(out)
                 }
                 OffsetResult::Valid(final_supp, orig_supp) => {
-                    // Return original without any processing if ignored
-                    if hconf.process_supp_text.is_ignore() {
-                        return LogResult::new_ok(Self::Ignored(Some(orig_supp)));
+                    // Return value when supp offsets are valid but ignored.
+                    macro_rules! valid_ignored_ok {
+                        () => {
+                            final_no_supp_ok!(Self::Ignored(Some(orig_supp)))
+                        };
                     }
 
-                    // Offsets found, check for validity
-                    let uncorr_ptxt = header.original_offsets.text;
-                    let uncorr_anal = header.original_offsets.analysis;
-                    let uncorr_others = &mut header.original_offsets.other[..];
+                    // Supp TEXT is identical to another offset pair. Keep
+                    // the other pair.
+                    //
+                    // TODO it may be necessary to configure which pair to
+                    // keep in the future.
+                    macro_rules! duplicated {
+                        ($loc:ident, $ret:expr) => {
+                            if process_supp_text.is_ignore() {
+                                let flag = hconf.allow_duplicated_supp_text;
+                                let e = DuplicateSTextError::new(orig_supp, AnyRegion::$loc, false);
+                                SwitchableErrorsResult::new_switchable3($ret, (), e, flag)
+                                    .map_switchable_errors(STextOffsetsError::from)
+                                    .switchable_into_commutative()
+                                    .map_commutative_warnings(STextOffsetsWarning::from)
+                                    .map_ok_value(|ret| (ret, final_no_supp!()))
+                            } else {
+                                valid_ignored_ok!()
+                            }
+                        };
+                    }
 
-                    let go = |loc, ret| {
-                        // Supp TEXT is identical to another offset pair. Keep
-                        // the other pair.
-                        //
-                        // TODO it may be necessary to configure which pair to
-                        // keep in the future.
-                        let flag = hconf.allow_duplicated_supp_text;
-                        let e = DuplicateSTextError::new(orig_supp, loc, false);
-                        SwitchableErrorsResult::new_switchable3(ret, (), e, flag)
-                            .map_switchable_errors(STextOffsetsError::from)
-                            .switchable_into_commutative()
-                            .map_commutative_warnings(STextOffsetsWarning::from)
-                    };
+                    let uncorr_ptxt = original_offsets.text;
+                    let uncorr_anal = original_offsets.analysis;
+                    let uncorr_others = &mut original_offsets.other[..];
 
                     if final_supp.is_empty() {
                         // supp TEXT is empty, return as-is
                         let valid =
                             ValidSuppTEXTOffsets::new(final_supp, orig_supp, None, vec![], None);
-                        LogResult::new_ok(Self::Valid(valid))
+                        if process_supp_text.is_ignore() {
+                            final_no_supp_ok!(Self::Valid(valid))
+                        } else {
+                            valid_ignored_ok!()
+                        }
                     } else if uncorr_ptxt == orig_supp {
                         // Primary and supp are identical, keep primary
-                        go(AnyRegion::Text, Self::DuplicatesPrimaryTEXT)
+                        duplicated!(Text, Self::DuplicatesPrimaryTEXT)
                     } else if uncorr_anal == orig_supp {
                         // Supp and ANALYSIS are the same, keep latter
-                        go(AnyRegion::Analysis, Self::DuplicatesAnalysis)
+                        duplicated!(Analysis, Self::DuplicatesAnalysis)
                     } else if let Some(i) = uncorr_others.iter().position(|s| s == &orig_supp) {
                         // Supp and one OTHER offset are the same. Choose what
                         // to do based on if supp is regarded as-is or as an
                         // OTHER segment.
-                        if matches!(hconf.process_supp_text, ProcessSuppText::Other) {
-                            go(AnyRegion::Other, Self::DuplicatesOther(i))
-                        } else {
-                            // ASSUME this will never be reached if
-                            // process_supp_text is "ignore"
-                            //
+                        match process_supp_text {
+                            ProcessSuppText::Ignore => valid_ignored_ok!(),
+                            ProcessSuppText::Other => {
+                                duplicated!(Other, Self::DuplicatesOther(i))
+                            }
                             // Supp text is considered as-is, keep Supp and
                             // remove matching OTHER with the assumption that
                             // Supp is actually a real supp text and not some
@@ -2905,23 +2943,63 @@ impl SuppTEXTOffsetsOutput {
                             //
                             // See FR-FCM-ZZZ4/MVa2011-06-30_fcs31.fcs for an
                             // example of this configuration
-                            header.final_offsets.remove_other(i);
-                            let flag = hconf.allow_duplicated_supp_text;
-                            let e = DuplicateSTextError::new(orig_supp, AnyRegion::Other, true);
-                            SwitchableErrorsResult::new_switchable3((), (), e, flag)
-                                .map_switchable_errors(STextOffsetsError::from)
-                                .switchable_into_commutative()
-                                .map_commutative_warnings(STextOffsetsWarning::from)
-                                .and_then_commutative(|()| {
-                                    validate_offsets(header, final_supp, orig_supp, Some(i))
-                                })
+                            ProcessSuppText::AsIs => {
+                                let flag = hconf.allow_duplicated_supp_text;
+                                let e = DuplicateSTextError::new(orig_supp, AnyRegion::Other, true);
+                                SwitchableErrorsResult::new_switchable3((), (), e, flag)
+                                    .map_switchable_errors(STextOffsetsError::from)
+                                    .switchable_into_commutative()
+                                    .map_commutative_warnings(STextOffsetsWarning::from)
+                                    .and_then_commutative(|()| {
+                                        header
+                                            .add_supp_replace_other(final_supp, reader, i, conf)
+                                            .map_errors(STextOffsetsError::from)
+                                            .nowarn_into_warn()
+                                    })
+                                    .map_ok_value(|(new_header, overflow, overlaps)| {
+                                        let valid = ValidSuppTEXTOffsets::new(
+                                            final_supp,
+                                            orig_supp,
+                                            Some(i),
+                                            overlaps,
+                                            overflow,
+                                        );
+                                        (Self::Valid(valid), new_header)
+                                    })
+                            }
                         }
                     } else {
                         // Supp not identical to anything else, check for
                         // overlaps and keep if there are none. ASSUME the
                         // HEADER offsets have already been validated and
                         // adjusted such that they do not overlap.
-                        validate_offsets(header, final_supp, orig_supp, None)
+                        match process_supp_text {
+                            ProcessSuppText::Ignore => valid_ignored_ok!(),
+                            ProcessSuppText::Other => header
+                                .add_supp_new_other(final_supp, reader, conf)
+                                .map_ok_value(|(new_header, other_index, overflow, overlaps)| {
+                                    let converted = ConvertedSuppTEXTOffsets::new(
+                                        final_supp,
+                                        orig_supp,
+                                        other_index,
+                                        overlaps,
+                                        overflow,
+                                    );
+                                    (Self::Other(converted), new_header)
+                                })
+                                .map_errors(STextOffsetsError::from)
+                                .nowarn_into_warn(),
+                            ProcessSuppText::AsIs => header
+                                .add_supp(final_supp, reader, conf)
+                                .map_ok_value(|(new_header, overflow, overlaps)| {
+                                    let valid = ValidSuppTEXTOffsets::new(
+                                        final_supp, orig_supp, None, overlaps, overflow,
+                                    );
+                                    (Self::Valid(valid), new_header)
+                                })
+                                .map_errors(STextOffsetsError::from)
+                                .nowarn_into_warn(),
+                        }
                     }
                 }
             }

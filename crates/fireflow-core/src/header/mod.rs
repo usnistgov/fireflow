@@ -31,6 +31,7 @@ use crate::text::keywords::{
 use crate::types::ascii_uint::{HeaderString, Uint8DigitOverflowError, UintZeroPad20};
 use crate::types::read_state::{CRC_LEN, DatasetOffset, HeaderReader, WriteFCSDigest};
 
+use final_offsets::InnerFinalHeaderOffsets;
 use fireflow_types::config::{
     AppendableFlag, ConfigFlag as _, EnumStrIter as _, ReadHeaderInnerConfig, ReadOffsetConfig,
     SelectVersionStrategy, VersionOverride,
@@ -118,6 +119,10 @@ impl<T> WriteHeaderSegments<T> {
     }
 }
 
+pub type Header = Header_<FinalHeaderOffsets>;
+
+pub type HeaderInner = Header_<InnerFinalHeaderOffsets>;
+
 /// Output from parsing the FCS header.
 ///
 /// Includes version and the three main segments (TEXT, DATA, ANALYSIS) plus
@@ -126,7 +131,7 @@ impl<T> WriteHeaderSegments<T> {
 /// Only valid segments are to be put in this struct (ie begin <= end).
 #[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-pub struct Header {
+pub struct Header_<F> {
     /// The offset in the FCS file where this HEADER appears.
     pub dataset_offset: DatasetOffset,
 
@@ -136,7 +141,7 @@ pub struct Header {
     /// The offsets as read from the header after overlap corrections.
     ///
     /// File length will not be considered, so offsets may exceed EOF.
-    pub final_offsets: FinalHeaderOffsets,
+    pub final_offsets: F,
 
     /// The offsets as originally written in the FCS file.
     pub original_offsets: OriginalHeaderOffsets,
@@ -157,14 +162,14 @@ pub struct Header {
 /// Result of parsing HEADER.
 #[derive(New)]
 pub struct ParseHeaderOutput {
-    pub(crate) header: Header,
+    pub(crate) header: HeaderInner,
     pub(crate) read_end: Instant,
 }
 
 type OtherSegmentLenResult<T> =
     Result<(Vec<OtherOffsetsToWrite<T>>, RelativeOffset), <u64 as TryInto<T>>::Error>;
 
-impl Header {
+impl HeaderInner {
     pub fn read<C>(
         reader: &mut HeaderReader,
         conf: &C,
@@ -205,7 +210,7 @@ impl Header {
                 let original =
                     OriginalHeaderOffsets::new(text_orig, data_orig, analysis_orig, os_orig);
                 let d = reader.dataset_abs_begin();
-                FinalHeaderOffsets::try_new_with_limit(primary, os_final, limit)
+                InnerFinalHeaderOffsets::try_new_with_limit(primary, os_final, limit)
                     .map_errors(HeaderError::from)
                     .nowarn_into_warn()
                     .group()

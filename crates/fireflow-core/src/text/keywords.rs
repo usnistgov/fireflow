@@ -4,7 +4,7 @@ use crate::logging::{
     DeferredError, DeferredSwitchableErrors, LogResult, ResultExt as _, WarningAndErrorResult,
 };
 use crate::macros::impl_newtype_try_from;
-use crate::segment::read::{IsOffsetPair as _, PrimaryTextOffsets};
+use crate::segment::read::{IsOffsetPair as _, PrimaryNonEmptyTextOffsets};
 use crate::std_index::index::{LookupAction, StdLookupTx};
 use crate::text::byteord::{ArrayByteOrd, BitsOrChars, Endian, NewByteOrdError, NoByteOrd};
 use crate::text::datetimes::{BeginDateTime, EndDateTime};
@@ -141,13 +141,14 @@ impl Nextdata {
     // destroying many other things
     pub(crate) fn lookup_ro<C>(
         index: &StdKeywords,
-        primary_text: &PrimaryTextOffsets,
+        ptext: &PrimaryNonEmptyTextOffsets,
         reader: HeaderReader,
         conf: &C,
     ) -> WarningAndErrorResult<(Option<Self>, TEXTReader), (), ReadNextdataError, LookupNextdataError>
     where
         C: AsRef<ReadFlatTEXTInnerConfig>,
     {
+        let ptext_rel_end = ptext.end();
         Self::lookup_ro_inner(index, conf.as_ref())
             .map_errors(LookupNextdataError::from)
             .and_then_nowarn_commutative(|nextdata| {
@@ -160,13 +161,8 @@ impl Nextdata {
                     let n = RelativeOffset::from(n64);
                     if n64 == 0 {
                         Ok(reader.into_text_reader_no_nextdata())
-                    } else if let Some(ptext_end) = primary_text.as_nonempty().map(|t| t.end())
-                        // TODO this should always be some since we know that
-                        // the TEXT segment is non-empty (otherwise how did we
-                        // get $NEXTDATA?)
-                        && n < ptext_end
-                    {
-                        let e = NextdataInPrimaryError(nd, ptext_end);
+                    } else if n < ptext_rel_end {
+                        let e = NextdataInPrimaryError(nd, ptext_rel_end);
                         Err(LookupNextdataError::PrimaryTEXT(e))
                     } else {
                         reader

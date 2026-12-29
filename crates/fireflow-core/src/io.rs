@@ -1,10 +1,10 @@
 use crate::api::{
-    FlatDatasetFromKwsOutput, FlatDatasetOutput, FlatDatasetSummary, FlatTEXTOutput,
-    FlatTEXTSummary, HeaderOrFlatTEXTWarning, HeaderOrFlatTextError, MultiFlatDatasetError,
-    MultiFlatDatasetWarning, MultiStdDatasetError, MultiStdDatasetWarning, MultiStdTEXTError,
-    MultiStdTEXTWarning, ReadFlatDatasetError, ReadFlatDatasetWarning, StdDatasetError,
-    StdDatasetOutput, StdDatasetSummary, StdDatasetWarning, StdTEXTError, StdTEXTOutput,
-    StdTEXTSummary, StdTEXTWarning, ValidKeywords,
+    FlatDatasetFromKwsOutput, FlatDatasetOutput, FlatDatasetSummary, FlatTEXTDiagnostics,
+    FlatTEXTOutput, FlatTEXTSummary, HeaderOrFlatTEXTWarning, HeaderOrFlatTextError,
+    MultiFlatDatasetError, MultiFlatDatasetWarning, MultiStdDatasetError, MultiStdDatasetWarning,
+    MultiStdTEXTError, MultiStdTEXTWarning, ReadFlatDatasetError, ReadFlatDatasetWarning,
+    StdDatasetError, StdDatasetOutput, StdDatasetSummary, StdDatasetWarning, StdTEXTError,
+    StdTEXTOutput, StdTEXTSummary, StdTEXTWarning, ValidKeywords,
 };
 use crate::config::{
     EvaledReadRepairKeywordsConfig, ReadFlatDatasetConfig, ReadFlatTEXTConfig,
@@ -12,6 +12,7 @@ use crate::config::{
 };
 use crate::core::{Analysis, AnyCoreDataset, AnyCoreTEXT, Other, Others, OthersReader};
 use crate::header::autodetect_version;
+use crate::header::final_offsets::InnerFinalHeaderOffsets1;
 use crate::logging::{
     IOAnonErrorGroup, IOErrorGroup, IOResult, ImpureError, LogResult, ResultExt as _,
     WarningsAndIOGroupResult, io_to_log, split_log,
@@ -56,8 +57,9 @@ pub enum AnyReader_<R> {
 
 #[derive(New)]
 #[new(visibility = "pub(crate)")]
-pub(crate) struct FlatTEXTOutputInner<T> {
-    pub(crate) this: T,
+pub(crate) struct FlatTEXTOutputInner {
+    pub(crate) output: FlatTEXTOutput,
+    pub(crate) offsets: InnerFinalHeaderOffsets1,
     pub(crate) read_end: Instant,
     pub(crate) reader: TEXTReader,
 }
@@ -83,13 +85,13 @@ impl AnyReader {
         start_time: Instant,
         conf: &ReadFlatTEXTConfig,
     ) -> WarningsAndIOGroupResult<
-        (FlatTEXTOutput, Self),
+        (FlatTEXTOutput, InnerFinalHeaderOffsets1, Self),
         HeaderOrFlatTEXTWarning,
         HeaderOrFlatTextError,
         FlatTEXTSummary,
     > {
         self.read_flat_text_inner(dataset_offset, start_time, conf)
-            .map_ok_value(|out| (out.this, out.reader.into_inner()))
+            .map_ok_value(|out| (out.output, out.offsets, out.reader.into_inner()))
             .warnings_to_pure_errors(conf.shared, HeaderOrFlatTextError::from)
             .deanonymize()
     }
@@ -109,8 +111,8 @@ impl AnyReader {
             .map_pure_errors(StdTEXTError::from)
             .map_commutative_warnings(StdTEXTWarning::from)
             .and_then_commutative(|out| {
-                out.this
-                    .into_std_text(out.read_end, &out.reader, conf)
+                out.output
+                    .into_std_text(out.offsets, out.read_end, &out.reader, conf)
                     .map_commutative_warnings(StdTEXTWarning::from)
                     .map_errors(StdTEXTError::from)
                     .group()
@@ -149,7 +151,7 @@ impl AnyReader {
             .map_commutative_warnings(ReadFlatDatasetWarning::from)
             .map_pure_errors(ReadFlatDatasetError::from)
             .and_then_commutative(|out| {
-                eval_repair_conf(conf.as_ref(), &out.this.keywords)
+                eval_repair_conf(conf.as_ref(), &out.output.keywords)
                     .map_ok_value(|repair| {
                         LookupConfig {
                             repair,
@@ -163,9 +165,9 @@ impl AnyReader {
                     .nowarn_into_warn()
                     .group()
                     .map_error(IOErrorGroup::Pure)
-                    .map_ok_value(|x| (x, out.reader, out.this, out.read_end))
+                    .map_ok_value(|x| (x, out.reader, out.output, out.offsets, out.read_end))
             })
-            .and_then_commutative(|(lconf, mut treader, mut flat, read_end)| {
+            .and_then_commutative(|(lconf, mut treader, flat, offsets, read_end)| {
                 let mut kws = flat.keywords;
                 let repair_res = kws
                     .repair(&lconf.repair)
@@ -173,9 +175,13 @@ impl AnyReader {
                     .map_errors(ReadFlatDatasetError::from);
 
                 let ltx = kws.std.as_transaction();
-                let version = flat.flat_diagnostics.header_supp.header.version;
-                let hns = &mut flat.flat_diagnostics.header_supp;
+                let version = flat.flat_diagnostics.header_metadata.version;
                 let oride = conf.flat.version_override.as_ref();
+                let original = flat
+                    .flat_diagnostics
+                    .header_metadata
+                    .original_offsets
+                    .as_dataset();
                 autodetect_version(version, &kws.std, oride)
                     .map_err(ReadFlatDatasetError::from)
                     .map_err(IOErrorGroup::new_pure_one)
@@ -185,7 +191,8 @@ impl AnyReader {
                             &mut treader,
                             new_version,
                             &ltx,
-                            hns,
+                            offsets,
+                            &original,
                             scan_next_dataset,
                             read_end,
                             &lconf,
@@ -231,8 +238,14 @@ impl AnyReader {
             .map_pure_errors(StdDatasetError::from)
             .map_commutative_warnings(StdDatasetWarning::from)
             .and_then_commutative(|mut out| {
-                out.this
-                    .into_std_dataset(&mut out.reader, scan_next_dataset, out.read_end, conf)
+                out.output
+                    .into_std_dataset(
+                        &mut out.reader,
+                        out.offsets,
+                        scan_next_dataset,
+                        out.read_end,
+                        conf,
+                    )
                     .map_commutative_warnings(StdDatasetWarning::from)
                     .map_pure_errors(StdDatasetError::from)
                     .map_ok_value(|x| (x, out.reader.into_inner()))
@@ -265,16 +278,15 @@ impl AnyReader {
         {
             let res = Self::read_flat_text(this_reader, dso, start_time, conf);
             let succ = split_log!(res);
-            let ((ret, next_reader), ()) = succ.resolve(|ws| warnings.extend(ws));
+            let ((ret, offsets, next_reader), ()) = succ.resolve(|ws| warnings.extend(ws));
             this_reader = next_reader;
             let scanned_dataset_offset = if scan_next_dataset {
-                let abs_pos = ret.flat_diagnostics.header_supp.text_other_max_end_offset();
+                let abs_pos = offsets.text_other_max_end_offset();
                 io_to_log!(this_reader.next_dataset_boundary(abs_pos))
             } else {
                 None
             };
-            dataset_offset = scanned_dataset_offset
-                .or_else(|| ret.flat_diagnostics.header_supp.next_dataset_abs_offset());
+            dataset_offset = scanned_dataset_offset.or_else(|| offsets.next_dataset_abs_offset());
             if count >= skip.unwrap_or_default() {
                 outputs.push(ret);
             }
@@ -328,12 +340,13 @@ impl AnyReader {
                     .map_commutative_warnings(MultiStdTEXTWarning::from)
                     .map_pure_errors(MultiStdTEXTError::from)
                     .map_error(|e| e.set_group(StdTEXTSummary));
-                let ((ret, next_reader), ()) = split_log!(res).resolve(|ws| warnings.extend(ws));
+                let ((ret, offsets, next_reader), ()) =
+                    split_log!(res).resolve(|ws| warnings.extend(ws));
                 this_reader = next_reader;
-                let abs_pos = ret.flat_diagnostics.header_supp.text_other_max_end_offset();
+                let abs_pos = offsets.text_other_max_end_offset();
                 let scanned_dataset_offset = get_scanned!(this_reader, abs_pos);
-                dataset_offset = scanned_dataset_offset
-                    .or_else(|| ret.flat_diagnostics.header_supp.next_dataset_abs_offset());
+                dataset_offset =
+                    scanned_dataset_offset.or_else(|| offsets.next_dataset_abs_offset());
                 None
             } else {
                 let res = Self::read_std_text(this_reader, dso, start_time, conf)
@@ -345,12 +358,16 @@ impl AnyReader {
                 let abs_pos = std_out
                     .flat_diagnostics
                     .header_supp
+                    .header
+                    .final_offsets
                     .text_other_max_end_offset();
                 let scanned_dataset_offset = get_scanned!(this_reader, abs_pos);
                 dataset_offset = scanned_dataset_offset.or_else(|| {
                     std_out
                         .flat_diagnostics
                         .header_supp
+                        .header
+                        .final_offsets
                         .next_dataset_abs_offset()
                 });
                 Some((ret, std_out))
@@ -420,7 +437,7 @@ impl AnyReader {
         start_time: Instant,
         conf: &C,
     ) -> WarningsAndIOGroupResult<
-        FlatTEXTOutputInner<FlatTEXTOutput>,
+        FlatTEXTOutputInner,
         HeaderOrFlatTEXTWarning,
         HeaderOrFlatTextError,
         (),
@@ -484,16 +501,17 @@ impl AnyReader {
                     .map_commutative_warnings(W::from)
                     .map_pure_errors(E::from)
                     .map_error(|e| e.set_group(g));
-                let ((ret, next_reader), ()) = split_log!(res).resolve(|ws| warnings.extend(ws));
-                let abs_pos = ret.flat_diagnostics.header_supp.text_other_max_end_offset();
+                let ((_, offsets, next_reader), ()) =
+                    split_log!(res).resolve(|ws| warnings.extend(ws));
+                let abs_pos = offsets.text_other_max_end_offset();
                 this_reader = next_reader;
                 let scanned_dataset_offset = if scan_next_dataset {
                     io_to_log!(this_reader.next_dataset_boundary(abs_pos))
                 } else {
                     None
                 };
-                dataset_offset = scanned_dataset_offset
-                    .or_else(|| ret.flat_diagnostics.header_supp.next_dataset_abs_offset());
+                dataset_offset =
+                    scanned_dataset_offset.or_else(|| offsets.next_dataset_abs_offset());
                 None
             } else {
                 let res = f0(this_reader, dso, scan_next_dataset, start_time, conf)

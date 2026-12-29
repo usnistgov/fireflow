@@ -1,8 +1,8 @@
 //! Data structures representing standardized TEXT segment
 
 use crate::api::{
-    HeaderAndSuppOffsets, NonStdKeywords, PseudoNonStdKeywords, PseudoStdKeywords,
-    RepairDiagnostics, RepairError, StdKeywords, TruncatedNEString, ValidKeywords,
+    NonStdKeywords, PseudoNonStdKeywords, PseudoStdKeywords, RepairDiagnostics, RepairError,
+    StdKeywords, TruncatedNEString, ValidKeywords,
 };
 use crate::config::{
     AppendRepairFlagError, EvaledReadRepairKeywordsConfig, EvaledReadStdKeywordsConfig,
@@ -21,10 +21,10 @@ use crate::data::{
     RangeAndSeries, ReadCheckedDataframeError, ReadCheckedDataframeWarning,
     VersionedDataFrame as _, VersionedDataSchema, WithPrimitiveDataFrame,
 };
-use crate::header::final_offsets::FinalHeaderOffsets;
+use crate::header::final_offsets::InnerFinalHeaderOffsets1;
 use crate::header::{
-    GuessVersionError, HeaderKeywordsToWrite, KeywordVersionScores, WriteTEXTHeaderError,
-    autodetect_version,
+    GuessVersionError, HeaderKeywordsToWrite, KeywordVersionScores, OriginalDatasetHeaderOffsets,
+    WriteTEXTHeaderError, autodetect_version,
 };
 use crate::io::AnyReader;
 use crate::logging::{
@@ -54,11 +54,12 @@ use crate::meas::{
     VersionMeasSet, impl_ref_specific_ro, impl_ref_specific_rw,
 };
 use crate::segment::read::{
-    AnyAnalysisOffsets, AnyDataOffsets, HalfParsedOffset, HeaderOrTextOffsets, IndexedOtherOffsets,
-    IsAbsoluteOffsetPair as _, IsOffsetPair as _, KeyedOptSegmentWithDefault as _,
-    KeyedReqSegmentWithDefault as _, OffsetPairsOverlapError, OffsetsMismatchError,
-    OptOffsetsWithDefaultWarning, OriginalOffsets, PrimaryTextOffsets, ReqOffsetsWithDefaultError,
-    ReqOffsetsWithDefaultWarning, SupplementalTextOffsets, TextOffsetsName, TextOffsetsOverflow,
+    AnyAnalysisOffsets, AnyDataOffsets, FinalHeaderOffsets, HalfParsedOffset, HeaderOrTextOffsets,
+    IndexedOtherOffsets, IsAbsoluteOffsetPair as _, IsOffsetPair as _,
+    KeyedOptSegmentWithDefault as _, KeyedReqSegmentWithDefault as _, OffsetPairsOverlapError,
+    OffsetsMismatchError, OptOffsetsWithDefaultWarning, OriginalOffsets,
+    PrimaryNonEmptyTextOffsets, ReqOffsetsWithDefaultError, ReqOffsetsWithDefaultWarning,
+    SupplementalTextOffsets, TextOffsetsName, TextOffsetsOverflow,
     TextToHeaderOrSuppOffsetsOverlap,
 };
 use crate::std_index::index::{
@@ -1048,8 +1049,8 @@ pub struct ParseTableDelimError;
 
 /// Final offsets in one dataset.
 pub(crate) struct AllFinalOffsets {
-    pub(crate) ptext: PrimaryTextOffsets,
-    pub(crate) stext: Option<SupplementalTextOffsets>,
+    pub(crate) ptext: PrimaryNonEmptyTextOffsets,
+    pub(crate) stext: SupplementalTextOffsets,
     pub(crate) data: AnyDataOffsets,
     pub(crate) analysis: AnyAnalysisOffsets,
     pub(crate) other: Vec<IndexedOtherOffsets>,
@@ -2182,7 +2183,8 @@ pub(crate) trait PrivVersionSet: VersionSet {
     fn h_lookup_and_read<C>(
         reader: &mut TEXTReader,
         tx: &StdLookupTx,
-        hns: &mut HeaderAndSuppOffsets,
+        final_offsets: &mut InnerFinalHeaderOffsets1,
+        original: &OriginalDatasetHeaderOffsets,
         start_time: Instant,
         conf: &C,
     ) -> WarningsAndIOGroupResult<
@@ -2196,11 +2198,11 @@ pub(crate) trait PrivVersionSet: VersionSet {
             Into<PrimitiveDataFrame> + DataFrameCheckRanges,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadDatasetConfig> + AsRef<ReadOffsetConfig>,
     {
-        // TODO which order should these be in? it matter for benchmark
+        // TODO which order should these be in? It matters for benchmark
         // timing, since now offset lookup is considered part of data
         // schema lookup, but if this were flipped with the next
         // expression it would be counted as part of DATA read
-        let offset_res = Self::Offsets::lookup_ro(tx, hns, reader, conf)
+        let offset_res = Self::Offsets::lookup_ro(tx, final_offsets, original, reader, conf)
             .map_commutative_warnings(LookupAndReadDataAnalysisWarning::from)
             .map_errors(LookupAndReadDataAnalysisError::from);
 
@@ -2217,7 +2219,7 @@ pub(crate) trait PrivVersionSet: VersionSet {
             .group()
             .map_error(IOErrorGroup::Pure)
             .and_then_commutative(|(mut layout_out, mut offsets)| {
-                let osr = hns.header.final_offsets.others_reader();
+                let osr = final_offsets.others_reader();
                 let anal_offsets = offsets.offsets.final_analysis;
                 let fd = &mut offsets.offsets.final_data;
                 let t0 = layout_out.end_time;
@@ -2508,7 +2510,8 @@ pub trait LookupTEXTOffsets: Sized {
 
     fn lookup<C>(
         kws: &mut StdLookupTx,
-        offsets: &mut HeaderAndSuppOffsets,
+        offsets: &mut InnerFinalHeaderOffsets1,
+        original: &OriginalDatasetHeaderOffsets,
         reader: &TEXTReader,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
@@ -2517,7 +2520,8 @@ pub trait LookupTEXTOffsets: Sized {
 
     fn lookup_ro<C>(
         kws: &StdLookupTx,
-        offsets: &mut HeaderAndSuppOffsets,
+        offsets: &mut InnerFinalHeaderOffsets1,
+        original: &OriginalDatasetHeaderOffsets,
         reader: &TEXTReader,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
@@ -2530,7 +2534,8 @@ impl LookupTEXTOffsets for TEXTOffsets2_0 {
 
     fn lookup<C>(
         kws: &mut StdLookupTx,
-        offsets: &mut HeaderAndSuppOffsets,
+        offsets: &mut InnerFinalHeaderOffsets1,
+        _: &OriginalDatasetHeaderOffsets,
         _: &TEXTReader,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
@@ -2538,7 +2543,7 @@ impl LookupTEXTOffsets for TEXTOffsets2_0 {
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
     {
         let (tot, te) = Tot::remove_or_drop_root_opt(kws, conf.as_ref());
-        let s = offsets.header.final_offsets.as_dataset_offsets_2_0();
+        let s = offsets.as_dataset_offsets_2_0();
         let ret = TEXTOffsets::new(s, tot);
         let rconf: &ReadDataKeywordsConfig = conf.as_ref();
         let flag = rconf.process_optional_failure;
@@ -2553,7 +2558,8 @@ impl LookupTEXTOffsets for TEXTOffsets2_0 {
 
     fn lookup_ro<C>(
         kws: &StdLookupTx,
-        offsets: &mut HeaderAndSuppOffsets,
+        offsets: &mut InnerFinalHeaderOffsets1,
+        _: &OriginalDatasetHeaderOffsets,
         _: &TEXTReader,
         _: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
@@ -2564,7 +2570,7 @@ impl LookupTEXTOffsets for TEXTOffsets2_0 {
             .map_err(LookupTEXTOffsetsWarning::from)
             .into_succ()
             .fmap_once(|tot| {
-                let s = offsets.header.final_offsets.as_dataset_offsets_2_0();
+                let s = offsets.as_dataset_offsets_2_0();
                 TEXTOffsets::new(s, tot)
             });
         LogResult::Succ(succ)
@@ -2575,6 +2581,7 @@ macro_rules! lookup_offsets_3_0 {
     (
         $std:expr,
         $offsets:expr,
+        $original:expr,
         $reader:expr,
         $conf:expr,
         $tot:ident,
@@ -2586,16 +2593,30 @@ macro_rules! lookup_offsets_3_0 {
         let dconf: &ReadDataKeywordsConfig = $conf.as_ref();
         let data_ignore = dconf.ignore_text_data_offsets;
         let data_corr = dconf.text_data_correction;
-        let data_res =
-            DataSegmentId::$lookup($std, $offsets, data_ignore, data_corr, $reader, $conf)
-                .map_commutative_warnings(LookupTEXTOffsetsWarning::from)
-                .map_errors(LookupTEXTOffsetsError::from);
+        let data_res = DataSegmentId::$lookup(
+            $std,
+            $offsets,
+            $original.data,
+            data_ignore,
+            data_corr,
+            $reader,
+            $conf,
+        )
+        .map_commutative_warnings(LookupTEXTOffsetsWarning::from)
+        .map_errors(LookupTEXTOffsetsError::from);
         let anal_ignore = dconf.ignore_text_analysis_offsets;
         let anal_corr = dconf.text_analysis_correction;
-        let anal_res =
-            AnalysisSegmentId::$lookup($std, $offsets, anal_ignore, anal_corr, $reader, $conf)
-                .map_commutative_warnings(LookupTEXTOffsetsWarning::from)
-                .map_errors(LookupTEXTOffsetsError::from);
+        let anal_res = AnalysisSegmentId::$lookup(
+            $std,
+            $offsets,
+            $original.analysis,
+            anal_ignore,
+            anal_corr,
+            $reader,
+            $conf,
+        )
+        .map_commutative_warnings(LookupTEXTOffsetsWarning::from)
+        .map_errors(LookupTEXTOffsetsError::from);
         tot_res
             .zip3_commutative(data_res, anal_res)
             .and_then_commutative(|(tot, d, a)| {
@@ -2614,7 +2635,8 @@ impl LookupTEXTOffsets for TEXTOffsets3_0 {
 
     fn lookup<C>(
         kws: &mut StdLookupTx,
-        offsets: &mut HeaderAndSuppOffsets,
+        offsets: &mut InnerFinalHeaderOffsets1,
+        original: &OriginalDatasetHeaderOffsets,
         reader: &TEXTReader,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
@@ -2624,6 +2646,7 @@ impl LookupTEXTOffsets for TEXTOffsets3_0 {
         lookup_offsets_3_0!(
             kws,
             offsets,
+            original,
             reader,
             conf,
             remove_metaroot_req,
@@ -2633,14 +2656,23 @@ impl LookupTEXTOffsets for TEXTOffsets3_0 {
 
     fn lookup_ro<C>(
         kws: &StdLookupTx,
-        offsets: &mut HeaderAndSuppOffsets,
+        offsets: &mut InnerFinalHeaderOffsets1,
+        original: &OriginalDatasetHeaderOffsets,
         reader: &TEXTReader,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
     where
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
     {
-        lookup_offsets_3_0!(kws, offsets, reader, conf, get_metaroot_req, get_req_or)
+        lookup_offsets_3_0!(
+            kws,
+            offsets,
+            original,
+            reader,
+            conf,
+            get_metaroot_req,
+            get_req_or
+        )
     }
 }
 
@@ -2648,6 +2680,7 @@ macro_rules! lookup_offsets_3_2 {
     (
         $std:expr,
         $offsets:expr,
+        $original:expr,
         $reader:expr,
         $conf:expr,
         $tot:ident,
@@ -2660,16 +2693,30 @@ macro_rules! lookup_offsets_3_2 {
         let dconf: &ReadDataKeywordsConfig = $conf.as_ref();
         let data_corr = dconf.text_data_correction;
         let data_ignore = dconf.ignore_text_data_offsets;
-        let data_res =
-            DataSegmentId::$lookup_req($std, $offsets, data_ignore, data_corr, $reader, $conf)
-                .map_commutative_warnings(LookupTEXTOffsetsWarning::from)
-                .map_errors(LookupTEXTOffsetsError::from);
+        let data_res = DataSegmentId::$lookup_req(
+            $std,
+            $offsets,
+            $original.data,
+            data_ignore,
+            data_corr,
+            $reader,
+            $conf,
+        )
+        .map_commutative_warnings(LookupTEXTOffsetsWarning::from)
+        .map_errors(LookupTEXTOffsetsError::from);
         let anal_corr = dconf.text_analysis_correction;
         let anal_ignore = dconf.ignore_text_analysis_offsets;
-        let anal_res =
-            AnalysisSegmentId::$lookup_opt($std, $offsets, anal_ignore, anal_corr, $reader, $conf)
-                .map_commutative_warnings(LookupTEXTOffsetsWarning::from)
-                .map_errors(LookupTEXTOffsetsError::from);
+        let anal_res = AnalysisSegmentId::$lookup_opt(
+            $std,
+            $offsets,
+            $original.analysis,
+            anal_ignore,
+            anal_corr,
+            $reader,
+            $conf,
+        )
+        .map_commutative_warnings(LookupTEXTOffsetsWarning::from)
+        .map_errors(LookupTEXTOffsetsError::from);
         tot_res
             .zip3_commutative(data_res, anal_res)
             .and_then_commutative(|(tot, d, a)| {
@@ -2688,7 +2735,8 @@ impl LookupTEXTOffsets for TEXTOffsets3_2 {
 
     fn lookup<C>(
         kws: &mut StdLookupTx,
-        offsets: &mut HeaderAndSuppOffsets,
+        offsets: &mut InnerFinalHeaderOffsets1,
+        original: &OriginalDatasetHeaderOffsets,
         reader: &TEXTReader,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
@@ -2698,6 +2746,7 @@ impl LookupTEXTOffsets for TEXTOffsets3_2 {
         lookup_offsets_3_2!(
             kws,
             offsets,
+            original,
             reader,
             conf,
             remove_metaroot_req,
@@ -2708,7 +2757,8 @@ impl LookupTEXTOffsets for TEXTOffsets3_2 {
 
     fn lookup_ro<C>(
         kws: &StdLookupTx,
-        offsets: &mut HeaderAndSuppOffsets,
+        offsets: &mut InnerFinalHeaderOffsets1,
+        original: &OriginalDatasetHeaderOffsets,
         reader: &TEXTReader,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
@@ -2718,6 +2768,7 @@ impl LookupTEXTOffsets for TEXTOffsets3_2 {
         lookup_offsets_3_2!(
             kws,
             offsets,
+            original,
             reader,
             conf,
             get_metaroot_req,
@@ -6011,7 +6062,8 @@ impl<V: VersionSet> VersionedCoreTEXT<V> {
         pstd: &mut PseudoStdKeywords,
         pnonstd: PseudoNonStdKeywords,
         nonstd: NonStdKeywords,
-        offsets: &mut HeaderAndSuppOffsets,
+        final_offsets: &mut InnerFinalHeaderOffsets1,
+        original: &OriginalDatasetHeaderOffsets,
         start_time: Instant,
         reader: &TEXTReader,
         conf: &C,
@@ -6030,7 +6082,7 @@ impl<V: VersionSet> VersionedCoreTEXT<V> {
         // Core struct but they will be needed later for parsing DATA and
         // ANALYSIS, and processing these keywords now will make it easier to
         // determine if TEXT is totally standardized or not.
-        let offsets_res = V::Offsets::lookup(&mut tx, offsets, reader, conf)
+        let offsets_res = V::Offsets::lookup(&mut tx, final_offsets, original, reader, conf)
             .map_commutative_warnings(StdTEXTFromTxWithOffsetsWarning::from)
             .map_errors(StdTEXTFromTxWithOffsetsError::from);
 
@@ -6448,15 +6500,14 @@ impl<V: VersionSet> VersionedCoreTEXT<V> {
 }
 
 impl<V: VersionSet> VersionedCoreDataset<V> {
-    pub fn new_from_keywords<C>(
-        p: &PathBuf,
-        mut hns: HeaderAndSuppOffsets,
-        std: &StdKeywords,
-        pnonstd: PseudoNonStdKeywords,
-        nonstd: NonStdKeywords,
-        scan_next_dataset: bool,
-        mmap: bool,
-        conf: &C,
+    pub fn new_from_keywords<C>(// p: &PathBuf,
+        // mut hns: HeaderAndSuppOffsets,
+        // std: &StdKeywords,
+        // pnonstd: PseudoNonStdKeywords,
+        // nonstd: NonStdKeywords,
+        // scan_next_dataset: bool,
+        // mmap: bool,
+        // conf: &C,
     ) -> WarningsAndIOGroupResult<
         (Self, NewStdDatasetFromKwsOutput),
         NewStdDatasetFromKeywordsWarning,
@@ -6475,42 +6526,43 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
             + AsRef<ReadDatasetConfig>
             + AsRef<ReadSharedConfig>,
     {
-        let start_time = Instant::now();
-        let mut pstd = HashMap::new();
+        unimplemented!()
+        // let start_time = Instant::now();
+        // let mut pstd = HashMap::new();
 
-        #[allow(
-            clippy::result_large_err,
-            reason = "top level function, shouldn't be used often, large call stack won't matter much"
-        )]
-        // TODO consolidate
-        let fr = io_to_log!(AnyReader::open(p, mmap));
-        let dataset_len = hns.nextdata.map(|nd| NBytes(u64::from(nd)));
-        TEXTReader::try_new(fr, hns.header.dataset_offset, dataset_len, start_time)
-            .map_err(NewStdDatasetFromKeywordsError::from)
-            .map_err(IOErrorGroup::new_pure_one)
-            .into_log()
-            .and_then_commutative(|mut reader| {
-                let tx = std.as_transaction();
-                Self::new_from_transaction(
-                    &mut reader,
-                    tx,
-                    &mut pstd,
-                    pnonstd,
-                    nonstd,
-                    &mut hns,
-                    scan_next_dataset,
-                    start_time,
-                    &conf,
-                )
-                .map_commutative_warnings(NewStdDatasetFromKeywordsWarning::from)
-                .map_pure_errors(NewStdDatasetFromKeywordsError::from)
-            })
-            .map_ok_value(|(ret, dataset)| {
-                let out = NewStdDatasetFromKwsOutput::new(dataset, hns.header.final_offsets);
-                (ret, out)
-            })
-            .warnings_to_pure_errors(*conf.as_ref(), NewStdDatasetFromKeywordsError::from)
-            .deanonymize()
+        // #[allow(
+        //     clippy::result_large_err,
+        //     reason = "top level function, shouldn't be used often, large call stack won't matter much"
+        // )]
+        // // TODO consolidate
+        // let fr = io_to_log!(AnyReader::open(p, mmap));
+        // let dataset_len = hns.nextdata.map(|nd| NBytes(u64::from(nd)));
+        // TEXTReader::try_new(fr, hns.header.dataset_offset, dataset_len, start_time)
+        //     .map_err(NewStdDatasetFromKeywordsError::from)
+        //     .map_err(IOErrorGroup::new_pure_one)
+        //     .into_log()
+        //     .and_then_commutative(|mut reader| {
+        //         let tx = std.as_transaction();
+        //         Self::new_from_transaction(
+        //             &mut reader,
+        //             tx,
+        //             &mut pstd,
+        //             pnonstd,
+        //             nonstd,
+        //             &mut hns,
+        //             scan_next_dataset,
+        //             start_time,
+        //             &conf,
+        //         )
+        //         .map_commutative_warnings(NewStdDatasetFromKeywordsWarning::from)
+        //         .map_pure_errors(NewStdDatasetFromKeywordsError::from)
+        //     })
+        //     .map_ok_value(|(ret, dataset)| {
+        //         let out = NewStdDatasetFromKwsOutput::new(dataset, hns.header.final_offsets);
+        //         (ret, out)
+        //     })
+        //     .warnings_to_pure_errors(*conf.as_ref(), NewStdDatasetFromKeywordsError::from)
+        //     .deanonymize()
     }
 
     pub(crate) fn new_from_transaction<C>(
@@ -6519,7 +6571,8 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         pstd: &mut PseudoStdKeywords,
         pnonstd: PseudoNonStdKeywords,
         nonstd: NonStdKeywords,
-        hns: &mut HeaderAndSuppOffsets,
+        final_offsets: &mut InnerFinalHeaderOffsets1,
+        original: &OriginalDatasetHeaderOffsets,
         scan_next_dataset: bool,
         start_time: Instant,
         conf: &C,
@@ -6540,8 +6593,9 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
             + AsRef<ReadDataKeywordsConfig>
             + AsRef<ReadDatasetConfig>,
     {
+        let fo = final_offsets;
         VersionedCoreTEXT::<V>::new_from_transaction_with_offsets(
-            tx, pstd, pnonstd, nonstd, hns, start_time, reader, conf,
+            tx, pstd, pnonstd, nonstd, fo, original, start_time, reader, conf,
         )
         .map_commutative_warnings(StdDatasetFromTxWarning::from)
         .map_errors(StdDatasetFromTxError::from)
@@ -6549,7 +6603,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         .map_error(IOErrorGroup::Pure)
         .and_then_commutative(|(core_out, mut offsets)| {
             let core = core_out.this;
-            let osr = hns.header.final_offsets.others_reader();
+            let osr = final_offsets.others_reader();
             let anal_offsets = offsets.offsets.final_analysis;
             let version = core.fcs_version();
             let final_data = &mut offsets.offsets.final_data;
@@ -6576,13 +6630,13 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
                     let pns = core.pseudo_nonstandard_keywords;
                     let ns = core.nonstandard_keywords;
                     let new = Self::new(core.rootmeta, df_out.inner, pns, ns, analysis, other);
-                    let final_offsets = AllFinalOffsets {
-                        ptext: hns.header.final_offsets.text(),
-                        stext: hns.supp_text.as_offset_pair(),
-                        data: d.final_data,
-                        analysis: d.final_analysis,
-                        other: hns.header.final_offsets.other_ref().to_vec(),
-                    };
+                    // let final_offsets = AllFinalOffsets {
+                    //     ptext: *final_offsets.ptext(),
+                    //     stext: *final_offsets.stext(),
+                    //     data: d.final_data,
+                    //     analysis: d.final_analysis,
+                    //     other: final_offsets.header.final_offsets.other_ref().to_vec(),
+                    // };
                     let ts = LookupFlatDatasetTimings::new(
                         df_out.read_data_time,
                         df_out.check_ranges_time,
@@ -7122,7 +7176,8 @@ impl AnyCoreTEXT {
     pub(crate) fn from_keywords<C>(
         version: Version,
         mut kws: ValidKeywords,
-        offsets: &mut HeaderAndSuppOffsets,
+        final_offsets: &mut InnerFinalHeaderOffsets1,
+        original: &OriginalDatasetHeaderOffsets,
         read_text_end: Instant,
         reader: &TEXTReader,
         conf: &C,
@@ -7154,7 +7209,8 @@ impl AnyCoreTEXT {
                     &mut kws.pstd,
                     kws.pnonstd,
                     kws.nonstd,
-                    offsets,
+                    final_offsets,
+                    original,
                     read_text_end,
                     reader,
                     $st,
@@ -7238,7 +7294,9 @@ impl AnyCoreDataset {
 
     pub(crate) fn new_from_keywords<C>(
         reader: &mut TEXTReader,
-        hns: &mut HeaderAndSuppOffsets,
+        version: Version,
+        final_offsets: &mut InnerFinalHeaderOffsets1,
+        original: &OriginalDatasetHeaderOffsets,
         mut kws: ValidKeywords,
         scan_next_dataset: bool,
         start_time: Instant,
@@ -7271,7 +7329,6 @@ impl AnyCoreDataset {
             dataset: ReadDatasetConfig,
         }
 
-        let version = hns.header.version;
         macro_rules! go {
             ($t:ident, $s:expr, $repair:expr, $conf:expr) => {{
                 let ltx = kws.std.as_transaction();
@@ -7281,7 +7338,8 @@ impl AnyCoreDataset {
                     &mut kws.pstd,
                     kws.pnonstd,
                     kws.nonstd,
-                    hns,
+                    final_offsets,
+                    original,
                     scan_next_dataset,
                     start_time,
                     $conf,
@@ -7636,15 +7694,8 @@ impl DarkBytes {
 
 impl AllFinalOffsets {
     fn max_offset(&self) -> AbsoluteOffset {
-        let text_end = self
-            .ptext
-            .as_nonempty()
-            .expect("TEXT should not be empty")
-            .abs_end();
-        let supp_end = self
-            .stext
-            .and_then(|s| s.as_nonempty())
-            .map(|o| o.abs_end());
+        let text_end = self.ptext.abs_end();
+        let supp_end = self.stext.as_nonempty().map(|o| o.abs_end());
         let analysis_end = self.analysis.as_nonempty().map(|o| o.abs_end());
         let data_end = self.data.as_nonempty().map(|o| o.abs_end());
         let other_max = self
@@ -7665,23 +7716,25 @@ impl AllFinalOffsets {
                     .map(|ne| (ne.abs_begin(), ne.abs_end(), $name))
             };
         }
+        let ptext = (
+            self.ptext.abs_begin(),
+            self.ptext.abs_end(),
+            FlankingSegmentName::PrimaryText,
+        );
+        let other = self
+            .other
+            .iter()
+            .filter_map(|o| go!(o.offsets, FlankingSegmentName::Other(o.index)));
         let mut ret = vec![];
         let pairs = [
-            go!(self.ptext, FlankingSegmentName::PrimaryText),
             go!(self.data, FlankingSegmentName::Data),
             go!(self.analysis, FlankingSegmentName::Analysis),
+            go!(self.stext, FlankingSegmentName::SupplementalText),
         ]
         .into_iter()
         .flatten()
-        .chain(
-            self.stext
-                .and_then(|s| go!(s, FlankingSegmentName::SupplementalText)),
-        )
-        .chain(
-            self.other
-                .iter()
-                .filter_map(|o| go!(o.offsets, FlankingSegmentName::Other(o.index))),
-        )
+        .chain(once(ptext))
+        .chain(other)
         .sorted_by_key(|(b, _, _)| *b)
         .tuple_windows();
         for ((_, end0, n0), (start1, _, n1)) in pairs {

@@ -7,11 +7,11 @@ use self::abs_pair::AbsoluteNEOffsetPair;
 pub(crate) use self::abs_pair::TruncateResult;
 pub use self::mut_pair::NonEmptyOffsetsMut;
 
-use crate::api::HeaderAndSuppOffsets;
 use crate::core::{DarkBytes, MismatchedTEXTOffsetOrigin, TEXTOffsetsOrigin};
 use crate::fixed_vec::OneOrTwo;
 use crate::header::final_offsets::{
-    FinalOtherOffsets, HEADER_LEN, TextToHeaderOrSuppOffsetsValidationError,
+    HEADER_LEN, InnerFinalHeaderOffsets1, InnerFinalOtherOffsets,
+    TextToHeaderOrSuppOffsetsValidationError,
 };
 use crate::io::AnyReader;
 use crate::logging::{
@@ -100,6 +100,33 @@ pub struct OriginalOffsets {
     pub begin: i128,
     pub end: i128,
 }
+
+/// Segment offsets after applying all corrections.
+///
+/// Useful for diagnostics.
+///
+/// Unlike offsets in an FCS file, the end offset points to the next byte
+/// rather than the final byte.
+#[derive(Debug, Clone, Copy, PartialEq, New)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+pub struct FinalOffsets {
+    pub begin: RelativeOffset,
+    pub end: RelativeOffset,
+}
+
+/// The segment offsets as read from HEADER.
+///
+/// These are validated such that no segment will be overlapping with another.
+#[derive(Clone, PartialEq, New)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+pub struct FinalHeaderOffsets {
+    pub text: FinalOffsets,
+    pub data: FinalOffsets,
+    pub analysis: FinalOffsets,
+    pub other: FinalOtherOffsets,
+}
+
+pub(crate) type FinalOtherOffsets = Option<(NEVec<IndexedFinalOtherOffsets>, OtherWidth)>;
 
 /// A segment offset that exceeds the end of the dataset.
 ///
@@ -271,6 +298,14 @@ pub enum AnyRegion {
 /// Denotes [`Offsets`] came from either TEXT or HEADER
 #[derive(Clone, Copy, PartialEq)]
 pub struct OffsetsFromAnywhere;
+
+/// A [`Offsets`] pertains to OTHER with its index in the HEADER.
+#[derive(Debug, Clone, Copy, PartialEq, New)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+pub struct IndexedFinalOtherOffsets {
+    pub index: usize,
+    pub offsets: FinalOffsets,
+}
 
 /// A [`Offsets`] pertains to OTHER with its index in the HEADER.
 #[derive(Debug, Clone, Copy, PartialEq, New)]
@@ -840,35 +875,35 @@ impl<I, S> IsAbsoluteOffsetPair for NonEmptyOffsets<I, S> {
 
 // Implement mapping between segment ID and offsets in HEADER struct
 
-pub(crate) trait HasOffsetPair: Sized {
-    fn final_offsets(segs: &HeaderAndSuppOffsets) -> HeaderOffsets<Self>;
+// pub(crate) trait HasOffsetPair: Sized {
+//     fn final_offsets(segs: &InnerFinalHeaderOffsets1) -> HeaderOffsets<Self>;
 
-    fn original_offsets(segs: &HeaderAndSuppOffsets) -> OriginalOffsets;
+//     fn original_offsets(segs: &InnerFinalHeaderOffsets1) -> OriginalOffsets;
 
-    fn offset_pair(segs: &HeaderAndSuppOffsets) -> (HeaderOffsets<Self>, OriginalOffsets) {
-        (Self::final_offsets(segs), Self::original_offsets(segs))
-    }
-}
+//     fn offset_pair(segs: &InnerFinalHeaderOffsets1) -> (HeaderOffsets<Self>, OriginalOffsets) {
+//         (Self::final_offsets(segs), Self::original_offsets(segs))
+//     }
+// }
 
-impl HasOffsetPair for DataSegmentId {
-    fn final_offsets(segs: &HeaderAndSuppOffsets) -> HeaderOffsets<Self> {
-        *AsRef::<HeaderOffsets<Self>>::as_ref(&segs.header.final_offsets)
-    }
+// impl HasOffsetPair for DataSegmentId {
+//     fn final_offsets(segs: &InnerFinalHeaderOffsets1) -> HeaderOffsets<Self> {
+//         *AsRef::<HeaderOffsets<Self>>::as_ref(&segs)
+//     }
 
-    fn original_offsets(segs: &HeaderAndSuppOffsets) -> OriginalOffsets {
-        segs.header.original_offsets.data
-    }
-}
+//     fn original_offsets(segs: &InnerFinalHeaderOffsets1) -> OriginalOffsets {
+//         segs.header.original_offsets.data
+//     }
+// }
 
-impl HasOffsetPair for AnalysisSegmentId {
-    fn final_offsets(segs: &HeaderAndSuppOffsets) -> HeaderOffsets<Self> {
-        *AsRef::<HeaderOffsets<Self>>::as_ref(&segs.header.final_offsets)
-    }
+// impl HasOffsetPair for AnalysisSegmentId {
+//     fn final_offsets(segs: &InnerFinalHeaderOffsets1) -> HeaderOffsets<Self> {
+//         *AsRef::<HeaderOffsets<Self>>::as_ref(&segs)
+//     }
 
-    fn original_offsets(segs: &HeaderAndSuppOffsets) -> OriginalOffsets {
-        segs.header.original_offsets.analysis
-    }
-}
+//     fn original_offsets(segs: &InnerFinalHeaderOffsets1) -> OriginalOffsets {
+//         segs.header.original_offsets.analysis
+//     }
+// }
 
 // Implement mapping between segment ID and TEXT keyword types
 
@@ -994,53 +1029,72 @@ where
 
     fn get_req_or<C>(
         kws: &StdLookupTx,
-        segs: &mut HeaderAndSuppOffsets,
+        segs: &mut InnerFinalHeaderOffsets1,
+        hdr_uncorr: OriginalOffsets,
         ignore: Self::IgnoreFlag,
         corr: TEXTCorrection<Self>,
         reader: &TEXTReader,
         conf: &C,
     ) -> ReqSegResult<Self>
     where
-        Self: HasOffsetPair + IsDataOrAnalysis,
-        Self::OtherDataId: HasOffsetPair,
+        InnerFinalHeaderOffsets1: AsRef<HeaderOffsets<Self>>,
+        Self: IsDataOrAnalysis,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
         i128: From<Self::B> + From<Self::E>,
         Self::B: Copy,
         Self::E: Copy,
     {
-        Self::with_req_pair_default(Self::get_req_pair(kws), segs, corr, ignore, reader, conf)
+        Self::with_req_pair_default(
+            Self::get_req_pair(kws),
+            segs,
+            hdr_uncorr,
+            corr,
+            ignore,
+            reader,
+            conf,
+        )
     }
 
     fn remove_req_or<C>(
         kws: &mut StdLookupTx,
-        segs: &mut HeaderAndSuppOffsets,
+        segs: &mut InnerFinalHeaderOffsets1,
+        hdr_uncorr: OriginalOffsets,
         ignore: Self::IgnoreFlag,
         corr: TEXTCorrection<Self>,
         reader: &TEXTReader,
         conf: &C,
     ) -> ReqSegResult<Self>
     where
-        Self: HasOffsetPair + IsDataOrAnalysis,
-        Self::OtherDataId: HasOffsetPair,
+        InnerFinalHeaderOffsets1: AsRef<HeaderOffsets<Self>>,
+        Self: IsDataOrAnalysis,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
         i128: From<Self::B> + From<Self::E>,
         Self::B: Copy,
         Self::E: Copy,
     {
-        Self::with_req_pair_default(Self::remove_req_pair(kws), segs, corr, ignore, reader, conf)
+        Self::with_req_pair_default(
+            Self::remove_req_pair(kws),
+            segs,
+            hdr_uncorr,
+            corr,
+            ignore,
+            reader,
+            conf,
+        )
     }
 
     fn with_req_pair_default<C>(
         pair: ReqPair<Self::B, Self::E>,
-        segs: &mut HeaderAndSuppOffsets,
+        segs: &mut InnerFinalHeaderOffsets1,
+        uncorr_hdr: OriginalOffsets,
         corr: TEXTCorrection<Self>,
         ignore: Self::IgnoreFlag,
         reader: &TEXTReader,
         conf: &C,
     ) -> ReqSegResult<Self>
     where
-        Self: HasOffsetPair + IsDataOrAnalysis,
-        Self::OtherDataId: HasOffsetPair,
+        InnerFinalHeaderOffsets1: AsRef<HeaderOffsets<Self>>,
+        Self: IsDataOrAnalysis,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
         i128: From<Self::B> + From<Self::E>,
         Self::B: Copy,
@@ -1048,7 +1102,7 @@ where
     {
         let dconf: &ReadDataKeywordsConfig = conf.as_ref();
         let oconf: &ReadOffsetConfig = conf.as_ref();
-        let (header_seg, uncorr_hdr) = Self::offset_pair(segs);
+        let header_seg = *segs.as_ref();
         let header_pair = |reason| HeaderOrTextOffsets::Header(header_seg, reason);
         let mismatch_flag = dconf.allow_header_text_offset_mismatch;
         let missing_flag = dconf.allow_missing_required_offsets;
@@ -1290,55 +1344,58 @@ where
 
     fn get_opt_or<C>(
         kws: &StdLookupTx,
-        segs: &mut HeaderAndSuppOffsets,
+        hdr_offsets: &mut InnerFinalHeaderOffsets1,
+        hdr_uncorr: OriginalOffsets,
         ignore: Self::IgnoreFlag,
         corr: TEXTCorrection<Self>,
         reader: &TEXTReader,
         conf: &C,
     ) -> OptSegRes<Self>
     where
-        Self: HasOffsetPair + IsDataOrAnalysis,
-        Self::OtherDataId: HasOffsetPair,
+        InnerFinalHeaderOffsets1: AsRef<HeaderOffsets<Self>>,
+        Self: IsDataOrAnalysis,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
         i128: From<Self::B> + From<Self::E>,
         Self::B: Copy,
         Self::E: Copy,
     {
         let pair = Self::get_opt_pair(kws);
-        Self::with_opt_pair_default(pair, segs, corr, ignore, reader, conf)
+        Self::with_opt_pair_default(pair, hdr_offsets, hdr_uncorr, corr, ignore, reader, conf)
     }
 
     fn remove_opt_or<C>(
         kws: &mut StdLookupTx,
-        segs: &mut HeaderAndSuppOffsets,
+        hdr_offsets: &mut InnerFinalHeaderOffsets1,
+        hdr_uncorr: OriginalOffsets,
         ignore: Self::IgnoreFlag,
         corr: TEXTCorrection<Self>,
         reader: &TEXTReader,
         conf: &C,
     ) -> OptSegRes<Self>
     where
-        Self: HasOffsetPair + IsDataOrAnalysis,
-        Self::OtherDataId: HasOffsetPair,
+        InnerFinalHeaderOffsets1: AsRef<HeaderOffsets<Self>>,
+        Self: IsDataOrAnalysis,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
         i128: From<Self::B> + From<Self::E>,
         Self::B: Copy,
         Self::E: Copy,
     {
         let pair = Self::remove_opt_pair(kws);
-        Self::with_opt_pair_default(pair, segs, corr, ignore, reader, conf)
+        Self::with_opt_pair_default(pair, hdr_offsets, hdr_uncorr, corr, ignore, reader, conf)
     }
 
     fn with_opt_pair_default<C>(
         pair: OptPair<Self::B, Self::E>,
-        hdr_supp_offsets: &mut HeaderAndSuppOffsets,
+        hdr_offsets: &mut InnerFinalHeaderOffsets1,
+        hdr_uncorr: OriginalOffsets,
         corr: TEXTCorrection<Self>,
         ignore: Self::IgnoreFlag,
         reader: &TEXTReader,
         conf: &C,
     ) -> OptSegRes<Self>
     where
-        Self: HasOffsetPair + IsDataOrAnalysis,
-        Self::OtherDataId: HasOffsetPair,
+        InnerFinalHeaderOffsets1: AsRef<HeaderOffsets<Self>>,
+        Self: IsDataOrAnalysis,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
         i128: From<Self::B> + From<Self::E>,
         Self::B: Copy,
@@ -1346,7 +1403,7 @@ where
     {
         let dconf: &ReadDataKeywordsConfig = conf.as_ref();
         let oconf: &ReadOffsetConfig = conf.as_ref();
-        let (header_seg, uncorr_hdr) = Self::offset_pair(hdr_supp_offsets);
+        let header_seg = *hdr_offsets.as_ref();
         let header_pair = |reason| HeaderOrTextOffsets::Header(header_seg, reason);
         let drop_flag = dconf.process_optional_failure;
         let mismatch_flag = dconf.allow_header_text_offset_mismatch;
@@ -1370,7 +1427,7 @@ where
                     } else {
                         LogResult::new_ok(None)
                     };
-                    let overlap_res = hdr_supp_offsets
+                    let overlap_res = hdr_offsets
                         .validate_text_offsets(&mut offsets, overlap_limit)
                         .nowarn_into_switchable3(drop_flag)
                         .map_switchable_errors(OptOffsetsWithDefaultWarning::from)
@@ -1406,7 +1463,7 @@ where
                 pair_to_text(uncorr_txt, None, true)
             } else if let Some((choose_header, do_warn)) = mismatch_flag.is_warning() {
                 // Not an error, figure out which segment we want
-                let me = OffsetsMismatchError::new(uncorr_hdr, uncorr_txt, Some(choose_header));
+                let me = OffsetsMismatchError::new(hdr_uncorr, uncorr_txt, Some(choose_header));
                 let w = do_warn
                     .then_some(me)
                     .map(OptOffsetsWithDefaultWarning::from);
@@ -1422,7 +1479,7 @@ where
                 }
             } else {
                 // Error, don't bother with any segment processing
-                let e = OffsetsMismatchError::new(uncorr_hdr, uncorr_txt, None);
+                let e = OffsetsMismatchError::new(hdr_uncorr, uncorr_txt, None);
                 WarningsAndErrorsResult::new_err(e).map_errors(OptOffsetsWithDefaultWarning::from)
             }
         };
@@ -1445,7 +1502,7 @@ where
                 if ignore.is_set() {
                     // Ignore is set, return uncorrected offsets immediately
                     LogResult::new_ok(header_pair(ChoseHeaderReason::Ignored(Some(uncorr_txt))))
-                } else if uncorr_txt == uncorr_hdr && !header_seg.is_empty() {
+                } else if uncorr_txt == hdr_uncorr && !header_seg.is_empty() {
                     // Uncorrected HEADER and TEXT are identical and non-empty, just use HEADER
                     LogResult::new_ok(header_pair(ChoseHeaderReason::Match))
                 } else {
@@ -2259,7 +2316,13 @@ pub(crate) struct OtherOffsetOutput {
 }
 
 impl OtherOffsetOutput {
-    pub(crate) fn finalize(self) -> (FinalOtherOffsets, Vec<OriginalOffsets>, Option<DarkBytes>) {
+    pub(crate) fn finalize(
+        self,
+    ) -> (
+        InnerFinalOtherOffsets,
+        Vec<OriginalOffsets>,
+        Option<DarkBytes>,
+    ) {
         let (final_, original) = if let Some((os, w)) = self.offsets {
             let (final_, orig): (NEVec<_>, NEVec<_>) = os.into_nonempty_iter().unzip();
             (Some((final_, w)), Vec::from(orig))

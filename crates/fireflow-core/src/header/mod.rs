@@ -6,14 +6,14 @@ pub mod primary;
 use crate::api::StdKeywords;
 use crate::convert::InstantExt as _;
 use crate::core::{DarkBytes, Other, WriteHeaderAndTextConfig};
-use crate::header::final_offsets::{FinalHeaderOffsets, HEADER_LEN, HeaderOffsetsValidationError};
+use crate::header::final_offsets::{HEADER_LEN, HeaderOffsetsValidationError};
 use crate::logging::{
     IOErrorGroup, IOGroupResult, LogResult, ResultExt as _, WarningsAndIOGroupResult, io_to_log,
 };
 use crate::segment::read::{
-    GuessOtherWidthError, HeaderAnalysisOffsets, HeaderDataOffsets, HeaderOffsets,
-    HeaderOffsetsError, HeaderOffsetsName, HeaderToHeaderOffsetsOverlap, OriginalOffsets,
-    OtherOffsetOutput, OtherOffsets20, PrimaryTextOffsets,
+    FinalHeaderOffsets, GuessOtherWidthError, HeaderAnalysisOffsets, HeaderDataOffsets,
+    HeaderOffsets, HeaderOffsetsError, HeaderOffsetsName, HeaderToHeaderOffsetsOverlap,
+    OriginalOffsets, OtherOffsetOutput, OtherOffsets20, PrimaryTextOffsets,
 };
 use crate::segment::write::{
     HeaderAnalysisOffsetsToWrite, HeaderDataOffsetsToWrite, OffsetsToWrite, OtherOffsetsToWrite,
@@ -65,6 +65,7 @@ use {
     fireflow_types::python as py,
 };
 
+// TODO seal these so they can't be modified, these should be readonly everywhere
 /// The uncorrected segments from the HEADER
 #[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
@@ -73,6 +74,21 @@ pub struct OriginalHeaderOffsets {
     pub data: OriginalOffsets,
     pub analysis: OriginalOffsets,
     pub other: Vec<OriginalOffsets>,
+}
+
+impl OriginalHeaderOffsets {
+    pub(crate) fn as_dataset(&self) -> OriginalDatasetHeaderOffsets {
+        OriginalDatasetHeaderOffsets {
+            data: self.data,
+            analysis: self.analysis,
+        }
+    }
+}
+
+/// The uncorrected segments from the HEADER (DATA and ANALYSIS only).
+pub(crate) struct OriginalDatasetHeaderOffsets {
+    pub(crate) data: OriginalOffsets,
+    pub(crate) analysis: OriginalOffsets,
 }
 
 /// Keyword scores for all versions generated when guessing version
@@ -119,10 +135,6 @@ impl<T> WriteHeaderSegments<T> {
     }
 }
 
-pub type Header = Header_<FinalHeaderOffsets>;
-
-pub type HeaderInner = Header_<InnerFinalHeaderOffsets>;
-
 /// Output from parsing the FCS header.
 ///
 /// Includes version and the three main segments (TEXT, DATA, ANALYSIS) plus
@@ -131,17 +143,12 @@ pub type HeaderInner = Header_<InnerFinalHeaderOffsets>;
 /// Only valid segments are to be put in this struct (ie begin <= end).
 #[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-pub struct Header_<F> {
+pub struct HeaderMetadata {
     /// The offset in the FCS file where this HEADER appears.
     pub dataset_offset: DatasetOffset,
 
     /// FCS version (first 6 bytes)
     pub version: Version,
-
-    /// The offsets as read from the header after overlap corrections.
-    ///
-    /// File length will not be considered, so offsets may exceed EOF.
-    pub final_offsets: F,
 
     /// The offsets as originally written in the FCS file.
     pub original_offsets: OriginalHeaderOffsets,
@@ -161,19 +168,20 @@ pub struct Header_<F> {
 
 /// Result of parsing HEADER.
 #[derive(New)]
-pub struct ParseHeaderOutput {
-    pub(crate) header: HeaderInner,
+pub struct ParsedHeaderOutput {
+    pub(crate) offsets: InnerFinalHeaderOffsets,
+    pub(crate) metadata: HeaderMetadata,
     pub(crate) read_end: Instant,
 }
 
 type OtherSegmentLenResult<T> =
     Result<(Vec<OtherOffsetsToWrite<T>>, RelativeOffset), <u64 as TryInto<T>>::Error>;
 
-impl HeaderInner {
+impl ParsedHeaderOutput {
     pub fn read<C>(
         reader: &mut HeaderReader,
         conf: &C,
-    ) -> WarningsAndIOGroupResult<ParseHeaderOutput, GuessOtherWidthError, HeaderError, ()>
+    ) -> WarningsAndIOGroupResult<Self, GuessOtherWidthError, HeaderError, ()>
     where
         C: AsRef<ReadHeaderInnerConfig> + AsRef<ReadOffsetConfig>,
     {
@@ -215,13 +223,13 @@ impl HeaderInner {
                     .nowarn_into_warn()
                     .group()
                     .map_error(IOErrorGroup::Pure)
-                    .map_ok_value(|(final_, overlaps)| {
+                    .map_ok_value(|(offsets, overlaps)| {
                         let t0 = reader.start_time();
                         let t1 = Instant::now();
                         let t = t1.duration_since1(t0).as_nanos();
-                        let hdr =
-                            Self::new(d, req.version, final_, original, overlaps, dark_other, t);
-                        ParseHeaderOutput::new(hdr, t1)
+                        let meta =
+                            HeaderMetadata::new(d, req.version, original, overlaps, dark_other, t);
+                        Self::new(offsets, meta, t1)
                     })
             })
     }

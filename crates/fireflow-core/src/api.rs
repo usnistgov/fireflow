@@ -8,7 +8,7 @@ use crate::config::{
 };
 use crate::convert::InstantExt as _;
 use crate::core::{
-    AllFinalOffsets, Analysis, AnyCoreDataset, AnyCoreTEXT, AnyStdDatasetFromKeywordsError,
+    Analysis, AnyCoreDataset, AnyCoreTEXT, AnyStdDatasetFromKeywordsError,
     AnyStdDatasetFromKeywordsWarning, AnyStdTEXTFromKeywordsError, AnyStdTEXTFromKeywordsWarning,
     CRCOutput, DatasetDiagnostics, DatasetOffsets, LookupAndReadDataAnalysisError,
     LookupAndReadDataAnalysisWarning, Others, PrivVersionSet as _, StdDatasetFromKwsOutput,
@@ -17,33 +17,28 @@ use crate::core::{
 use crate::data::{DataSchemaDiagnostics, EventOverRangeError};
 use crate::fixed_vec::OneOrTwo;
 use crate::header::final_offsets::{
-    FinalHeaderOffsets, InnerFinalHeaderOffsets0, InnerFinalHeaderOffsets1, OffsetsValidationError,
-    PrimaryTEXTOverflowError, TextToHeaderOrSuppOffsetsValidationError,
-    TruncateSuppTEXTOffsetsError,
+    InnerFinalHeaderOffsets, InnerFinalHeaderOffsets0, InnerFinalHeaderOffsets1,
+    PrimaryTEXTOverflowError, TruncateSuppTEXTOffsetsError,
 };
 use crate::header::{
-    GuessVersionError, Header, HeaderError, HeaderInner, KeywordVersionScores,
-    OriginalHeaderOffsets,
+    GuessVersionError, HeaderError, HeaderMetadata, KeywordVersionScores,
+    OriginalDatasetHeaderOffsets, OriginalHeaderOffsets, ParsedHeaderOutput,
 };
 use crate::io::{
     AnyReader, FlatTEXTOutputInner, scan_dataset_boundaries_buffered, scan_dataset_boundaries_mmap,
 };
 use crate::logging::{
-    DeferredErrors, DeferredWarningsAndErrors, IOAnonErrorGroup, IOErrorGroup, LogResult,
-    ResultExt as _, SwitchableErrorResult, SwitchableErrorsResult, WarningAndErrorResult,
-    WarningsAndErrorResult, WarningsAndErrorsResult, WarningsAndIOGroupResult, io_to_log,
-    split_log,
+    DeferredWarningsAndErrors, IOAnonErrorGroup, IOErrorGroup, LogResult, ResultExt as _,
+    SwitchableErrorResult, SwitchableErrorsResult, WarningAndErrorResult, WarningsAndErrorResult,
+    WarningsAndErrorsResult, WarningsAndIOGroupResult, io_to_log, split_log,
 };
 use crate::macros::def_summary;
 use crate::segment::read::{
-    AnyRegion, AreNamedOffsets, DatasetOverflowError, GuessOtherWidthError, HalfParsedOffset,
-    HasOneName as _, HasRegion, HeaderOffsetsName, HeaderOffsetsOverflow,
-    IsAbsoluteOffsetPair as _, IsDataOrAnalysis, IsOffsetPair as _, KeyedOptSegment as _,
-    KeyedReqSegment as _, NonEmptyOffsets, OffsetPairsOverlapError, OffsetsOverlap,
-    OptOffsetsError, OptPairResult, OptSegmentKeyError, OriginalOffsets, PairResult,
-    PrimaryTextOffsets, ReqOffsetsError, ReqSegmentKeyError, SuppOffsetsOverflow,
-    SuppToHeaderOffsetsOverlap, SupplementalTextOffsets, TEXTOffsets, TextOffsetsName,
-    TextToHeaderOrSuppOffsetsOverlap,
+    AnyRegion, DatasetOverflowError, FinalHeaderOffsets, GuessOtherWidthError, HalfParsedOffset,
+    HeaderOffsetsName, HeaderOffsetsOverflow, KeyedOptSegment as _, KeyedReqSegment as _,
+    NonEmptyOffsets, OptOffsetsError, OptPairResult, OptSegmentKeyError, OriginalOffsets,
+    PairResult, ReqOffsetsError, ReqSegmentKeyError, SuppOffsetsOverflow,
+    SuppToHeaderOffsetsOverlap, SupplementalTextOffsets,
 };
 use crate::std_index::index::{RawStdKeyIndex, StdLookupTx};
 use crate::text::keywords::{
@@ -59,20 +54,20 @@ use crate::types::string_or_bytes::{NEStringOrBytes, StringOrBytes};
 
 use fireflow_types::config::{
     AllowNonunique, AppendFlag, AppendableFlag, ConfigFlag as _, DelimEscapeMode, Encoding,
-    OverlapCorrectionLimit, ProcessSuppText, ReadDataKeywordsConfig, ReadDatasetConfig,
-    ReadFlatTEXTInnerConfig, ReadHeaderInnerConfig, ReadOffsetConfig, TriErrorFlag as _,
-    VersionOverride, WriteDatasetInnerConfig, WriteMultiConfig,
+    ProcessSuppText, ReadDataKeywordsConfig, ReadDatasetConfig, ReadFlatTEXTInnerConfig,
+    ReadHeaderInnerConfig, ReadOffsetConfig, TriErrorFlag as _, VersionOverride,
+    WriteDatasetInnerConfig, WriteMultiConfig,
 };
 use fireflow_types::keys::nonstd::{DollarWrap, NonStdKey};
 use fireflow_types::keys::raw_std::{RootKey, ToStd as _};
 use fireflow_types::keys::{AnyKey, PseudoNonStdKey, PseudoStdKey, StdKey};
 use fireflow_types::keywords::{Version, Version2_0, Version3_0, Version3_1, Version3_2};
 use fireflow_types::num::{IntExt as _, Usize64Ext as _};
-use fireflow_types::offset::{AbsoluteOffset, NBytes, RelativeOffset};
+use fireflow_types::offset::NBytes;
 use fireflow_types::segment::{OffsetsFromTEXT, SupplementalTextSegmentId};
 use nonempty::{HasNELen as _, NESlice, NEStr, NEString, NEVec};
 
-use type_families::{ApplyOnce as _, BifunctorOnce, Functor as _, FunctorOnce as _};
+use type_families::{ApplyOnce as _, Functor as _, FunctorOnce as _};
 
 use derive_more::{AsRef, Display, From, Into};
 use derive_new::New;
@@ -122,7 +117,7 @@ pub fn fcs_read_header(
     path: &PathBuf,
     dataset_offset: DatasetOffset,
     conf: &ReadHeaderConfig,
-) -> WarningsAndIOGroupResult<Header, GuessOtherWidthError, ReadHeaderError, HeaderSummary> {
+) -> WarningsAndIOGroupResult<HeaderOutput, GuessOtherWidthError, ReadHeaderError, HeaderSummary> {
     let start_time = Instant::now();
     let fr = io_to_log!(AnyReader::open(path, false));
     HeaderReader::try_new(fr, dataset_offset, start_time)
@@ -130,10 +125,9 @@ pub fn fcs_read_header(
         .map_err(IOAnonErrorGroup::new_pure_one)
         .into_log()
         .and_then_commutative(|mut hreader| {
-            unimplemented!()
-            // Header::read(&mut hreader, conf)
-            //     .map_error(|e| e.fmap(ReadHeaderError::from))
-            //     .map_ok_value(|out| out.header)
+            ParsedHeaderOutput::read(&mut hreader, conf)
+                .map_error(|e| e.fmap(ReadHeaderError::from))
+                .map_ok_value(|out| HeaderOutput::new(out.offsets.as_final(), out.metadata))
             // .warnings_to_pure_errors(&conf.shared, ReadHeaderError::from)
         })
         .deanonymize()
@@ -155,7 +149,7 @@ pub fn fcs_read_flat_text(
     let start_time = Instant::now();
     let fr = io_to_log!(AnyReader::open(path, mmap));
     fr.read_flat_text(dataset_offset, start_time, conf)
-        .map_ok_value(|(ret, _)| ret)
+        .map_ok_value(|(ret, _, _)| ret)
 }
 
 /// Read HEADER and standardized TEXT at a given position from an FCS file.
@@ -219,37 +213,37 @@ pub fn fcs_read_std_dataset(
 
 /// Read DATA/ANALYSIS in FCS file using provided keywords.
 #[must_use]
-pub fn fcs_read_flat_dataset_with_keywords(
-    path: &PathBuf,
-    mut hns: HeaderAndSuppOffsets,
-    std: &StdKeywords,
-    scan_next_dataset: bool,
-    mmap: bool,
-    conf: &ReadFlatDatasetFromKeywordsConfig,
+pub fn fcs_read_flat_dataset_with_keywords(// path: &PathBuf,
+    // mut hns: HeaderAndSuppOffsets,
+    // std: &StdKeywords,
+    // scan_next_dataset: bool,
+    // mmap: bool,
+    // conf: &ReadFlatDatasetFromKeywordsConfig,
 ) -> WarningsAndIOGroupResult<
     NewFlatDatasetFromKwsOutput,
     ReadFlatDatasetFromKwsOutputWarning,
     ReadFlatDatasetWithKwsError,
     FlatDatasetWithKwsSummary,
 > {
-    let start_time = Instant::now();
-    let fr = io_to_log!(AnyReader::open(path, mmap));
-    let dataset_len = hns.nextdata.map(|nd| NBytes(u64::from(nd)));
-    TEXTReader::try_new(fr, hns.header.dataset_offset, dataset_len, start_time)
-        .map_err(ReadFlatDatasetWithKwsError::from)
-        .map_err(IOErrorGroup::new_pure_one)
-        .into_log()
-        .and_then_commutative(|mut treader| {
-            let v = hns.header.version;
-            let tx = std.as_transaction();
-            let sn = scan_next_dataset;
-            let st = treader.start_time();
-            FlatDatasetFromKwsOutput::read(&mut treader, v, &tx, &mut hns, sn, st, &conf)
-                .map_pure_errors(ReadFlatDatasetWithKwsError::from)
-        })
-        .map_ok_value(|dataset| NewFlatDatasetFromKwsOutput::new(dataset, hns.header.final_offsets))
-        .warnings_to_pure_errors(conf.shared, ReadFlatDatasetWithKwsError::from)
-        .deanonymize()
+    unimplemented!()
+    // let start_time = Instant::now();
+    // let fr = io_to_log!(AnyReader::open(path, mmap));
+    // let dataset_len = hns.nextdata.map(|nd| NBytes(u64::from(nd)));
+    // TEXTReader::try_new(fr, hns.header.dataset_offset, dataset_len, start_time)
+    //     .map_err(ReadFlatDatasetWithKwsError::from)
+    //     .map_err(IOErrorGroup::new_pure_one)
+    //     .into_log()
+    //     .and_then_commutative(|mut treader| {
+    //         let v = hns.header.version;
+    //         let tx = std.as_transaction();
+    //         let sn = scan_next_dataset;
+    //         let st = treader.start_time();
+    //         FlatDatasetFromKwsOutput::read(&mut treader, v, &tx, &mut hns, sn, st, &conf)
+    //             .map_pure_errors(ReadFlatDatasetWithKwsError::from)
+    //     })
+    //     .map_ok_value(|dataset| NewFlatDatasetFromKwsOutput::new(dataset, hns.header.final_offsets))
+    //     .warnings_to_pure_errors(conf.shared, ReadFlatDatasetWithKwsError::from)
+    //     .deanonymize()
 }
 
 /// Read HEADER and TEXT from multiple datasets in flat mode.
@@ -425,6 +419,17 @@ pub struct BuildInfo {
 /// Output from parsing the TEXT segment.
 #[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
+pub struct HeaderOutput {
+    /// The final offsets after corrections have been applied.
+    pub offsets: FinalHeaderOffsets,
+
+    /// Miscellaneous data from parsing TEXT
+    pub metadata: HeaderMetadata,
+}
+
+/// Output from parsing the TEXT segment.
+#[derive(Clone, PartialEq, New)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct FlatTEXTOutput {
     /// Keywords from TEXT
     pub keywords: ValidKeywords,
@@ -536,8 +541,21 @@ pub struct FlatDatasetFromKwsOutput {
 #[derive(New, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct FlatTEXTDiagnostics {
-    /// HEADER data and supplemental TEXT offsets
-    pub header_supp: HeaderAndSuppOffsets,
+    /// Final offsets from HEADER after corrections have been applied.
+    pub final_header_offsets: FinalHeaderOffsets,
+
+    /// HEADER as parsed from dataset in file.
+    pub header_metadata: HeaderMetadata,
+
+    /// Supplemental TEXT offsets and their reason for exclusion if not present.
+    pub supp_text: SuppTEXTOffsetsOutput,
+
+    // TODO add original $NEXTDATA (so we can see if it was corrected).
+    /// NEXTDATA offset
+    ///
+    /// This will be copied as represented in TEXT. If it is 0, there is no next
+    /// dataset, otherwise it points to the next dataset in the file.
+    pub nextdata: Option<Nextdata>,
 
     /// Amount by which which primary TEXT exceeded EOF.
     pub primary_text_overflow: NBytes,
@@ -555,27 +573,27 @@ pub struct FlatTEXTDiagnostics {
     pub supp_split: Option<SplitTEXTDiagnostics>,
 }
 
-/// HEADER data and supplemental offsets.
-///
-/// These are together because reading DATA and ANALYSIS from TEXT needs to be
-/// validated against everything here. Offsets here may even be modified.
-/// Keeping this together makes this easier.
-#[derive(New, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(Serialize))]
-pub struct HeaderAndSuppOffsets {
-    /// HEADER as parsed from dataset in file.
-    pub header: Header,
+// /// HEADER data and supplemental offsets.
+// ///
+// /// These are together because reading DATA and ANALYSIS from TEXT needs to be
+// /// validated against everything here. Offsets here may even be modified.
+// /// Keeping this together makes this easier.
+// #[derive(New, Clone, PartialEq)]
+// #[cfg_attr(feature = "serde", derive(Serialize))]
+// pub struct HeaderAndSuppOffsets_<F> {
+//     /// HEADER as parsed from dataset in file.
+//     pub header: Header_<F>,
 
-    /// Supplemental TEXT offsets and their reason for exclusion if not present.
-    pub supp_text: SuppTEXTOffsetsOutput,
+//     /// Supplemental TEXT offsets and their reason for exclusion if not present.
+//     pub supp_text: SuppTEXTOffsetsOutput,
 
-    // TODO add original $NEXTDATA (so we can see if it was corrected).
-    /// NEXTDATA offset
-    ///
-    /// This will be copied as represented in TEXT. If it is 0, there is no next
-    /// dataset, otherwise it points to the next dataset in the file.
-    pub nextdata: Option<Nextdata>,
-}
+//     // TODO add original $NEXTDATA (so we can see if it was corrected).
+//     /// NEXTDATA offset
+//     ///
+//     /// This will be copied as represented in TEXT. If it is 0, there is no next
+//     /// dataset, otherwise it points to the next dataset in the file.
+//     pub nextdata: Option<Nextdata>,
+// }
 
 /// The supplemental TEXT offsets from a file after parsing.
 #[derive(Clone, PartialEq)]
@@ -1454,97 +1472,97 @@ enum TEXTKind {
 
 // Implement methods on public types
 
-impl HeaderAndSuppOffsets {
-    /// Ensure this offset pair does not overlap with another offset pair.
-    ///
-    /// Specifically check that no other offset pairs (except its analogue in
-    /// HEADER if non-empty) overlaps with this one. Also ensure that that these
-    /// offsets don't overlap with HEADER itself.
-    pub(crate) fn validate_text_offsets<I>(
-        &mut self,
-        offsets: &mut TEXTOffsets<I>,
-        limit: OverlapCorrectionLimit,
-    ) -> DeferredErrors<
-        Vec<TextToHeaderOrSuppOffsetsOverlap>,
-        TextToHeaderOrSuppOffsetsValidationError,
-    >
-    where
-        I: HasRegion + AreNamedOffsets<TextOffsetsName, Params = ()> + IsDataOrAnalysis,
-    {
-        if let Some(this_ne) = offsets.as_nonempty_mut() {
-            // Check for overlap with STEXT offsets. This offset pair should not
-            // be modified since it has already been read. Therefore, only
-            // change the offsets of the new pair if its ending offset is within
-            // STEXT.
-            let mut supp_overlap = None;
-            let stxt_error = self.supp_text.as_offset_pair().and_then(|mut supp_pair| {
-                let supp_ne = supp_pair.as_nonempty_mut()?;
-                if this_ne.slice_pair() < supp_ne.slice_pair() {
-                    let res = this_ne.tail_overlap_pair_and_truncate(&supp_ne, limit.0, ())?;
-                    let o = res.overlap.second_into_once();
-                    if res.truncated {
-                        supp_overlap = Some(o);
-                        None
-                    } else {
-                        Some(OffsetPairsOverlapError(o))
-                    }
-                } else {
-                    supp_ne.tail_overlap_pair(&this_ne).map(|truncated_len| {
-                        // TODO these offsets should be flipped
-                        let o = OffsetsOverlap::new(
-                            this_ne.as_named1(),
-                            supp_ne.as_named1().fmap_into_once(),
-                            truncated_len,
-                        );
-                        OffsetPairsOverlapError(o)
-                    })
-                }
-            });
-            // Check for any errors between this offset pair and HEADER offset
-            // pair, modifying as necessary and as overlap limit permits.
-            self.header
-                .final_offsets
-                .validate_text_data_or_analysis(offsets, limit)
-                .map_errors(OffsetsValidationError::into2)
-                .extend_errors(stxt_error.map(OffsetsValidationError::from), |v| v)
-                .map_deferred_value(|hdr_overlaps| {
-                    hdr_overlaps
-                        .into_iter()
-                        .map(BifunctorOnce::second_into_once)
-                        .chain(supp_overlap)
-                        .collect()
-                })
-        } else {
-            LogResult::new_ok(vec![])
-        }
-    }
+// impl HeaderAndSuppOffsets {
+//     // /// Ensure this offset pair does not overlap with another offset pair.
+//     // ///
+//     // /// Specifically check that no other offset pairs (except its analogue in
+//     // /// HEADER if non-empty) overlaps with this one. Also ensure that that these
+//     // /// offsets don't overlap with HEADER itself.
+//     // pub(crate) fn validate_text_offsets<I>(
+//     //     &mut self,
+//     //     offsets: &mut TEXTOffsets<I>,
+//     //     limit: OverlapCorrectionLimit,
+//     // ) -> DeferredErrors<
+//     //     Vec<TextToHeaderOrSuppOffsetsOverlap>,
+//     //     TextToHeaderOrSuppOffsetsValidationError,
+//     // >
+//     // where
+//     //     I: HasRegion + AreNamedOffsets<TextOffsetsName, Params = ()> + IsDataOrAnalysis,
+//     // {
+//     //     if let Some(this_ne) = offsets.as_nonempty_mut() {
+//     //         // Check for overlap with STEXT offsets. This offset pair should not
+//     //         // be modified since it has already been read. Therefore, only
+//     //         // change the offsets of the new pair if its ending offset is within
+//     //         // STEXT.
+//     //         let mut supp_overlap = None;
+//     //         let stxt_error = self.supp_text.as_offset_pair().and_then(|mut supp_pair| {
+//     //             let supp_ne = supp_pair.as_nonempty_mut()?;
+//     //             if this_ne.slice_pair() < supp_ne.slice_pair() {
+//     //                 let res = this_ne.tail_overlap_pair_and_truncate(&supp_ne, limit.0, ())?;
+//     //                 let o = res.overlap.second_into_once();
+//     //                 if res.truncated {
+//     //                     supp_overlap = Some(o);
+//     //                     None
+//     //                 } else {
+//     //                     Some(OffsetPairsOverlapError(o))
+//     //                 }
+//     //             } else {
+//     //                 supp_ne.tail_overlap_pair(&this_ne).map(|truncated_len| {
+//     //                     // TODO these offsets should be flipped
+//     //                     let o = OffsetsOverlap::new(
+//     //                         this_ne.as_named1(),
+//     //                         supp_ne.as_named1().fmap_into_once(),
+//     //                         truncated_len,
+//     //                     );
+//     //                     OffsetPairsOverlapError(o)
+//     //                 })
+//     //             }
+//     //         });
+//     //         // Check for any errors between this offset pair and HEADER offset
+//     //         // pair, modifying as necessary and as overlap limit permits.
+//     //         self.header
+//     //             .final_offsets
+//     //             .validate_text_data_or_analysis(offsets, limit)
+//     //             .map_errors(OffsetsValidationError::into2)
+//     //             .extend_errors(stxt_error.map(OffsetsValidationError::from), |v| v)
+//     //             .map_deferred_value(|hdr_overlaps| {
+//     //                 hdr_overlaps
+//     //                     .into_iter()
+//     //                     .map(BifunctorOnce::second_into_once)
+//     //                     .chain(supp_overlap)
+//     //                     .collect()
+//     //             })
+//     //     } else {
+//     //         LogResult::new_ok(vec![])
+//     //     }
+//     // }
 
-    /// Return maximum offset given TEXT and OTHER offsets.
-    pub(crate) fn text_other_max_end_offset(&self) -> AbsoluteOffset {
-        let hdr_max = self.header.final_offsets.ptext_other_max_end_offset();
-        self.supp_text
-            .final_offsets()
-            .and_then(|o| o.as_nonempty())
-            .map_or(hdr_max, |o| o.abs_end().max(hdr_max))
-    }
+//     // /// Return maximum offset given TEXT and OTHER offsets.
+//     // pub(crate) fn text_other_max_end_offset(&self) -> AbsoluteOffset {
+//     //     let hdr_max = self.header.final_offsets.ptext_other_max_end_offset();
+//     //     self.supp_text
+//     //         .final_offsets()
+//     //         .and_then(|o| o.as_nonempty())
+//     //         .map_or(hdr_max, |o| o.abs_end().max(hdr_max))
+//     // }
 
-    pub(crate) fn next_dataset_abs_offset(&self) -> Option<AbsoluteOffset> {
-        let n = u64::from(self.nextdata?);
-        (n > 0).then_some(
-            self.header
-                .dataset_offset
-                .checked_add_relative(RelativeOffset(n))
-                .expect("$NEXTDATA + dataset offset should be within file length"),
-        )
-    }
-}
+//     // pub(crate) fn next_dataset_abs_offset(&self) -> Option<AbsoluteOffset> {
+//     //     let n = u64::from(self.nextdata?);
+//     //     (n > 0).then_some(
+//     //         self.header
+//     //             .dataset_offset
+//     //             .checked_add_relative(RelativeOffset(n))
+//     //             .expect("$NEXTDATA + dataset offset should be within file length"),
+//     //     )
+//     // }
+// }
 
 impl FlatDatasetOutput {
     fn summarize(self) -> DatasetSummary {
         let fd = self.flat_diagnostics;
-        let hdr = fd.header_supp.header;
+        let hdr = fd.header_metadata;
         let ds = self.dataset;
-        let txt = AsRef::<PrimaryTextOffsets>::as_ref(&hdr.final_offsets);
+        let txt = fd.final_header_offsets.text;
         let datatype = self
             .keywords
             .std
@@ -1583,7 +1601,8 @@ impl FlatDatasetFromKwsOutput {
         reader: &mut TEXTReader,
         new_version: Version,
         tx: &StdLookupTx,
-        hns: &mut HeaderAndSuppOffsets,
+        final_offsets: InnerFinalHeaderOffsets1,
+        original: &OriginalDatasetHeaderOffsets,
         scan_next_dataset: bool,
         start_time: Instant,
         conf: &C,
@@ -1596,11 +1615,13 @@ impl FlatDatasetFromKwsOutput {
     where
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig> + AsRef<ReadDatasetConfig>,
     {
+        let fo = &mut final_offsets;
+        let oo = original;
         let lookup_res = match new_version {
-            Version::FCS2_0 => Version2_0::h_lookup_and_read(reader, tx, hns, start_time, conf),
-            Version::FCS3_0 => Version3_0::h_lookup_and_read(reader, tx, hns, start_time, conf),
-            Version::FCS3_1 => Version3_1::h_lookup_and_read(reader, tx, hns, start_time, conf),
-            Version::FCS3_2 => Version3_2::h_lookup_and_read(reader, tx, hns, start_time, conf),
+            Version::FCS2_0 => Version2_0::h_lookup_and_read(reader, tx, fo, oo, start_time, conf),
+            Version::FCS3_0 => Version3_0::h_lookup_and_read(reader, tx, fo, oo, start_time, conf),
+            Version::FCS3_1 => Version3_1::h_lookup_and_read(reader, tx, fo, oo, start_time, conf),
+            Version::FCS3_2 => Version3_2::h_lookup_and_read(reader, tx, fo, oo, start_time, conf),
         };
 
         lookup_res
@@ -1612,13 +1633,13 @@ impl FlatDatasetFromKwsOutput {
                 let d = &out.ds_offsets;
                 let ed = out.event_diag;
                 let t = &out.timings;
-                let final_offsets = AllFinalOffsets {
-                    ptext: hns.header.final_offsets.text(),
-                    stext: hns.supp_text.as_offset_pair(),
-                    data: d.final_data,
-                    analysis: d.final_analysis,
-                    other: hns.header.final_offsets.other_ref().to_vec(),
-                };
+                // let final_offsets = AllFinalOffsets {
+                //     ptext: *final_offsets.ptext(),
+                //     stext: *final_offsets.stext(),
+                //     data: d.final_data,
+                //     analysis: d.final_analysis,
+                //     other: final_offsets.other_ref().to_vec(),
+                // };
                 DatasetDiagnostics::from_parts(reader, v, ed, &final_offsets, snd, t, conf)
                     .map_commutative_warnings(ReadFlatDatasetFromKwsOutputWarning::from)
                     .map_pure_errors(ReadFlatDatasetFromKwsOutputError::from)
@@ -1643,7 +1664,7 @@ impl FlatTEXTOutput {
         mut reader: HeaderReader,
         conf: &C,
     ) -> WarningsAndErrorResult<
-        FlatTEXTOutputInner<Self>,
+        FlatTEXTOutputInner,
         (),
         HeaderOrFlatTEXTWarning,
         IOErrorGroup<HeaderOrFlatTextError, ()>,
@@ -1651,11 +1672,11 @@ impl FlatTEXTOutput {
     where
         C: AsRef<ReadFlatTEXTInnerConfig> + AsRef<ReadHeaderInnerConfig> + AsRef<ReadOffsetConfig>,
     {
-        HeaderInner::read(&mut reader, conf)
+        ParsedHeaderOutput::read(&mut reader, conf)
             .map_commutative_warnings(HeaderOrFlatTEXTWarning::from)
             .map_pure_errors(HeaderOrFlatTextError::from)
             .and_then_commutative(|out| {
-                Self::read_from_header(reader, out.header, out.read_end, conf)
+                Self::read_from_header(reader, out.metadata, out.offsets, out.read_end, conf)
                     .map_commutative_warnings(HeaderOrFlatTEXTWarning::from)
                     .map_pure_errors(HeaderOrFlatTextError::from)
             })
@@ -1664,24 +1685,17 @@ impl FlatTEXTOutput {
     /// Read flat TEXT from file handle with offsets from HEADER.
     fn read_from_header<C>(
         mut reader: HeaderReader,
-        mut header: HeaderInner,
+        header_metadata: HeaderMetadata,
+        mut final_offsets: InnerFinalHeaderOffsets,
         start_time: Instant,
         conf: &C,
-    ) -> WarningsAndIOGroupResult<
-        FlatTEXTOutputInner<Self>,
-        ParseFlatTEXTWarning,
-        ParseFlatTEXTError,
-        (),
-    >
+    ) -> WarningsAndIOGroupResult<FlatTEXTOutputInner, ParseFlatTEXTWarning, ParseFlatTEXTError, ()>
     where
         C: AsRef<ReadFlatTEXTInnerConfig> + AsRef<ReadOffsetConfig>,
     {
         let hconf: &ReadFlatTEXTInnerConfig = conf.as_ref();
         // Clip the primary TEXT offsets if they exceed EOF.
-        let ptext_overflow = match header
-            .final_offsets
-            .try_truncate_primary_text(&reader, conf.as_ref())
-        {
+        let ptext_overflow = match final_offsets.try_truncate_primary_text(&reader, conf.as_ref()) {
             Ok(overflow) => overflow,
             Err(e) => {
                 let pure = IOErrorGroup::new_pure_one(ParseFlatTEXTError::from(e));
@@ -1689,7 +1703,7 @@ impl FlatTEXTOutput {
             }
         };
 
-        let Some(ne_final) = header.final_offsets.into_nonempty() else {
+        let Some(ne_final) = final_offsets.into_nonempty() else {
             let e = IOErrorGroup::new_pure_one(EmptyTEXTError.into());
             return LogResult::new_err(e);
         };
@@ -1736,8 +1750,8 @@ impl FlatTEXTOutput {
             })
             .and_then_commutative(
                 |(delim, prim_idx, mut nonstd, pdiag, nextdata, mut treader)| {
-                    let v = header.version;
-                    let o = &mut header.original_offsets;
+                    let v = header_metadata.version;
+                    let o = &mut header_metadata.original_offsets;
                     SuppTEXTOffsetsOutput::lookup(&prim_idx.std, v, ne_final, o, &treader, conf)
                         .map_commutative_warnings(ParseFlatTEXTWarning::from)
                         .map_errors(ParseFlatTEXTError::from)
@@ -1790,7 +1804,8 @@ impl FlatTEXTOutput {
             .and_then_commutative(
                 |(idx, nonstd, nextdata, stext_offsets, supp_final, pout, sout, tread)| {
                     // Check if any HEADER offsets exceed $NEXTDATA
-                    let hdr_trunc_res = ne_final
+                    let hdr_trunc_res = supp_final
+                        // TODO this needs to go earlier, and supp text offsets need to be clipped if they exceed EOF or nextdata
                         .try_truncate_non_primary_text(&tread, conf.as_ref())
                         .nowarn_into_warn()
                         .map_errors(ParseFlatTEXTError::from)
@@ -1798,20 +1813,23 @@ impl FlatTEXTOutput {
                         .map_error(IOErrorGroup::Pure);
 
                     let vk = ValidKeywords::new(idx.std, idx.pnonstd, nonstd.pstd, nonstd.nonstd);
-                    let header_supp = HeaderAndSuppOffsets::new(header, stext_offsets, nextdata);
 
                     hdr_trunc_res.map_ok_value(|header_overflows| {
                         let text_read_end = Instant::now();
                         let read_text_ns = text_read_end.duration_since1(start_time).as_nanos();
                         let diag = FlatTEXTDiagnostics {
-                            header_supp,
+                            final_header_offsets: supp_final.as_final(),
+                            header_metadata,
+                            supp_text: stext_offsets,
+                            nextdata,
                             primary_text_overflow: ptext_overflow,
                             header_overflows,
                             read_text_ns,
                             primary_split: pout,
                             supp_split: sout,
                         };
-                        FlatTEXTOutputInner::new(Self::new(vk, diag), text_read_end, tread)
+                        let ret = FlatTEXTOutput::new(vk, diag);
+                        FlatTEXTOutputInner::new(ret, supp_final, text_read_end, tread)
                     })
                 },
             )
@@ -1819,7 +1837,8 @@ impl FlatTEXTOutput {
 
     /// Convert flat TEXT into standardized TEXT.
     pub(crate) fn into_std_text<C>(
-        mut self,
+        self,
+        mut final_offsets: InnerFinalHeaderOffsets1,
         read_text_end: Instant,
         reader: &TEXTReader,
         conf: &C,
@@ -1836,27 +1855,40 @@ impl FlatTEXTOutput {
             + AsRef<ReadStdKeywordsConfig>
             + AsRef<ReadDataKeywordsConfig>,
     {
-        let hns = &mut self.flat_diagnostics.header_supp;
-        let version = hns.header.version;
-        AnyCoreTEXT::from_keywords(version, self.keywords, hns, read_text_end, reader, conf)
-            .map_ok_value(|out| {
-                let std_out = StdTEXTOutput::new(
-                    out.offsets.tot,
-                    out.offsets.offsets,
-                    out.std_diag,
-                    self.flat_diagnostics,
-                    out.repair_diag,
-                    out.scores,
-                    out.pseudostandard,
-                );
-                (out.inner, std_out)
-            })
+        let version = self.flat_diagnostics.header_metadata.version;
+        let original = self
+            .flat_diagnostics
+            .header_metadata
+            .original_offsets
+            .as_dataset();
+        AnyCoreTEXT::from_keywords(
+            version,
+            self.keywords,
+            &mut final_offsets,
+            &original,
+            read_text_end,
+            reader,
+            conf,
+        )
+        .map_ok_value(|out| {
+            let std_out = StdTEXTOutput::new(
+                out.offsets.tot,
+                out.offsets.offsets,
+                out.std_diag,
+                self.flat_diagnostics,
+                out.repair_diag,
+                out.scores,
+                out.pseudostandard,
+            );
+            (out.inner, std_out)
+        })
     }
 
     /// Convert into standardized dataset, reading data as necessary.
     pub(crate) fn into_std_dataset<C>(
-        mut self,
+        self,
         reader: &mut TEXTReader,
+        mut final_offsets: InnerFinalHeaderOffsets1,
         scan_next_dataset: bool,
         read_text_end: Instant,
         conf: &C,
@@ -1874,10 +1906,17 @@ impl FlatTEXTOutput {
             + AsRef<ReadDataKeywordsConfig>
             + AsRef<ReadDatasetConfig>,
     {
-        let hdr = &mut self.flat_diagnostics.header_supp;
+        let version = self.flat_diagnostics.header_metadata.version;
+        let original = self
+            .flat_diagnostics
+            .header_metadata
+            .original_offsets
+            .as_dataset();
         AnyCoreDataset::new_from_keywords(
             reader,
-            hdr,
+            version,
+            &mut final_offsets,
+            &original,
             self.keywords,
             scan_next_dataset,
             read_text_end,
@@ -2637,7 +2676,7 @@ impl SuppTEXTOffsetsOutput {
         index: &StdKeywords,
         version: Version,
         header: InnerFinalHeaderOffsets0,
-        original_offsets: &mut OriginalHeaderOffsets,
+        original_offsets: &OriginalHeaderOffsets,
         reader: &TEXTReader,
         conf: &C,
     ) -> WarningsAndErrorsResult<
@@ -2906,7 +2945,7 @@ impl SuppTEXTOffsetsOutput {
 
                     let uncorr_ptxt = original_offsets.text;
                     let uncorr_anal = original_offsets.analysis;
-                    let uncorr_others = &mut original_offsets.other[..];
+                    let uncorr_others = &original_offsets.other[..];
 
                     if final_supp.is_empty() {
                         // supp TEXT is empty, return as-is

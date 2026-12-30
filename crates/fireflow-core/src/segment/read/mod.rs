@@ -27,9 +27,7 @@ use crate::text::lookup::{
 };
 use crate::types::ascii_uint::{ParseFixedUintError, UintSpacePad20, ascii_str_from_bytes};
 use crate::types::byte_offsets::SegmentOffsetPair;
-use crate::types::read_state::{
-    DatasetOffset, DatasetReader, HasDatasetBegin, HeaderReader, TEXTReader,
-};
+use crate::types::read_state::{DatasetOffset, HeaderReader};
 use crate::types::string_or_bytes::NEStringOrBytes;
 
 use fireflow_types::config::{
@@ -908,47 +906,15 @@ impl<I, S> IsAbsoluteOffsetPair for NonEmptyOffsets<I, S> {
     }
 }
 
-// Implement mapping between segment ID and offsets in HEADER struct
-
-// pub(crate) trait HasOffsetPair: Sized {
-//     fn final_offsets(segs: &InnerFinalHeaderOffsets1) -> HeaderOffsets<Self>;
-
-//     fn original_offsets(segs: &InnerFinalHeaderOffsets1) -> OriginalOffsets;
-
-//     fn offset_pair(segs: &InnerFinalHeaderOffsets1) -> (HeaderOffsets<Self>, OriginalOffsets) {
-//         (Self::final_offsets(segs), Self::original_offsets(segs))
-//     }
-// }
-
-// impl HasOffsetPair for DataSegmentId {
-//     fn final_offsets(segs: &InnerFinalHeaderOffsets1) -> HeaderOffsets<Self> {
-//         *AsRef::<HeaderOffsets<Self>>::as_ref(&segs)
-//     }
-
-//     fn original_offsets(segs: &InnerFinalHeaderOffsets1) -> OriginalOffsets {
-//         segs.header.original_offsets.data
-//     }
-// }
-
-// impl HasOffsetPair for AnalysisSegmentId {
-//     fn final_offsets(segs: &InnerFinalHeaderOffsets1) -> HeaderOffsets<Self> {
-//         *AsRef::<HeaderOffsets<Self>>::as_ref(&segs)
-//     }
-
-//     fn original_offsets(segs: &InnerFinalHeaderOffsets1) -> OriginalOffsets {
-//         segs.header.original_offsets.analysis
-//     }
-// }
-
 // Implement mapping between segment ID and TEXT keyword types
 
 /// Operations to obtain optional segment from TEXT keywords
 pub(crate) trait KeyedSegmentInner: KeyedOffsets + HasRegion {
-    fn pair_to_offsets<R, C, D>(
+    fn pair_to_offsets<C>(
         x0: i128,
         x1: i128,
         corr: TEXTCorrection<Self>,
-        reader: &DatasetReader<R, D>,
+        dataset_begin: DatasetOffset,
         conf: &C,
     ) -> (
         Result<Offsets<Self, OffsetsFromTEXT>, NewOffsetPairError>,
@@ -959,9 +925,8 @@ pub(crate) trait KeyedSegmentInner: KeyedOffsets + HasRegion {
         i128: From<Self::B> + From<Self::E>,
         Self::B: Copy,
         Self::E: Copy,
-        D: HasDatasetBegin,
     {
-        let new_conf = NewOffsetsConfig::from_read_config(corr, reader.dataset_abs_begin(), conf);
+        let new_conf = NewOffsetsConfig::from_read_config(corr, dataset_begin, conf);
         let raw = OriginalOffsets::new(x0, x1);
         (Offsets::try_new(x0, x1, &new_conf), raw)
     }
@@ -993,10 +958,10 @@ where
     Self::B: ReqValue,
     Self::E: ReqValue,
 {
-    fn with_req_pair<R, C, D>(
+    fn with_req_pair<C>(
         pair: ReqPair<Self::B, Self::E>,
         corr: TEXTCorrection<Self>,
-        reader: &DatasetReader<R, D>,
+        dataset_offset: DatasetOffset,
         conf: &C,
     ) -> PairResult<Self, ReqSegmentKeyError<Self::B, Self::E>>
     where
@@ -1004,11 +969,10 @@ where
         i128: From<Self::B> + From<Self::E>,
         Self::B: Copy,
         Self::E: Copy,
-        D: HasDatasetBegin,
     {
         match pair {
             Ok((x0, x1)) => {
-                let (res, raw) = Self::pair_to_offsets(x0, x1, corr, reader, conf);
+                let (res, raw) = Self::pair_to_offsets(x0, x1, corr, dataset_offset, conf);
                 match res {
                     Ok(final_pair) => PairResult::Valid(final_pair, raw),
                     Err(e) => PairResult::Malformed(raw, e),
@@ -1064,11 +1028,10 @@ where
 
     fn get_req_or<C>(
         kws: &StdLookupTx,
-        segs: &mut CorrectedTEXTOffsets,
+        corr_offsets: &mut CorrectedTEXTOffsets,
         hdr_uncorr: OriginalOffsets,
         ignore: Self::IgnoreFlag,
         corr: TEXTCorrection<Self>,
-        reader: &TEXTReader,
         conf: &C,
     ) -> ReqSegResult<Self>
     where
@@ -1081,22 +1044,20 @@ where
     {
         Self::with_req_pair_default(
             Self::get_req_pair(kws),
-            segs,
+            corr_offsets,
             hdr_uncorr,
             corr,
             ignore,
-            reader,
             conf,
         )
     }
 
     fn remove_req_or<C>(
         kws: &mut StdLookupTx,
-        segs: &mut CorrectedTEXTOffsets,
+        corr_offsets: &mut CorrectedTEXTOffsets,
         hdr_uncorr: OriginalOffsets,
         ignore: Self::IgnoreFlag,
         corr: TEXTCorrection<Self>,
-        reader: &TEXTReader,
         conf: &C,
     ) -> ReqSegResult<Self>
     where
@@ -1109,22 +1070,20 @@ where
     {
         Self::with_req_pair_default(
             Self::remove_req_pair(kws),
-            segs,
+            corr_offsets,
             hdr_uncorr,
             corr,
             ignore,
-            reader,
             conf,
         )
     }
 
     fn with_req_pair_default<C>(
         pair: ReqPair<Self::B, Self::E>,
-        segs: &mut CorrectedTEXTOffsets,
+        corr_offsets: &mut CorrectedTEXTOffsets,
         uncorr_hdr: OriginalOffsets,
         corr: TEXTCorrection<Self>,
         ignore: Self::IgnoreFlag,
-        reader: &TEXTReader,
         conf: &C,
     ) -> ReqSegResult<Self>
     where
@@ -1137,7 +1096,8 @@ where
     {
         let dconf: &ReadDataKeywordsConfig = conf.as_ref();
         let oconf: &ReadOffsetConfig = conf.as_ref();
-        let header_seg = *segs.as_ref();
+        let dataset_offsets = *corr_offsets.dataset_offsets();
+        let header_seg = *corr_offsets.as_ref();
         let header_pair = |reason| HeaderOrTextOffsets::Header(header_seg, reason);
         let mismatch_flag = dconf.allow_header_text_offset_mismatch;
         let missing_flag = dconf.allow_missing_required_offsets;
@@ -1160,21 +1120,21 @@ where
             // mismatch_warn and header_is_empty need to be independent because we
             // may or may not throw a warning if a mismatch actually happened
             let offsets_conf =
-                NewOffsetsConfig::from_read_config(corr, reader.dataset_abs_begin(), conf);
+                NewOffsetsConfig::from_read_config(corr, dataset_offsets.offsets().begin(), conf);
             let offsets_res = Offsets::try_new(txt_orig.begin, txt_orig.end, &offsets_conf)
                 .map_err(ReqOffsetsError::Segment);
             match offsets_res {
                 Ok(mut offsets) => {
                     let overflow_res = if let Some(ne) = offsets.as_nonempty_mut() {
                         // TODO panic P2
-                        ne.truncate_dataset_len((), reader, conf)
+                        ne.truncate_dataset_len((), &dataset_offsets, conf)
                             .map_err(ReqOffsetsWithDefaultErrorInner::from)
                             .into_deferred_switchable3(missing_flag)
                             .switchable_into_commutative()
                     } else {
                         LogResult::new_ok(None)
                     };
-                    let val_res = segs
+                    let val_res = corr_offsets
                         .validate_text_offsets(&mut offsets, overlap_limit)
                         .map_errors(ReqOffsetsWithDefaultErrorInner::from)
                         .nowarn_into_switchable3(missing_flag)
@@ -1298,10 +1258,10 @@ where
     Self::B: OptValue<Outer = Option<Self::B>>,
     Self::E: OptValue<Outer = Option<Self::E>>,
 {
-    fn with_opt_pair<R, C, D>(
+    fn with_opt_pair<C>(
         pair: OptPair<Self::B, Self::E>,
         corr: TEXTCorrection<Self>,
-        reader: &DatasetReader<R, D>,
+        dataset_begin: DatasetOffset,
         conf: &C,
     ) -> WithOptPairResult<Self>
     where
@@ -1309,7 +1269,6 @@ where
         i128: From<Self::B> + From<Self::E>,
         Self::B: Copy,
         Self::E: Copy,
-        D: HasDatasetBegin,
     {
         let go = |offset, is_begin| {
             Some(OptPairResult::HalfParsed(HalfParsedOffset::new(
@@ -1321,7 +1280,7 @@ where
             Ok((Some(offset), None)) => go(offset, true),
             Ok((None, Some(offset))) => go(offset, false),
             Ok((Some(x0), Some(x1))) => {
-                let (res, raw) = Self::pair_to_offsets(x0, x1, corr, reader, conf);
+                let (res, raw) = Self::pair_to_offsets(x0, x1, corr, dataset_begin, conf);
                 match res {
                     Ok(final_pair) => {
                         Some(OptPairResult::Inner(PairResult::Valid(final_pair, raw)))
@@ -1379,11 +1338,10 @@ where
 
     fn get_opt_or<C>(
         kws: &StdLookupTx,
-        hdr_offsets: &mut CorrectedTEXTOffsets,
+        corr_offsets: &mut CorrectedTEXTOffsets,
         hdr_uncorr: OriginalOffsets,
         ignore: Self::IgnoreFlag,
         corr: TEXTCorrection<Self>,
-        reader: &TEXTReader,
         conf: &C,
     ) -> OptSegRes<Self>
     where
@@ -1395,16 +1353,15 @@ where
         Self::E: Copy,
     {
         let pair = Self::get_opt_pair(kws);
-        Self::with_opt_pair_default(pair, hdr_offsets, hdr_uncorr, corr, ignore, reader, conf)
+        Self::with_opt_pair_default(pair, corr_offsets, hdr_uncorr, corr, ignore, conf)
     }
 
     fn remove_opt_or<C>(
         kws: &mut StdLookupTx,
-        hdr_offsets: &mut CorrectedTEXTOffsets,
+        corr_offsets: &mut CorrectedTEXTOffsets,
         hdr_uncorr: OriginalOffsets,
         ignore: Self::IgnoreFlag,
         corr: TEXTCorrection<Self>,
-        reader: &TEXTReader,
         conf: &C,
     ) -> OptSegRes<Self>
     where
@@ -1416,16 +1373,15 @@ where
         Self::E: Copy,
     {
         let pair = Self::remove_opt_pair(kws);
-        Self::with_opt_pair_default(pair, hdr_offsets, hdr_uncorr, corr, ignore, reader, conf)
+        Self::with_opt_pair_default(pair, corr_offsets, hdr_uncorr, corr, ignore, conf)
     }
 
     fn with_opt_pair_default<C>(
         pair: OptPair<Self::B, Self::E>,
-        hdr_offsets: &mut CorrectedTEXTOffsets,
+        corr_offsets: &mut CorrectedTEXTOffsets,
         hdr_uncorr: OriginalOffsets,
         corr: TEXTCorrection<Self>,
         ignore: Self::IgnoreFlag,
-        reader: &TEXTReader,
         conf: &C,
     ) -> OptSegRes<Self>
     where
@@ -1438,7 +1394,8 @@ where
     {
         let dconf: &ReadDataKeywordsConfig = conf.as_ref();
         let oconf: &ReadOffsetConfig = conf.as_ref();
-        let header_seg = *hdr_offsets.as_ref();
+        let dataset_offsets = *corr_offsets.dataset_offsets();
+        let header_seg = *corr_offsets.as_ref();
         let header_pair = |reason| HeaderOrTextOffsets::Header(header_seg, reason);
         let drop_flag = dconf.process_optional_failure;
         let mismatch_flag = dconf.allow_header_text_offset_mismatch;
@@ -1448,21 +1405,21 @@ where
             // mismatch_warn and header_is_empty need to be independent because we
             // may or may not throw a warning if a mismatch actually happened
             let offsets_conf =
-                NewOffsetsConfig::from_read_config(corr, reader.dataset_abs_begin(), conf);
+                NewOffsetsConfig::from_read_config(corr, dataset_offsets.offsets().begin(), conf);
             let offsets_res = Offsets::try_new(txt_orig.begin, txt_orig.end, &offsets_conf)
                 .map_err(OptOffsetsError::Segment);
             match offsets_res {
                 Ok(mut offsets) => {
                     // TODO panic P2
                     let overflow_res = if let Some(ne) = offsets.as_nonempty_mut() {
-                        ne.truncate_dataset_len((), reader, conf)
+                        ne.truncate_dataset_len((), &dataset_offsets, conf)
                             .map_err(OptOffsetsWithDefaultWarning::from)
                             .into_deferred_switchable3(drop_flag)
                             .switchable_into_commutative()
                     } else {
                         LogResult::new_ok(None)
                     };
-                    let overlap_res = hdr_offsets
+                    let overlap_res = corr_offsets
                         .validate_text_offsets(&mut offsets, overlap_limit)
                         .nowarn_into_switchable3(drop_flag)
                         .map_switchable_errors(OptOffsetsWithDefaultWarning::from)
@@ -1958,7 +1915,7 @@ impl<I: Copy> HeaderOffsets<I> {
         I: HasRegion + Copy,
     {
         let hconf: &ReadHeaderInnerConfig = conf.as_ref();
-        let seg_conf = NewOffsetsConfig::from_read_config(corr, reader.dataset_abs_begin(), conf);
+        let seg_conf = NewOffsetsConfig::from_read_config(corr, reader.dataset_begin(), conf);
 
         let parse_one = |bs: [u8; 8], is_begin| {
             // TEXT segment should never be blank
@@ -2026,7 +1983,7 @@ impl OtherOffsets20 {
         C: AsRef<ReadHeaderInnerConfig> + AsRef<ReadOffsetConfig>,
     {
         let hconf: &ReadHeaderInnerConfig = conf.as_ref();
-        let dso = reader.dataset_abs_begin();
+        let dso = reader.dataset_begin();
 
         // Get maximum length of OTHER offset region according to first required
         // offset. If zero, exit early.
@@ -2052,7 +2009,7 @@ impl OtherOffsets20 {
         // will result in the OTHER segments themselves being read twice (here
         // they will be read and ignored).
         let buf_res = reader
-            .inner_mut()
+            .reader_mut()
             .read_ne_bytes_checked(begin_pos, max_other_len)
             // ASSUME this will always be at byte 58 (that's what the error says)
             .map_err(|e| {

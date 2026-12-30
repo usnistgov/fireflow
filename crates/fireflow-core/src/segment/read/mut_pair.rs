@@ -11,7 +11,7 @@ use super::{
 };
 
 use crate::types::byte_offsets::SegmentOffsetPair;
-use crate::types::read_state::TEXTReader;
+use crate::types::dataset_offsets::DatasetOffsetsFromNextdata;
 
 use derive_new::New;
 use fireflow_types::config::ReadOffsetConfig;
@@ -141,15 +141,14 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
     pub(crate) fn truncate_dataset_len<C, N>(
         self,
         args: I::Params,
-        reader: &TEXTReader,
+        dataset_offsets: &DatasetOffsetsFromNextdata,
         conf: &C,
     ) -> Result<Option<OffsetsOverflow<N>>, DatasetOverflowError<N>>
     where
         C: AsRef<ReadOffsetConfig>,
         I: AreNamedOffsets<N>,
     {
-        let bounds = reader.dataset_offsets();
-        let dataset_nbytes = bounds.offsets.nbytes();
+        let dataset_nbytes = dataset_offsets.offsets().nbytes();
         let dataset_end = RelativeOffset(dataset_nbytes.0);
         let oconf: &ReadOffsetConfig = conf.as_ref();
         let limit = oconf.dataset_overflow_limit;
@@ -158,7 +157,7 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
                 res.offsets,
                 res.overflow,
                 dataset_nbytes,
-                bounds.from_nextdata,
+                dataset_offsets.from_nextdata(),
             );
             if res.truncated {
                 Ok(Some(o))

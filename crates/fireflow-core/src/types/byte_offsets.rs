@@ -18,6 +18,8 @@ pub(crate) type SegmentOffsetPair = ByteOffsetPair<RelativeOffset, NBytes>;
 pub(crate) type NESegmentOffsetPair = ByteOffsetPair<RelativeOffset, NonZeroNBytes>;
 
 /// A pair of offsets encoding a dataset in a file.
+// TODO make this non-empty nbytes (each dataset practically needs to be at
+// least 6 bytes since we need to find "FCSX.Y" at the front)
 pub(crate) type DatasetOffsetPair = ByteOffsetPair<AbsoluteOffset, NBytes>;
 
 /// A pair of offsets which represent a byte sequence from X to Y in a file.

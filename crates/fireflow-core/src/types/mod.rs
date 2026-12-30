@@ -1,5 +1,6 @@
 //! Encapsulated types which are internally validated for correctness
 
+pub(crate) mod dataset_offsets;
 pub mod ascii_range;
 pub mod ascii_uint;
 pub mod bitmask;

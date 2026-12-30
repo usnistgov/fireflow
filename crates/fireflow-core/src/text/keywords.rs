@@ -30,7 +30,7 @@ use crate::types::compensation::Compensation;
 use crate::types::data::{U24, U40, U48, U56};
 use crate::types::finite_float::{DecimalToFloatError, FiniteFloat};
 use crate::types::overlap_matrix::{NewNonZeroOverlapMatrixError, NewSquareOverlapMatrixError};
-use crate::types::read_state::{HeaderReader, HeaderReaderWithDatasetLenError, TEXTReader};
+use crate::types::read_state::DatasetReader;
 use crate::types::shortname::{NoCommaNEString, Shortname};
 
 use fireflow_types::byteord::ConfigByteOrd;
@@ -136,47 +136,45 @@ pub trait ValueToStdKey {
 pub struct Nextdata(pub UintZeroPad20);
 
 impl Nextdata {
-    // TODO unlike all other keyword lookup ops this won't demote a bad key on
-    // failure since it is read-only. Not sure how to fix this without
-    // destroying many other things
-    pub(crate) fn lookup_ro<C>(
-        index: &StdKeywords,
-        ptext: &PrimaryNonEmptyTextOffsets,
-        reader: HeaderReader,
-        conf: &C,
-    ) -> WarningAndErrorResult<(Option<Self>, TEXTReader), (), ReadNextdataError, LookupNextdataError>
-    where
-        C: AsRef<ReadFlatTEXTInnerConfig>,
-    {
-        let ptext_rel_end = ptext.end();
-        Self::lookup_ro_inner(index, conf.as_ref())
-            .map_errors(LookupNextdataError::from)
-            .and_then_nowarn_commutative(|nextdata| {
-                // If $NEXTDATA exists (almost all the time) validate that it is
-                // a) less than the length of the FCS file from which it was
-                // read and b) beyond the end of the TEXT segment from which it
-                // was read.
-                let res = if let Some(nd) = nextdata {
-                    let n64 = u64::from(nd);
-                    let n = RelativeOffset::from(n64);
-                    if n64 == 0 {
-                        Ok(reader.into_text_reader_no_nextdata())
-                    } else if n < ptext_rel_end {
-                        let e = NextdataInPrimaryError(nd, ptext_rel_end);
-                        Err(LookupNextdataError::PrimaryTEXT(e))
-                    } else {
-                        reader
-                            .into_text_reader_nextdata(nd)
-                            .map_err(LookupNextdataError::from)
-                    }
-                } else {
-                    Ok(reader.into_text_reader_no_nextdata())
-                };
-                res.map(|txt_st| (nextdata, txt_st)).into_nowarn1()
-            })
-    }
+    // // TODO unlike all other keyword lookup ops this won't demote a bad key on
+    // // failure since it is read-only. Not sure how to fix this without
+    // // destroying many other things
+    // pub(crate) fn lookup_ro<C>(
+    //     index: &StdKeywords,
+    //     ptext: &PrimaryNonEmptyTextOffsets,
+    //     conf: &C,
+    // ) -> WarningAndErrorResult<Option<Self>, (), ReadNextdataError, LookupNextdataError>
+    // where
+    //     C: AsRef<ReadFlatTEXTInnerConfig>,
+    // {
+    //     // let ptext_rel_end = ptext.end();
+    //     Self::lookup_ro_inner(index, conf.as_ref()).map_errors(LookupNextdataError::from)
+    //     // .and_then_nowarn_commutative(|nextdata| {
+    //     //     // If $NEXTDATA exists (almost all the time) validate that it is
+    //     //     // a) less than the length of the FCS file from which it was
+    //     //     // read and b) beyond the end of the TEXT segment from which it
+    //     //     // was read.
+    //     //     let res = if let Some(nd) = nextdata {
+    //     //         let n64 = u64::from(nd);
+    //     //         let n = RelativeOffset::from(n64);
+    //     //         if n64 == 0 {
+    //     //             Ok(reader.into_text_reader_no_nextdata())
+    //     //         } else if n < ptext_rel_end {
+    //     //             let e = NextdataInPrimaryError(nd, ptext_rel_end);
+    //     //             Err(LookupNextdataError::PrimaryTEXT(e))
+    //     //         } else {
+    //     //             reader
+    //     //                 .into_text_reader_nextdata(nd)
+    //     //                 .map_err(LookupNextdataError::from)
+    //     //         }
+    //     //     } else {
+    //     //         Ok(reader.into_text_reader_no_nextdata())
+    //     //     };
+    //     //     res.map(|txt_st| (nextdata, txt_st)).into_nowarn1()
+    //     // })
+    // }
 
-    pub(crate) fn lookup_ro_inner(
+    pub(crate) fn lookup_ro(
         index: &StdKeywords,
         conf: &ReadFlatTEXTInnerConfig,
     ) -> WarningAndErrorResult<Option<Self>, (), ReadNextdataError, ReadNextdataError> {
@@ -214,7 +212,7 @@ impl Nextdata {
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum LookupNextdataError {
     Parse(ReadNextdataError),
-    FromHeader(HeaderReaderWithDatasetLenError),
+    // FromHeader(HeaderReaderWithDatasetLenError),
     PrimaryTEXT(NextdataInPrimaryError),
 }
 

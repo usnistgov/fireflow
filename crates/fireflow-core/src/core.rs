@@ -114,9 +114,8 @@ use crate::types::ascii_uint::{HeaderString, UintSpacePad8, UintSpacePad20};
 use crate::types::compensation::Compensation;
 use crate::types::csvflags::{CSVFlags, LookupCSVFlagsError};
 use crate::types::data::{AnyPrimitiveSeries, PrimitiveDataFrame};
-use crate::types::read_state::{
-    CRC_LEN, CRCError, DatasetOffset, NewTEXTReaderError, TEXTReader, WriteFCSDigest,
-};
+use crate::types::dataset_offsets::DatasetOffsetsFromNextdata;
+use crate::types::read_state::{CRC_LEN, CRCError, DatasetOffset, DatasetReader, WriteFCSDigest};
 use crate::types::shortname::Shortname;
 use crate::types::string_or_bytes::StringOrBytes;
 
@@ -1402,7 +1401,6 @@ pub enum StdTEXTFromTxWithOffsetsWarning {
 #[derive(From, Display, Debug, Error, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum NewStdDatasetFromKeywordsError {
-    Reader(NewTEXTReaderError),
     Inner(StdDatasetFromTxError),
     Warn(NewStdDatasetFromKeywordsWarning),
 }
@@ -2190,9 +2188,9 @@ pub(crate) struct LookupFlatDatasetTimings {
 
 pub(crate) trait PrivVersionSet: VersionSet {
     fn lookup_and_read<C>(
-        reader: &mut TEXTReader,
+        reader: &mut DatasetReader,
         tx: &StdLookupTx,
-        final_offsets: CorrectedTEXTOffsets,
+        corr_offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
         start_time: Instant,
         conf: &C,
@@ -2211,7 +2209,7 @@ pub(crate) trait PrivVersionSet: VersionSet {
         // timing, since now offset lookup is considered part of data
         // schema lookup, but if this were flipped with the next
         // expression it would be counted as part of DATA read
-        let offset_res = Self::Offsets::lookup_ro(tx, final_offsets, original, reader, conf)
+        let offset_res = Self::Offsets::lookup_ro(tx, corr_offsets, original, conf)
             .map_commutative_warnings(LookupAndReadDataAnalysisWarning::from)
             .map_errors(LookupAndReadDataAnalysisError::from);
 
@@ -2234,12 +2232,12 @@ pub(crate) trait PrivVersionSet: VersionSet {
                 let t0 = layout_out.end_time;
                 layout_out
                     .data_schema
-                    .read_df(reader.inner_mut(), offsets.tot, fd, t0, conf.as_ref())
+                    .read_df(reader.reader_mut(), offsets.tot, fd, t0, conf.as_ref())
                     .map_commutative_warnings(LookupAndReadDataAnalysisWarning::from)
                     .map_pure_errors(LookupAndReadDataAnalysisError::from)
                     .and_then_commutative(|df_out| {
-                        let analysis = io_to_log!(reader.inner_mut().read_analysis(anal_offsets));
-                        let others = io_to_log!(reader.inner_mut().read_others(&osr));
+                        let analysis = io_to_log!(reader.reader_mut().read_analysis(anal_offsets));
+                        let others = io_to_log!(reader.reader_mut().read_others(&osr));
                         let read_other_anal_end = Instant::now();
                         let read_other_analysis_time =
                             read_other_anal_end.duration_since1(df_out.read_end);
@@ -2522,7 +2520,6 @@ pub trait LookupTEXTOffsets: Sized {
         kws: &mut StdLookupTx,
         offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
-        reader: &TEXTReader,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
     where
@@ -2532,7 +2529,6 @@ pub trait LookupTEXTOffsets: Sized {
         kws: &StdLookupTx,
         offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
-        reader: &TEXTReader,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
     where
@@ -2546,7 +2542,6 @@ impl LookupTEXTOffsets for TEXTOffsets2_0 {
         kws: &mut StdLookupTx,
         offsets: CorrectedTEXTOffsets,
         _: &OriginalDatasetHeaderOffsets,
-        _: &TEXTReader,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
     where
@@ -2570,7 +2565,6 @@ impl LookupTEXTOffsets for TEXTOffsets2_0 {
         kws: &StdLookupTx,
         offsets: CorrectedTEXTOffsets,
         _: &OriginalDatasetHeaderOffsets,
-        _: &TEXTReader,
         _: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
     where
@@ -2592,7 +2586,6 @@ macro_rules! lookup_offsets_3_0 {
         $std:expr,
         $offsets:expr,
         $original:expr,
-        $reader:expr,
         $conf:expr,
         $tot:ident,
         $lookup:ident
@@ -2609,7 +2602,6 @@ macro_rules! lookup_offsets_3_0 {
             $original.data,
             data_ignore,
             data_corr,
-            $reader,
             $conf,
         )
         .map_commutative_warnings(LookupTEXTOffsetsWarning::from)
@@ -2622,7 +2614,6 @@ macro_rules! lookup_offsets_3_0 {
             $original.analysis,
             anal_ignore,
             anal_corr,
-            $reader,
             $conf,
         )
         .map_commutative_warnings(LookupTEXTOffsetsWarning::from)
@@ -2648,7 +2639,6 @@ impl LookupTEXTOffsets for TEXTOffsets3_0 {
         kws: &mut StdLookupTx,
         mut offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
-        reader: &TEXTReader,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
     where
@@ -2658,7 +2648,6 @@ impl LookupTEXTOffsets for TEXTOffsets3_0 {
             kws,
             offsets,
             original,
-            reader,
             conf,
             remove_metaroot_req,
             remove_req_or
@@ -2669,21 +2658,12 @@ impl LookupTEXTOffsets for TEXTOffsets3_0 {
         kws: &StdLookupTx,
         mut offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
-        reader: &TEXTReader,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
     where
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
     {
-        lookup_offsets_3_0!(
-            kws,
-            offsets,
-            original,
-            reader,
-            conf,
-            get_metaroot_req,
-            get_req_or
-        )
+        lookup_offsets_3_0!(kws, offsets, original, conf, get_metaroot_req, get_req_or)
     }
 }
 
@@ -2692,7 +2672,6 @@ macro_rules! lookup_offsets_3_2 {
         $std:expr,
         $offsets:expr,
         $original:expr,
-        $reader:expr,
         $conf:expr,
         $tot:ident,
         $lookup_req:ident,
@@ -2710,7 +2689,6 @@ macro_rules! lookup_offsets_3_2 {
             $original.data,
             data_ignore,
             data_corr,
-            $reader,
             $conf,
         )
         .map_commutative_warnings(LookupTEXTOffsetsWarning::from)
@@ -2723,7 +2701,6 @@ macro_rules! lookup_offsets_3_2 {
             $original.analysis,
             anal_ignore,
             anal_corr,
-            $reader,
             $conf,
         )
         .map_commutative_warnings(LookupTEXTOffsetsWarning::from)
@@ -2749,7 +2726,6 @@ impl LookupTEXTOffsets for TEXTOffsets3_2 {
         kws: &mut StdLookupTx,
         mut offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
-        reader: &TEXTReader,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
     where
@@ -2759,7 +2735,6 @@ impl LookupTEXTOffsets for TEXTOffsets3_2 {
             kws,
             offsets,
             original,
-            reader,
             conf,
             remove_metaroot_req,
             remove_req_or,
@@ -2771,7 +2746,6 @@ impl LookupTEXTOffsets for TEXTOffsets3_2 {
         kws: &StdLookupTx,
         mut offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
-        reader: &TEXTReader,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
     where
@@ -2781,7 +2755,6 @@ impl LookupTEXTOffsets for TEXTOffsets3_2 {
             kws,
             offsets,
             original,
-            reader,
             conf,
             get_metaroot_req,
             get_req_or,
@@ -6077,7 +6050,6 @@ impl<V: VersionSet> VersionedCoreTEXT<V> {
         final_offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
         start_time: Instant,
-        reader: &TEXTReader,
         conf: &C,
     ) -> NewFromTxWithOffsetsResult<Self, V>
     where
@@ -6094,7 +6066,7 @@ impl<V: VersionSet> VersionedCoreTEXT<V> {
         // Core struct but they will be needed later for parsing DATA and
         // ANALYSIS, and processing these keywords now will make it easier to
         // determine if TEXT is totally standardized or not.
-        let offsets_res = V::Offsets::lookup(&mut tx, final_offsets, original, reader, conf)
+        let offsets_res = V::Offsets::lookup(&mut tx, final_offsets, original, conf)
             .map_commutative_warnings(StdTEXTFromTxWithOffsetsWarning::from)
             .map_errors(StdTEXTFromTxWithOffsetsError::from);
 
@@ -6549,7 +6521,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         // // TODO consolidate
         // let fr = io_to_log!(AnyReader::open(p, mmap));
         // let dataset_len = hns.nextdata.map(|nd| NBytes(u64::from(nd)));
-        // TEXTReader::try_new(fr, hns.header.dataset_offset, dataset_len, start_time)
+        // DatasetReader::try_new(fr, hns.header.dataset_offset, dataset_len, start_time)
         //     .map_err(NewStdDatasetFromKeywordsError::from)
         //     .map_err(IOErrorGroup::new_pure_one)
         //     .into_log()
@@ -6578,7 +6550,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
     }
 
     pub(crate) fn new_from_transaction<C>(
-        reader: &mut TEXTReader,
+        reader: &mut DatasetReader,
         tx: StdLookupTx,
         pstd: &mut PseudoStdKeywords,
         pnonstd: PseudoNonStdKeywords,
@@ -6607,7 +6579,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
     {
         let co = corr_offsets;
         VersionedCoreTEXT::<V>::new_from_transaction_with_offsets(
-            tx, pstd, pnonstd, nonstd, co, original, start_time, reader, conf,
+            tx, pstd, pnonstd, nonstd, co, original, start_time, conf,
         )
         .map_commutative_warnings(StdDatasetFromTxWarning::from)
         .map_errors(StdDatasetFromTxError::from)
@@ -6619,14 +6591,14 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
             let anal_offsets = offsets.dataset_offsets.final_analysis;
             let version = core.fcs_version();
             let final_data = &mut offsets.dataset_offsets.final_data;
-            let analysis = io_to_log!(reader.inner_mut().read_analysis(anal_offsets));
-            let other = io_to_log!(reader.inner_mut().read_others(&osr));
+            let analysis = io_to_log!(reader.reader_mut().read_analysis(anal_offsets));
+            let other = io_to_log!(reader.reader_mut().read_others(&osr));
             let read_other_anal_end = Instant::now();
             let read_other_anal_time = read_other_anal_end.duration_since1(core_out.lookup_end);
             let r0 = read_other_anal_end;
             core.meas
                 .read_df(
-                    reader.inner_mut(),
+                    reader.reader_mut(),
                     offsets.tot,
                     final_data,
                     r0,
@@ -7185,7 +7157,6 @@ impl AnyCoreTEXT {
         corr_offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
         read_text_end: Instant,
-        reader: &TEXTReader,
         conf: &C,
     ) -> AnyCoreTEXTFromKwsResult<Self>
     where
@@ -7218,7 +7189,6 @@ impl AnyCoreTEXT {
                     corr_offsets,
                     original,
                     read_text_end,
-                    reader,
                     $st,
                 )
                 .map_ok_value(|(core_out, offsets)| {
@@ -7299,7 +7269,7 @@ impl AnyCoreDataset {
     }
 
     pub(crate) fn new_from_keywords<C>(
-        reader: &mut TEXTReader,
+        reader: &mut DatasetReader,
         version: Version,
         corr_offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
@@ -7700,7 +7670,7 @@ impl DarkBytes {
 
 impl DatasetDiagnostics {
     pub(crate) fn from_parts<C>(
-        reader: &mut TEXTReader,
+        reader: &mut DatasetReader,
         version: Version,
         events: EventsDiagnostics,
         final_offsets: &CorrectedDatasetOffsets,
@@ -7740,7 +7710,11 @@ impl DatasetDiagnostics {
         // we do not know a priori if the CRC exists or not, and we should not
         // bother trying to parse it if there are no bytes left in the dataset.
         let (next_dataset_abs_start, scan_next_end) = if scan_next_dataset {
-            let coord = io_to_log!(reader.inner_mut().next_dataset_boundary(max_abs_end_offset));
+            let coord = io_to_log!(
+                reader
+                    .reader_mut()
+                    .next_dataset_boundary(max_abs_end_offset)
+            );
             (coord, Instant::now())
         } else {
             let coord = reader
@@ -7780,7 +7754,7 @@ impl DatasetDiagnostics {
                     "this is bounded by file length and therefore will not exceed u64::MAX",
                 );
                 let dataset_len = post_dataset_abs_start
-                    .checked_diff(reader.dataset_abs_begin())
+                    .checked_diff(reader.dataset_begin())
                     .expect(
                         "dataset absolute end offset should be after dataset absolute begin offset",
                     );
@@ -7800,7 +7774,7 @@ impl DatasetDiagnostics {
                     && dconf.read_post_dataset_dark_bytes.is_set()
                 {
                     let buf_res = reader
-                        .inner_mut()
+                        .reader_mut()
                         .read_bytes(post_dataset_abs_start, post_dataset_nbytes);
                     let buf = io_to_log!(buf_res);
                     (buf, Instant::now())

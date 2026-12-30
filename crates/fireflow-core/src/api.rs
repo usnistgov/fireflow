@@ -2,9 +2,8 @@
 
 use crate::config::{
     AppendRepairFlagError, EvaledReadRepairKeywordsConfig, ReadFlatDatasetConfig,
-    ReadFlatDatasetFromKeywordsConfig, ReadFlatTEXTConfig, ReadHeaderConfig,
-    ReadRepairKeywordsConfig, ReadStdDatasetConfig, ReadStdKeywordsConfig, ReadStdTEXTConfig,
-    WriteMultiDatasetConfig,
+    ReadFlatTEXTConfig, ReadHeaderConfig, ReadRepairKeywordsConfig, ReadStdDatasetConfig,
+    ReadStdKeywordsConfig, ReadStdTEXTConfig, WriteMultiDatasetConfig,
 };
 use crate::convert::InstantExt as _;
 use crate::core::{
@@ -17,8 +16,8 @@ use crate::core::{
 use crate::data::{DataSchemaDiagnostics, EventOverRangeError};
 use crate::fixed_vec::OneOrTwo;
 use crate::header::final_offsets::{
-    CorrectedDatasetOffsets, CorrectedHeaderOffsets, CorrectedNonEmptyHeaderOffsets,
-    CorrectedTEXTOffsets, NonEmptyTEXTError, PrimaryTEXTOverflowError,
+    CheckNextdataError, CorrectedDatasetOffsets, CorrectedHeaderOffsets,
+    CorrectedNextdataHeaderOffsets, CorrectedTEXTOffsets, NonEmptyTEXTError,
     TruncateSuppTEXTOffsetsError,
 };
 use crate::header::{
@@ -35,22 +34,18 @@ use crate::logging::{
 };
 use crate::macros::def_summary;
 use crate::segment::read::{
-    AnyRegion, DatasetOverflowError, FinalHeaderOffsets, GuessOtherWidthError, HalfParsedOffset,
-    HeaderOffsetsName, HeaderOffsetsOverflow, IsOffsetPair, KeyedOptSegment as _,
-    KeyedReqSegment as _, NonEmptyOffsets, OptOffsetsError, OptPairResult, OptSegmentKeyError,
-    OriginalOffsets, PairResult, ReqOffsetsError, ReqSegmentKeyError, SuppOffsetsOverflow,
-    SuppToHeaderOffsetsOverlap, SupplementalTextOffsets,
+    AnyRegion, FinalHeaderOffsets, GuessOtherWidthError, HalfParsedOffset, HeaderOffsetsOverflow,
+    IsOffsetPair, KeyedOptSegment as _, KeyedReqSegment as _, NonEmptyOffsets, OptOffsetsError,
+    OptPairResult, OptSegmentKeyError, OriginalOffsets, PairResult, ReqOffsetsError,
+    ReqSegmentKeyError, SuppOffsetsOverflow, SuppToHeaderOffsetsOverlap, SupplementalTextOffsets,
 };
 use crate::std_index::index::{RawStdKeyIndex, StdLookupTx};
 use crate::text::keywords::{
-    AlphaNumType, Beginstext, Endstext, LookupNextdataError, Nextdata, ReadNextdataError, Tot,
-    ValueToStdKey,
+    AlphaNumType, Beginstext, Endstext, Nextdata, ReadNextdataError, Tot, ValueToStdKey,
 };
 use crate::text::lookup::{MissingKeyError, ParseKeyError, ReqKeyErrorInner_};
 use crate::types::data::PrimitiveDataFrame;
-use crate::types::read_state::{
-    CRCError, DatasetOffset, DatasetOffsetError, HeaderReader, NewTEXTReaderError, TEXTReader,
-};
+use crate::types::read_state::{CRCError, DatasetOffset, DatasetOffsetError, DatasetReader};
 use crate::types::string_or_bytes::{NEStringOrBytes, StringOrBytes};
 
 use fireflow_types::config::{
@@ -121,7 +116,7 @@ pub fn fcs_read_header(
 ) -> WarningsAndIOGroupResult<HeaderOutput, GuessOtherWidthError, ReadHeaderError, HeaderSummary> {
     let start_time = Instant::now();
     let fr = io_to_log!(AnyReader::open(path, false));
-    HeaderReader::try_new(fr, dataset_offset, start_time)
+    DatasetReader::try_new(fr, dataset_offset, start_time)
         .map_err(ReadHeaderError::from)
         .map_err(IOAnonErrorGroup::new_pure_one)
         .into_log()
@@ -1028,7 +1023,6 @@ pub enum HeaderOrFlatTextError {
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum ReadFlatDatasetWithKwsError {
     Dataset(ReadFlatDatasetFromKwsOutputError),
-    Reader(NewTEXTReaderError),
     Warn(ReadFlatDatasetFromKwsOutputWarning),
 }
 
@@ -1155,8 +1149,8 @@ pub enum ParseFlatTEXTError {
     Primary(ParseKeywordsIssue),
     Supplemental(ParseSupplementalTEXTError),
     SuppOffsets(STextOffsetsError),
-    Nextdata(LookupNextdataError),
-    NextdataOffset(DatasetOverflowError<HeaderOffsetsName>),
+    Nextdata(ReadNextdataError),
+    NextdataOffset(CheckNextdataError),
 }
 
 /// Error when parsing supplemental TEXT
@@ -1597,7 +1591,7 @@ impl FlatDatasetOutput {
 impl FlatDatasetFromKwsOutput {
     /// Read from handle with offsets/version from HEADER and parsed TEXT keywords.
     pub(crate) fn read<C>(
-        reader: &mut TEXTReader,
+        reader: &mut DatasetReader,
         new_version: Version,
         tx: &StdLookupTx,
         corr_offsets: CorrectedTEXTOffsets,
@@ -1653,7 +1647,7 @@ impl FlatDatasetFromKwsOutput {
 impl FlatTEXTOutput {
     /// Read flat TEXT from file handle.
     pub(crate) fn read<C>(
-        mut reader: HeaderReader,
+        mut reader: DatasetReader,
         conf: &C,
     ) -> WarningsAndErrorResult<
         FlatTEXTOutputInner,
@@ -1676,9 +1670,9 @@ impl FlatTEXTOutput {
 
     /// Read flat TEXT from file handle with offsets from HEADER.
     fn read_from_header<C>(
-        mut reader: HeaderReader,
+        mut reader: DatasetReader,
         header_metadata: HeaderMetadata,
-        mut final_offsets: CorrectedHeaderOffsets,
+        corr_offsets: CorrectedHeaderOffsets,
         start_time: Instant,
         conf: &C,
     ) -> WarningsAndIOGroupResult<FlatTEXTOutputInner, ParseFlatTEXTWarning, ParseFlatTEXTError, ()>
@@ -1686,24 +1680,26 @@ impl FlatTEXTOutput {
         C: AsRef<ReadFlatTEXTInnerConfig> + AsRef<ReadOffsetConfig>,
     {
         let hconf: &ReadFlatTEXTInnerConfig = conf.as_ref();
+        let oconf: &ReadOffsetConfig = conf.as_ref();
         let dataset_offsets = reader.naive_dataset_offsets();
 
         // Clip the primary TEXT offsets if they exceed EOF and verify it is not
         // empty.
-        let (ptext_overflow, ne_final) =
-            match final_offsets.into_nonempty(dataset_offsets, conf.as_ref()) {
+        let (ptext_overflow, ne_offsets) =
+            match corr_offsets.into_nonempty(dataset_offsets, conf.as_ref()) {
                 Ok(x) => x,
                 Err(e) => return LogResult::new_err(IOErrorGroup::new_pure_one(e.into())),
             };
 
-        let ptext_offsets = ne_final.ptext();
-        let ptext_bytes = io_to_log!(ne_final.ptext().read_contents(reader.inner_mut()));
+        let ptext_bytes = io_to_log!(ne_offsets.ptext().read_contents(reader.reader_mut()));
 
         let ptext_ne_slice = ptext_bytes.as_ref();
         let delim_res = split_first_delim(ptext_ne_slice, hconf)
             .map_errors(ParseFlatTEXTError::from)
             .map_commutative_warnings(ParseFlatTEXTWarning::from)
-            .into_semigroup();
+            .into_semigroup()
+            .group()
+            .map_error(IOErrorGroup::Pure);
 
         // TODO note in standards compliance document that the only two keywords
         // that are absolutely mandatory to be in the primary text are the two
@@ -1712,8 +1708,6 @@ impl FlatTEXTOutput {
         // is necessary for parsing supp itself. The standards say that all
         // required keywords need to be in primary.
         delim_res
-            .group()
-            .map_error(IOErrorGroup::Pure)
             .and_then_commutative(|(delim, bytes)| {
                 let c = conf.as_ref();
                 SplitTEXTDiagnostics::primary_from_bytes(delim, bytes, c)
@@ -1725,100 +1719,108 @@ impl FlatTEXTOutput {
             })
             .inject_value(reader)
             .set_err_value(())
-            .and_then_commutative(|((delim, idx, nonstd, diag), hreader)| {
-                Nextdata::lookup_ro(&idx.std, ptext_offsets, hreader, conf)
+            .and_then_commutative(|((delim, idx, nonstd, diag), rdr)| {
+                Nextdata::lookup_ro(&idx.std, conf.as_ref())
                     .map_commutative_warnings(ParseFlatTEXTWarning::from)
                     .map_errors(ParseFlatTEXTError::from)
                     .into_semigroup()
+                    .and_then_commutative(|nextdata| {
+                        ne_offsets
+                            .add_nextdata(nextdata, oconf.dataset_overflow_limit)
+                            .map_errors(ParseFlatTEXTError::from)
+                            .nowarn_into_warn()
+                    })
                     .group()
                     .map_error(IOErrorGroup::Pure)
-                    .map_ok_value(|(nextdata, treader)| {
-                        (delim, idx, nonstd, diag, nextdata, treader)
+                    .map_ok_value(|nd_out| (delim, idx, nonstd, diag, nd_out, rdr))
+            })
+            .and_then_commutative(|(delim, prim_idx, mut nonstd, pdiag, nd_out, mut rdr)| {
+                let v = header_metadata.version;
+                let o = &header_metadata.original_offsets;
+                SuppTEXTOffsetsOutput::lookup(&prim_idx.std, v, nd_out.offsets, o, conf)
+                    .map_commutative_warnings(ParseFlatTEXTWarning::from)
+                    .map_errors(ParseFlatTEXTError::from)
+                    .group()
+                    .map_error(IOErrorGroup::Pure)
+                    .and_then_commutative(|(supp_out, supp_final)| {
+                        let ne_offsets = supp_out.as_offset_pair().and_then(|p| p.as_nonempty());
+                        if let Some(ne) = ne_offsets {
+                            let c = conf.as_ref();
+                            SplitTEXTDiagnostics::read_supp(
+                                rdr.reader_mut(),
+                                delim,
+                                &ne,
+                                &mut nonstd,
+                                c,
+                            )
+                            .map_commutative_warnings(ParseFlatTEXTWarning::from)
+                            .map_pure_errors(ParseFlatTEXTError::from)
+                            .and_then_commutative(
+                                |(supp_index, mut supp_diag)| {
+                                    // Concat primary and supp, throw
+                                    // warnings or errors if any non-unique
+                                    // std/pnonstd keys are detected between
+                                    // them
+                                    let out = prim_idx.concat(supp_index);
+                                    supp_diag
+                                        .concat_nonunique(out, c.allow_nonunique)
+                                        .map_ok_value(|inner| {
+                                            (inner, supp_out, supp_final, Some(supp_diag))
+                                        })
+                                        .map_warnings_and_errors(ParseKeywordsIssue::from)
+                                        .map_commutative_warnings(ParseFlatTEXTWarning::from)
+                                        .map_errors(ParseFlatTEXTError::from)
+                                        .group()
+                                        .map_error(IOErrorGroup::Pure)
+                                },
+                            )
+                        } else {
+                            LogResult::new_ok((prim_idx, supp_out, supp_final, None))
+                        }
+                    })
+                    .map_ok_value(|(idx, supp_out, supp_final, sdiag)| {
+                        (
+                            idx,
+                            nonstd,
+                            nd_out.nextdata,
+                            nd_out.overflow,
+                            supp_out,
+                            supp_final,
+                            pdiag,
+                            sdiag,
+                            rdr,
+                        )
                     })
             })
-            .and_then_commutative(
-                |(delim, prim_idx, mut nonstd, pdiag, nextdata, mut treader)| {
-                    let v = header_metadata.version;
-                    let o = &mut header_metadata.original_offsets;
-                    SuppTEXTOffsetsOutput::lookup(&prim_idx.std, v, ne_final, o, &treader, conf)
-                        .map_commutative_warnings(ParseFlatTEXTWarning::from)
-                        .map_errors(ParseFlatTEXTError::from)
-                        .group()
-                        .map_error(IOErrorGroup::Pure)
-                        .and_then_commutative(|(supp_out, supp_final)| {
-                            let ne_offsets =
-                                supp_out.as_offset_pair().and_then(|p| p.as_nonempty());
-                            if let Some(ne) = ne_offsets {
-                                let c = conf.as_ref();
-                                SplitTEXTDiagnostics::read_supp(
-                                    treader.inner_mut(),
-                                    delim,
-                                    &ne,
-                                    &mut nonstd,
-                                    c,
-                                )
-                                .map_commutative_warnings(ParseFlatTEXTWarning::from)
-                                .map_pure_errors(ParseFlatTEXTError::from)
-                                .and_then_commutative(
-                                    |(supp_index, mut supp_diag)| {
-                                        // Concat primary and supp, throw
-                                        // warnings or errors if any non-unique
-                                        // std/pnonstd keys are detected between
-                                        // them
-                                        let out = prim_idx.concat(supp_index);
-                                        supp_diag
-                                            .concat_nonunique(out, c.allow_nonunique)
-                                            .map_ok_value(|inner| {
-                                                (inner, supp_out, supp_final, Some(supp_diag))
-                                            })
-                                            .map_warnings_and_errors(ParseKeywordsIssue::from)
-                                            .map_commutative_warnings(ParseFlatTEXTWarning::from)
-                                            .map_errors(ParseFlatTEXTError::from)
-                                            .group()
-                                            .map_error(IOErrorGroup::Pure)
-                                    },
-                                )
-                            } else {
-                                LogResult::new_ok((prim_idx, supp_out, supp_final, None))
-                            }
-                        })
-                        .map_ok_value(|(idx, supp_out, supp_final, sdiag)| {
-                            (
-                                idx, nonstd, nextdata, supp_out, supp_final, pdiag, sdiag, treader,
-                            )
-                        })
-                },
-            )
-            .and_then_commutative(
-                |(idx, nonstd, nextdata, stext_offsets, supp_final, pout, sout, tread)| {
-                    // Check if any HEADER offsets exceed $NEXTDATA
-                    let hdr_trunc_res = supp_final
-                        // TODO this needs to go earlier, and supp text offsets need to be clipped if they exceed EOF or nextdata
-                        .try_truncate_non_primary_text(&tread, conf.as_ref())
-                        .nowarn_into_warn()
-                        .map_errors(ParseFlatTEXTError::from)
-                        .group()
-                        .map_error(IOErrorGroup::Pure);
-
+            .map_ok_value(
+                |(
+                    idx,
+                    nonstd,
+                    nextdata,
+                    header_overflows,
+                    stext_offsets,
+                    supp_final,
+                    pout,
+                    sout,
+                    tread,
+                )| {
                     let vk = ValidKeywords::new(idx.std, idx.pnonstd, nonstd.pstd, nonstd.nonstd);
 
-                    hdr_trunc_res.map_ok_value(|header_overflows| {
-                        let text_read_end = Instant::now();
-                        let read_text_ns = text_read_end.duration_since1(start_time).as_nanos();
-                        let diag = FlatTEXTDiagnostics {
-                            header_metadata,
-                            supp_text: stext_offsets,
-                            nextdata,
-                            primary_text_overflow: ptext_overflow,
-                            header_overflows,
-                            read_text_ns,
-                            primary_split: pout,
-                            supp_split: sout,
-                        };
-                        let header_final = supp_final.as_header_final();
-                        let ret = FlatTEXTOutput::new(vk, diag, header_final);
-                        FlatTEXTOutputInner::new(ret, supp_final, text_read_end, tread)
-                    })
+                    let text_read_end = Instant::now();
+                    let read_text_ns = text_read_end.duration_since1(start_time).as_nanos();
+                    let diag = FlatTEXTDiagnostics {
+                        header_metadata,
+                        supp_text: stext_offsets,
+                        nextdata,
+                        primary_text_overflow: ptext_overflow,
+                        header_overflows,
+                        read_text_ns,
+                        primary_split: pout,
+                        supp_split: sout,
+                    };
+                    let header_final = supp_final.as_header_final();
+                    let ret = FlatTEXTOutput::new(vk, diag, header_final);
+                    FlatTEXTOutputInner::new(ret, supp_final, text_read_end, tread)
                 },
             )
     }
@@ -1828,7 +1830,6 @@ impl FlatTEXTOutput {
         self,
         corr_offsets: CorrectedTEXTOffsets,
         read_text_end: Instant,
-        reader: &TEXTReader,
         conf: &C,
     ) -> WarningsAndErrorsResult<
         (AnyCoreTEXT, StdTEXTOutput, CorrectedDatasetOffsets),
@@ -1855,7 +1856,6 @@ impl FlatTEXTOutput {
             corr_offsets,
             &original,
             read_text_end,
-            reader,
             conf,
         )
         .map_ok_value(|out| {
@@ -1876,7 +1876,7 @@ impl FlatTEXTOutput {
     /// Convert into standardized dataset, reading data as necessary.
     pub(crate) fn into_std_dataset<C>(
         self,
-        reader: &mut TEXTReader,
+        reader: &mut DatasetReader,
         corr_offsets: CorrectedTEXTOffsets,
         scan_next_dataset: bool,
         read_text_end: Instant,
@@ -2664,9 +2664,8 @@ impl SuppTEXTOffsetsOutput {
     fn lookup<C>(
         index: &StdKeywords,
         version: Version,
-        header: CorrectedNonEmptyHeaderOffsets,
+        corr_offsets: CorrectedNextdataHeaderOffsets,
         original_offsets: &OriginalHeaderOffsets,
-        reader: &TEXTReader,
         conf: &C,
     ) -> WarningsAndErrorsResult<
         (Self, CorrectedTEXTOffsets),
@@ -2714,54 +2713,9 @@ impl SuppTEXTOffsetsOutput {
 
         let hconf: &ReadFlatTEXTInnerConfig = conf.as_ref();
         let config_corr = hconf.supp_text_correction;
+        let dataset_begin = corr_offsets.dataset_offsets().offsets().begin();
 
         let process_supp_text = hconf.process_supp_text;
-
-        // let validate_offsets = |hdr: InnerFinalHeaderOffsets0,
-        //                         mut final_supp: SupplementalTextOffsets,
-        //                         orig_supp,
-        //                         other_index| {
-        //     let overlap_limit = oconf.overlap_correction_limit;
-        //     let overflow_res = if let Some(ne) = final_supp.as_nonempty_mut() {
-        //         ne.truncate_dataset_len((), reader, conf)
-        //             .map_err(STextOffsetsError::from)
-        //             .into_log()
-        //     } else {
-        //         LogResult::new_ok(None)
-        //     };
-        //     let overlap_res = hdr
-        //         .validate_supp_text(&mut final_supp, overlap_limit)
-        //         .map_errors(STextOffsetsError::from)
-        //         .set_err_value(());
-        //     match hconf.process_supp_text {
-        //         ProcessSuppText::Ignore => panic!("should have been ignored earlier"),
-        //         ProcessSuppText::Other => {
-        //             let i = hdr.push_other_unchecked(final_supp);
-        //             overflow_res
-        //                 .zip_commutative(overlap_res)
-        //                 .map_ok_value(|(overflow, overlaps)| {
-        //                     let converted = ConvertedSuppTEXTOffsets::new(
-        //                         final_supp, orig_supp, i, overlaps, overflow,
-        //                     );
-        //                     Self::Other(converted)
-        //                 })
-        //                 .nowarn_into_warn()
-        //         }
-        //         ProcessSuppText::AsIs => overflow_res
-        //             .zip_commutative(overlap_res)
-        //             .map_ok_value(|(overflow, overlaps)| {
-        //                 let valid = ValidSuppTEXTOffsets::new(
-        //                     final_supp,
-        //                     orig_supp,
-        //                     other_index,
-        //                     overlaps,
-        //                     overflow,
-        //                 );
-        //                 Self::Valid(valid)
-        //             })
-        //             .nowarn_into_warn(),
-        //     }
-        // };
 
         // At this point, we have not yet overridden the version since we have
         // not read STEXT and therefore might not have all keywords. This puts
@@ -2796,18 +2750,21 @@ impl SuppTEXTOffsetsOutput {
                 let x0 = get_req::<Beginstext>(index).map_err(ReqSegmentKeyError::Begin);
                 let x1 = get_req::<Endstext>(index).map_err(ReqSegmentKeyError::End);
                 let pair = OneOrTwo::from_results(x0, x1);
-                let res =
-                    match SupplementalTextSegmentId::with_req_pair(pair, config_corr, reader, conf)
-                    {
-                        PairResult::Valid(final_, orig) => Ok(OffsetResult::Valid(final_, orig)),
-                        PairResult::Malformed(orig, e) => {
-                            let r = OffsetResult::Malformed(orig);
-                            Err((r, OneOrTwo::One(ReqOffsetsError::Segment(e))))
-                        }
-                        PairResult::Unparsed(es) => {
-                            Err((OffsetResult::Missing, es.fmap(ReqOffsetsError::Key)))
-                        }
-                    };
+                let res = match SupplementalTextSegmentId::with_req_pair(
+                    pair,
+                    config_corr,
+                    dataset_begin,
+                    conf,
+                ) {
+                    PairResult::Valid(final_, orig) => Ok(OffsetResult::Valid(final_, orig)),
+                    PairResult::Malformed(orig, e) => {
+                        let r = OffsetResult::Malformed(orig);
+                        Err((r, OneOrTwo::One(ReqOffsetsError::Segment(e))))
+                    }
+                    PairResult::Unparsed(es) => {
+                        Err((OffsetResult::Missing, es.fmap(ReqOffsetsError::Key)))
+                    }
+                };
                 match res {
                     Ok(x) => LogResult::new_ok(x),
                     Err((x, es)) => {
@@ -2827,28 +2784,31 @@ impl SuppTEXTOffsetsOutput {
                 let x0 = get_opt::<Beginstext>(index).map_err(OptSegmentKeyError::Begin);
                 let x1 = get_opt::<Endstext>(index).map_err(OptSegmentKeyError::End);
                 let pair = OneOrTwo::from_results(x0, x1);
-                let res =
-                    match SupplementalTextSegmentId::with_opt_pair(pair, config_corr, reader, conf)
-                    {
-                        None => Ok(OffsetResult::Empty),
-                        Some(e) => match e {
-                            OptPairResult::Inner(ee) => match ee {
-                                PairResult::Valid(final_, orig) => {
-                                    Ok(OffsetResult::Valid(final_, orig))
-                                }
-                                PairResult::Malformed(orig, eee) => {
-                                    let r = OffsetResult::Malformed(orig);
-                                    Err((r, OneOrTwo::One(OptOffsetsError::Segment(eee))))
-                                }
-                                PairResult::Unparsed(es) => {
-                                    Err((OffsetResult::Missing, es.fmap(OptOffsetsError::Key)))
-                                }
-                            },
-                            OptPairResult::HalfParsed(half_parsed) => {
-                                Ok(OffsetResult::HalfParsed(half_parsed))
+                let res = match SupplementalTextSegmentId::with_opt_pair(
+                    pair,
+                    config_corr,
+                    dataset_begin,
+                    conf,
+                ) {
+                    None => Ok(OffsetResult::Empty),
+                    Some(e) => match e {
+                        OptPairResult::Inner(ee) => match ee {
+                            PairResult::Valid(final_, orig) => {
+                                Ok(OffsetResult::Valid(final_, orig))
+                            }
+                            PairResult::Malformed(orig, eee) => {
+                                let r = OffsetResult::Malformed(orig);
+                                Err((r, OneOrTwo::One(OptOffsetsError::Segment(eee))))
+                            }
+                            PairResult::Unparsed(es) => {
+                                Err((OffsetResult::Missing, es.fmap(OptOffsetsError::Key)))
                             }
                         },
-                    };
+                        OptPairResult::HalfParsed(half_parsed) => {
+                            Ok(OffsetResult::HalfParsed(half_parsed))
+                        }
+                    },
+                };
                 match res {
                     Ok(x) => LogResult::new_ok(x),
                     Err((x, es)) => {
@@ -2866,7 +2826,7 @@ impl SuppTEXTOffsetsOutput {
 
         macro_rules! final_no_supp {
             () => {
-                header.into_no_supp_text()
+                corr_offsets.without_supp()
             };
         }
 
@@ -2979,20 +2939,20 @@ impl SuppTEXTOffsetsOutput {
                                     .switchable_into_commutative()
                                     .map_commutative_warnings(STextOffsetsWarning::from)
                                     .and_then_commutative(|()| {
-                                        header
-                                            .add_supp_replace_other(final_supp, reader, i, conf)
+                                        corr_offsets
+                                            .add_supp_replace_other(final_supp, i, conf)
                                             .map_errors(STextOffsetsError::from)
                                             .nowarn_into_warn()
                                     })
-                                    .map_ok_value(|(new_header, overflow, overlaps)| {
+                                    .map_ok_value(|out| {
                                         let valid = ValidSuppTEXTOffsets::new(
                                             final_supp,
                                             orig_supp,
                                             Some(i),
-                                            overlaps,
-                                            overflow,
+                                            out.overlaps,
+                                            out.overflow,
                                         );
-                                        (Self::Valid(valid), new_header)
+                                        (Self::Valid(valid), out.offsets)
                                     })
                             }
                         }
@@ -3003,27 +2963,31 @@ impl SuppTEXTOffsetsOutput {
                         // adjusted such that they do not overlap.
                         match process_supp_text {
                             ProcessSuppText::Ignore => valid_ignored_ok!(),
-                            ProcessSuppText::Other => header
-                                .add_supp_new_other(final_supp, reader, conf)
-                                .map_ok_value(|(new_header, other_index, overflow, overlaps)| {
+                            ProcessSuppText::Other => corr_offsets
+                                .add_supp_as_other(final_supp, conf)
+                                .map_ok_value(|(out, other_index)| {
                                     let converted = ConvertedSuppTEXTOffsets::new(
                                         final_supp,
                                         orig_supp,
                                         other_index,
-                                        overlaps,
-                                        overflow,
+                                        out.overlaps,
+                                        out.overflow,
                                     );
-                                    (Self::Other(converted), new_header)
+                                    (Self::Other(converted), out.offsets)
                                 })
                                 .map_errors(STextOffsetsError::from)
                                 .nowarn_into_warn(),
-                            ProcessSuppText::AsIs => header
-                                .add_supp(final_supp, reader, conf)
-                                .map_ok_value(|(new_header, overflow, overlaps)| {
+                            ProcessSuppText::AsIs => corr_offsets
+                                .add_supp(final_supp, conf)
+                                .map_ok_value(|out| {
                                     let valid = ValidSuppTEXTOffsets::new(
-                                        final_supp, orig_supp, None, overlaps, overflow,
+                                        final_supp,
+                                        orig_supp,
+                                        None,
+                                        out.overlaps,
+                                        out.overflow,
                                     );
-                                    (Self::Valid(valid), new_header)
+                                    (Self::Valid(valid), out.offsets)
                                 })
                                 .map_errors(STextOffsetsError::from)
                                 .nowarn_into_warn(),

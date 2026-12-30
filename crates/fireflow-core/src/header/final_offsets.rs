@@ -19,14 +19,16 @@ use crate::segment::read::{
     PrimaryTextOffsets, SuppTextOffsetsName, SuppToHeaderOffsetsOverlap, SupplementalTextOffsets,
     TEXTOffsets, TextOffsetsName, TextToHeaderOffsetsOverlap, TextToHeaderOrSuppOffsetsOverlap,
 };
-use crate::types::byte_offsets::{DatasetOffsetPair, SegmentOffsetPair};
-use crate::types::read_state::{DatasetOffset, HeaderReader, TEXTReader};
-
-use fireflow_types::config::{OverlapCorrectionLimit, ReadOffsetConfig};
-use fireflow_types::num::Usize64Ext as _;
-use fireflow_types::offset::{
-    AbsoluteOffset, FileNBytes, NBytes, NonZeroNBytes, RelativeOffset, SubNBytes,
+use crate::text::keywords::Nextdata;
+use crate::types::byte_offsets::SegmentOffsetPair;
+use crate::types::dataset_offsets::{
+    DatasetNextdataEOFError, DatasetOffsetsFromNextdata, NaiveDatasetOffsets,
 };
+use crate::types::read_state::DatasetReader;
+
+use fireflow_types::config::{DatasetOverflowLimit, OverlapCorrectionLimit, ReadOffsetConfig};
+use fireflow_types::num::Usize64Ext as _;
+use fireflow_types::offset::{AbsoluteOffset, NBytes, NonZeroNBytes, RelativeOffset, SubNBytes};
 use fireflow_types::other_width::OtherWidth;
 use fireflow_types::segment::{
     AnalysisSegmentId, DataSegmentId, OffsetsFromHeader, OtherSegmentId, PrimaryTextSegmentId,
@@ -102,6 +104,121 @@ impl OtherOffsetsAndWidth {
     }
 }
 
+/// All offsets for one FCS dataset that can be used to read data from file.
+///
+/// This is highly generic to accommodate different pieces of data that are only
+/// present at a given stage of file parsing. For instance, the TEXT offsets for
+/// DATA and ANALYSIS are not present after only HEADER is read, so the types of
+/// these fields reflect this state.
+///
+/// Each type/stage:
+///
+/// 1. [`CorrectedHeaderOffsets`]
+/// 2. [`CorrectedNonEmptyHeaderOffsets`]
+/// 3. [`CorrectedTEXTOffsets`]
+/// 4. [`CorrectedDatasetOffsets`]
+#[derive(New)]
+pub(crate) struct CorrectedOffsets_<P, S, D, A, O> {
+    ptext: P,
+    stext: S,
+    data: D,
+    analysis: A,
+    other: Option<OtherOffsetsAndWidth>,
+    dataset_offsets: O,
+}
+
+/// Offsets after reading HEADER.
+///
+/// Includes the three required offsetst (primary TEXT, ANALYSIS, DATA) and
+/// any OTHER segments.
+///
+/// All offsets are validated as such:
+/// 1. No offsets overlap.
+/// 2. No offsets start in the HEADER.
+///
+/// For (2), the "HEADER" ends after the last byte of the last OTHER offset (if
+/// any exist) or at byte 58 if there are no OTHER offsets.
+///
+/// Empty offsets are ignored; however, corrections may be applied that turn a
+/// "0,0" in the FCS file to something non-empty.
+pub(crate) type CorrectedHeaderOffsets =
+    CorrectedOffsets_<PrimaryTextOffsets, (), HeaderDataOffsets, HeaderAnalysisOffsets, ()>;
+
+/// Offsets to be used before reading primary TEXT.
+///
+/// This validates [`CorrectedHeaderOffsets`] against the file length.
+///
+/// In addition to the validations for [`CorrectedHeaderOffsets`]:
+///
+/// 1. primary TEXT must be non-empty
+/// 2. primary TEXT must not exceed length of file.
+///
+/// No other offsets are checked since it will be easier to check these after we
+/// have $NEXTDATA which requires reading primary TEXT.
+pub(crate) type CorrectedNonEmptyHeaderOffsets = CorrectedOffsets_<
+    PrimaryNonEmptyTextOffsets,
+    (),
+    HeaderDataOffsets,
+    HeaderAnalysisOffsets,
+    NaiveDatasetOffsets,
+>;
+
+/// Offsets after $NEXTDATA has been found and applied.
+///
+/// In addition to validations from previous stages:
+/// 1. Ensure $NEXTDATA does not start in HEADER.
+/// 2. Ensure $NEXTDATA does not exceed file length.
+/// 3. Ensure $NEXTDATA is not in primary TEXT.
+/// 4. Ensure no non-primary TEXT offsets exceed $NEXTDATA.
+pub(crate) type CorrectedNextdataHeaderOffsets = CorrectedOffsets_<
+    PrimaryNonEmptyTextOffsets,
+    (),
+    HeaderDataOffsets,
+    HeaderAnalysisOffsets,
+    DatasetOffsetsFromNextdata,
+>;
+
+/// Offsets to be used to read non-primary TEXT offsets.
+///
+/// For 2.0 files, this includes DATA and ANALYSIS. For 3.0+ files, this only
+/// includes supplemental TEXT since DATA and ANALYSIS cannot be read until the
+/// offsets from TEXT are checked (note supplemental TEXT does not exist in
+/// 2.0).
+///
+/// This validates [`CorrectedNonEmptyHeaderOffsets`] against $NEXTDATA,
+/// $BEGINSTEXT, and $ENDSTEXT. The latter two only apply for 3.0+ files.
+///
+/// In addition to the validations from [`CorrectedNonEmptyHeaderOffsets`]:
+///
+/// 1. Ensure $NEXTDATA does not exceed EOF or start in primary TEXT or HEADER
+///    which have already been read and therefore cannot be truncated.
+/// 2. Ensure no segment exceeds $NEXTDATA (if applicable) and/or EOF.
+/// 3. Ensure no segments overlap. In practice this only means checking
+///    supplemental TEXT against the existing segments since the latter have
+///    previously been validated to not overlap each other.
+pub(crate) type CorrectedTEXTOffsets = CorrectedOffsets_<
+    PrimaryNonEmptyTextOffsets,
+    SupplementalTextOffsets,
+    HeaderDataOffsets,
+    HeaderAnalysisOffsets,
+    DatasetOffsetsFromNextdata,
+>;
+
+/// Offsets used before parsing DATA and ANALYSIS.
+///
+/// This validates $(BEGIN|END)(DATA|ANALYSIS) with [`CorrectedTEXTOffsets`].
+///
+/// In addition to previous validation:
+/// 1. Ensure DATA and ANALYSIS do not overlap anything else
+/// 2. Ensure DATA and ANALYSIS do not exceed EOF or $NEXTDATA
+pub(crate) type CorrectedDatasetOffsets = CorrectedOffsets_<
+    PrimaryNonEmptyTextOffsets,
+    SupplementalTextOffsets,
+    AnyDataOffsets,
+    AnyAnalysisOffsets,
+    DatasetOffsetsFromNextdata,
+>;
+
 #[cfg(feature = "python")]
 pub type PyFinalOtherOffsets = Option<(NEVec<IndexedOtherOffsets>, OtherWidth)>;
 
@@ -126,13 +243,13 @@ pub enum NonEmptyTEXTError {
     begin = self.pair.begin(),
     nbytes = self.pair.nbytes(),
     dataset_offset = self.dataset_offsets.begin(),
-    file_len = self.dataset_offsets.end(),
+    file_len = self.dataset_offsets.file_len(),
 )]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 pub struct PrimaryTEXTOverflowError {
     pair: SegmentOffsetPair,
-    dataset_offsets: DatasetOffsetPair,
+    dataset_offsets: NaiveDatasetOffsets,
     overflow: NonZeroNBytes,
 }
 
@@ -153,55 +270,31 @@ pub enum NewFinalHeaderOffsetsError {
 
 #[derive(From, Display, Error, Debug, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
+pub enum CheckNextdataError {
+    Overflow(DatasetOverflowError<HeaderOffsetsName>),
+    Nextdata(DatasetNextdataEOFError),
+}
+
+#[derive(From, Display, Error, Debug, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum TruncateSuppTEXTOffsetsError {
     Overlap(SuppToHeaderOffsetsValidationError),
-    Nextdata(DatasetOverflowError<SuppTextOffsetsName>),
+    Overflow(DatasetOverflowError<SuppTextOffsetsName>),
 }
 
 #[derive(New)]
-pub(crate) struct CorrectedOffsets_<P, S, D, A> {
-    ptext: P,
-    stext: S,
-    data: D,
-    analysis: A,
-    other: Option<OtherOffsetsAndWidth>,
+pub(crate) struct CorrectedNextdataHeaderOutput {
+    pub(crate) offsets: CorrectedNextdataHeaderOffsets,
+    pub(crate) overflow: Vec<HeaderOffsetsOverflow>,
+    pub(crate) nextdata: Option<Nextdata>,
 }
 
-/// Offsets after reading HEADER.
-///
-/// Includes the three required offsetst (primary TEXT, ANALYSIS, DATA) and
-/// any OTHER segments.
-///
-/// All offsets are validated as such:
-/// 1. No offsets overlap.
-/// 2. No offsets start in the HEADER.
-///
-/// For (2), the "HEADER" ends after the last byte of the last OTHER offset (if
-/// any exist) or at byte 58 if there are no OTHER offsets.
-///
-/// Empty offsets are ignored; however, corrections may be applied that turn a
-/// "0,0" in the FCS file to something non-empty.
-pub(crate) type CorrectedHeaderOffsets =
-    CorrectedOffsets_<PrimaryTextOffsets, (), HeaderDataOffsets, HeaderAnalysisOffsets>;
-
-/// Like [`CorrectedHeaderOffsets`] except primary TEXT is non-empty.
-pub(crate) type CorrectedNonEmptyHeaderOffsets =
-    CorrectedOffsets_<PrimaryNonEmptyTextOffsets, (), HeaderDataOffsets, HeaderAnalysisOffsets>;
-
-/// Offsets after reading both TEXT segments.
-pub(crate) type CorrectedTEXTOffsets = CorrectedOffsets_<
-    PrimaryNonEmptyTextOffsets,
-    SupplementalTextOffsets,
-    HeaderDataOffsets,
-    HeaderAnalysisOffsets,
->;
-
-pub(crate) type CorrectedDatasetOffsets = CorrectedOffsets_<
-    PrimaryNonEmptyTextOffsets,
-    SupplementalTextOffsets,
-    AnyDataOffsets,
-    AnyAnalysisOffsets,
->;
+#[derive(New)]
+pub(crate) struct CorrectedTEXTOutput {
+    pub(crate) offsets: CorrectedTEXTOffsets,
+    pub(crate) overflow: Option<OffsetsOverflow<SuppTextOffsetsName>>,
+    pub(crate) overlaps: Vec<SuppToHeaderOffsetsOverlap>,
+}
 
 impl CorrectedHeaderOffsets {
     /// Check that primary TEXT is valid and non-empty.
@@ -211,7 +304,7 @@ impl CorrectedHeaderOffsets {
     /// 2. Try to truncate primary TEXT if it exceeds EOF
     pub(crate) fn into_nonempty(
         mut self,
-        dataset_offsets: DatasetOffsetPair,
+        dataset_offsets: NaiveDatasetOffsets,
         conf: &ReadOffsetConfig,
     ) -> Result<(NBytes, CorrectedNonEmptyHeaderOffsets), NonEmptyTEXTError> {
         // First, try to truncate TEXT if it is non-empty. Return number of
@@ -237,7 +330,14 @@ impl CorrectedHeaderOffsets {
         // Second, verify that TEXT is non-empty. It is cleaner to put this test
         // second because the truncation may result in a non-empty segment.
         if let Some(ne) = self.ptext.as_nonempty() {
-            let new = CorrectedOffsets_::new(ne, (), self.data, self.analysis, self.other);
+            let new = CorrectedOffsets_::new(
+                ne,
+                (),
+                self.data,
+                self.analysis,
+                self.other,
+                dataset_offsets,
+            );
             Ok((nbytes, new))
         } else {
             Err(EmptyTEXTError.into())
@@ -276,7 +376,7 @@ impl CorrectedHeaderOffsets {
     ) -> ErrorsResult<(Self, Vec<HeaderToHeaderOffsetsOverlap>), (), HeaderOffsetsValidationError>
     {
         let (ptext, data, analysis) = primary.split();
-        let mut ret = Self::new(ptext, (), data, analysis, other);
+        let mut ret = Self::new(ptext, (), data, analysis, other, ());
         ret.validate(limit).map_ok_value(|overlaps| (ret, overlaps))
     }
 
@@ -372,96 +472,133 @@ impl CorrectedHeaderOffsets {
 }
 
 impl CorrectedNonEmptyHeaderOffsets {
-    pub(crate) fn into_no_supp_text(self) -> CorrectedTEXTOffsets {
+    // TODO check that nextdata is not in HEADER
+    /// Add $NEXTDATA without supplemental TEXT.
+    ///
+    /// The caller must ensure that supplemental TEXT is not to be used.
+    pub(crate) fn add_nextdata(
+        mut self,
+        nextdata: Option<Nextdata>,
+        limit: DatasetOverflowLimit,
+    ) -> ErrorsResult<CorrectedNextdataHeaderOutput, (), CheckNextdataError> {
+        // First, check $NEXTDATA itself to ensure it does not exceed EOF
+        let new_offsets = match DatasetOffsetsFromNextdata::try_new(self.dataset_offsets, nextdata)
+        {
+            Ok(x) => x,
+            Err(e) => return LogResult::new_err(CheckNextdataError::from(e).into()),
+        };
+
+        // Second, ensure $NEXTDATA does not intersect with HEADER or primary TEXT.
+
+        // TODO
+
+        // Finally, truncate offsets given new dataset length given $NEXTDATA.
+        let dataset_nbytes = new_offsets.offsets().nbytes();
+        let dataset_end = RelativeOffset(new_offsets.offsets().end().0);
+        let mut overlaps = vec![];
+        let mut errors = vec![];
+        for ne in self.as_mut_nonempty_non_ptext_offsets() {
+            if let Some(res) = ne.tail_overlap_offset_and_truncate(dataset_end, limit.0) {
+                let o = OffsetsOverflow::new(
+                    res.offsets,
+                    res.overflow,
+                    dataset_nbytes,
+                    new_offsets.from_nextdata(),
+                );
+                if res.truncated {
+                    overlaps.push(o);
+                } else {
+                    errors.push(DatasetOverflowError(o).into());
+                }
+            }
+        }
+
+        let ret = CorrectedOffsets_::new(
+            self.ptext,
+            (),
+            self.data,
+            self.analysis,
+            self.other,
+            new_offsets,
+        );
+
+        let out = CorrectedNextdataHeaderOutput::new(ret, overlaps, nextdata);
+        LogResult::new_from_err_iter(errors, out, ())
+    }
+}
+
+impl CorrectedNextdataHeaderOffsets {
+    pub(crate) fn without_supp(self) -> CorrectedTEXTOffsets {
         CorrectedOffsets_::new(
             self.ptext,
             Offsets::default(),
             self.data,
             self.analysis,
             self.other,
+            self.dataset_offsets,
         )
     }
 
     pub(crate) fn add_supp<C>(
         mut self,
         mut stext: SupplementalTextOffsets,
-        reader: &TEXTReader,
         conf: &C,
-    ) -> ErrorsResult<
-        (
-            CorrectedTEXTOffsets,
-            Option<OffsetsOverflow<SuppTextOffsetsName>>,
-            Vec<SuppToHeaderOffsetsOverlap>,
-        ),
-        (),
-        TruncateSuppTEXTOffsetsError,
-    >
+    ) -> ErrorsResult<CorrectedTEXTOutput, (), TruncateSuppTEXTOffsetsError>
     where
         C: AsRef<ReadOffsetConfig>,
     {
-        self.supp_errors(&mut stext, reader, conf)
+        self.supp_errors(&mut stext, conf)
             .map_ok_value(|(overflow, overlaps)| {
-                let ret =
-                    CorrectedOffsets_::new(self.ptext, stext, self.data, self.analysis, self.other);
-                (ret, overflow, overlaps)
+                CorrectedTEXTOutput::new(self.with_supp(stext), overflow, overlaps)
             })
     }
 
-    pub(crate) fn add_supp_new_other<C>(
+    pub(crate) fn add_supp_as_other<C>(
         mut self,
         mut stext: SupplementalTextOffsets,
-        reader: &TEXTReader,
         conf: &C,
-    ) -> ErrorsResult<
-        (
-            CorrectedTEXTOffsets,
-            usize,
-            Option<OffsetsOverflow<SuppTextOffsetsName>>,
-            Vec<SuppToHeaderOffsetsOverlap>,
-        ),
-        (),
-        TruncateSuppTEXTOffsetsError,
-    >
+    ) -> ErrorsResult<(CorrectedTEXTOutput, usize), (), TruncateSuppTEXTOffsetsError>
     where
         C: AsRef<ReadOffsetConfig>,
     {
-        self.supp_errors(&mut stext, reader, conf)
+        self.supp_errors(&mut stext, conf)
             .map_ok_value(|(overflow, overlaps)| {
                 let new_index = self.push_other_unchecked(stext);
-                let ret = self.into_no_supp_text();
-                (ret, new_index, overflow, overlaps)
+                let out = CorrectedTEXTOutput::new(self.without_supp(), overflow, overlaps);
+                (out, new_index)
             })
     }
 
     pub(crate) fn add_supp_replace_other<C>(
         mut self,
         mut stext: SupplementalTextOffsets,
-        reader: &TEXTReader,
         other_index: usize,
         conf: &C,
-    ) -> ErrorsResult<
-        (
-            CorrectedTEXTOffsets,
-            Option<OffsetsOverflow<SuppTextOffsetsName>>,
-            Vec<SuppToHeaderOffsetsOverlap>,
-        ),
-        (),
-        TruncateSuppTEXTOffsetsError,
-    >
+    ) -> ErrorsResult<CorrectedTEXTOutput, (), TruncateSuppTEXTOffsetsError>
     where
         C: AsRef<ReadOffsetConfig>,
     {
         if let Some(ow) = self.other.as_mut() {
             ow.offsets[other_index].offsets = Offsets::default();
         }
-        self.supp_errors(&mut stext, reader, conf)
+        self.supp_errors(&mut stext, conf)
             .map_ok_value(|(overflow, overlaps)| {
                 if let Some(ow) = self.other.as_mut() {
                     ow.offsets[other_index].offsets = stext.to_other();
                 }
-                let ret = self.into_no_supp_text();
-                (ret, overflow, overlaps)
+                CorrectedTEXTOutput::new(self.without_supp(), overflow, overlaps)
             })
+    }
+
+    fn with_supp(self, stext: SupplementalTextOffsets) -> CorrectedTEXTOffsets {
+        CorrectedOffsets_::new(
+            self.ptext,
+            stext,
+            self.data,
+            self.analysis,
+            self.other,
+            self.dataset_offsets,
+        )
     }
 
     fn push_other_unchecked(&mut self, stext: SupplementalTextOffsets) -> usize {
@@ -479,7 +616,6 @@ impl CorrectedNonEmptyHeaderOffsets {
     fn supp_errors<C>(
         &mut self,
         stext: &mut SupplementalTextOffsets,
-        reader: &TEXTReader,
         conf: &C,
     ) -> ErrorsResult<
         (
@@ -493,24 +629,36 @@ impl CorrectedNonEmptyHeaderOffsets {
         C: AsRef<ReadOffsetConfig>,
     {
         let overlap_limit = conf.as_ref().overlap_correction_limit;
-        let overflow_res = if let Some(ne) = stext.as_nonempty_mut() {
-            ne.truncate_dataset_len((), reader, conf)
+        let overlap_res = self
+            .fix_supp_text_overlaps(stext, overlap_limit)
+            .map_errors(TruncateSuppTEXTOffsetsError::from)
+            .set_err_value(());
+        let overflow_res = self.truncate_supp_text(stext, conf);
+        overflow_res.into_nowarn().zip_commutative(overlap_res)
+    }
+
+    /// Ensure supplemental TEXT does not exceed EOF/$NEXTDATA.
+    fn truncate_supp_text<C>(
+        &self,
+        stext: &mut SupplementalTextOffsets,
+        conf: &C,
+    ) -> Result<Option<OffsetsOverflow<SuppTextOffsetsName>>, TruncateSuppTEXTOffsetsError>
+    where
+        C: AsRef<ReadOffsetConfig>,
+    {
+        if let Some(ne) = stext.as_nonempty_mut() {
+            ne.truncate_dataset_len((), &self.dataset_offsets, conf)
                 .map_err(TruncateSuppTEXTOffsetsError::from)
         } else {
             Ok(None)
-        };
-        let overlap_res = self
-            .validate_supp_text(stext, overlap_limit)
-            .map_errors(TruncateSuppTEXTOffsetsError::from)
-            .set_err_value(());
-        overflow_res.into_nowarn().zip_commutative(overlap_res)
+        }
     }
 
     /// Ensure supp TEXT does not overlap other offsets or HEADER.
     ///
     /// This will either truncate offsets here (the HEADER) or truncate the
     /// supplied offset (from TEXT), limit permitting.
-    pub(crate) fn validate_supp_text(
+    fn fix_supp_text_overlaps(
         &mut self,
         stext: &mut SupplementalTextOffsets,
         limit: OverlapCorrectionLimit,
@@ -533,38 +681,38 @@ impl CorrectedNonEmptyHeaderOffsets {
             })
     }
 
-    /// Truncate offsets (not primary TEXT) that exceed EOF or $NEXTDATA.
-    ///
-    /// Return amount truncated for each offset pair or error if truncation
-    /// amount is beyond limit.
-    pub(crate) fn try_truncate_non_primary_text(
-        &mut self,
-        reader: &TEXTReader,
-        conf: &ReadOffsetConfig,
-    ) -> ErrorsResult<Vec<HeaderOffsetsOverflow>, (), DatasetOverflowError<HeaderOffsetsName>> {
-        let bounds = reader.dataset_offsets();
-        let dataset_nbytes = bounds.offsets.nbytes();
-        let dataset_end = RelativeOffset(dataset_nbytes.0);
-        let limit = conf.dataset_overflow_limit;
-        let mut overlaps = vec![];
-        let mut errors = vec![];
-        for ne in self.as_mut_nonempty_non_ptext_offsets() {
-            if let Some(res) = ne.tail_overlap_offset_and_truncate(dataset_end, limit.0) {
-                let o = OffsetsOverflow::new(
-                    res.offsets,
-                    res.overflow,
-                    dataset_nbytes,
-                    bounds.from_nextdata,
-                );
-                if res.truncated {
-                    overlaps.push(o);
-                } else {
-                    errors.push(DatasetOverflowError(o));
-                }
-            }
-        }
-        LogResult::new_from_err_iter(errors, overlaps, ())
-    }
+    // /// Truncate offsets (not primary TEXT) that exceed EOF or $NEXTDATA.
+    // ///
+    // /// Return amount truncated for each offset pair or error if truncation
+    // /// amount is beyond limit.
+    // pub(crate) fn try_truncate_non_primary_text(
+    //     &mut self,
+    //     reader: &TEXTReader,
+    //     conf: &ReadOffsetConfig,
+    // ) -> ErrorsResult<Vec<HeaderOffsetsOverflow>, (), DatasetOverflowError<HeaderOffsetsName>> {
+    //     let bounds = reader.dataset_offsets();
+    //     let dataset_nbytes = bounds.offsets.nbytes();
+    //     let dataset_end = RelativeOffset(dataset_nbytes.0);
+    //     let limit = conf.dataset_overflow_limit;
+    //     let mut overlaps = vec![];
+    //     let mut errors = vec![];
+    //     for ne in self.as_mut_nonempty_non_ptext_offsets() {
+    //         if let Some(res) = ne.tail_overlap_offset_and_truncate(dataset_end, limit.0) {
+    //             let o = OffsetsOverflow::new(
+    //                 res.offsets,
+    //                 res.overflow,
+    //                 dataset_nbytes,
+    //                 bounds.from_nextdata,
+    //             );
+    //             if res.truncated {
+    //                 overlaps.push(o);
+    //             } else {
+    //                 errors.push(DatasetOverflowError(o));
+    //             }
+    //         }
+    //     }
+    //     LogResult::new_from_err_iter(errors, overlaps, ())
+    // }
 }
 
 impl CorrectedTEXTOffsets {
@@ -575,6 +723,7 @@ impl CorrectedTEXTOffsets {
             self.data.into_any(),
             self.analysis.into_any(),
             self.other,
+            self.dataset_offsets,
         )
     }
 
@@ -620,7 +769,14 @@ impl CorrectedTEXTOffsets {
         // asserts to ensure that the inputs passed offsets that won't overlap
         // anything else but each other. There might be a better way to do this
         // at the type level.
-        let ret = CorrectedOffsets_::new(self.ptext, self.stext, dseg, aseg, self.other);
+        let ret = CorrectedOffsets_::new(
+            self.ptext,
+            self.stext,
+            dseg,
+            aseg,
+            self.other,
+            self.dataset_offsets,
+        );
         let dso = DatasetOffsets::new(dseg, aseg, dorig, aorig, da_overlap);
         Ok((ret, dso))
     }
@@ -763,7 +919,7 @@ impl CorrectedDatasetOffsets {
 
     pub(crate) fn read_intra_dark(
         &self,
-        reader: &mut TEXTReader,
+        reader: &mut DatasetReader,
     ) -> io::Result<Vec<IntraSegmentDarkBytes>> {
         macro_rules! go {
             ($pair:expr, $name:expr) => {
@@ -798,7 +954,7 @@ impl CorrectedDatasetOffsets {
                 .expect("offsets should not overlap")
                 .to_semigroup()
             {
-                let bytes = reader.inner_mut().read_ne_bytes(end0, nbytes)?;
+                let bytes = reader.reader_mut().read_ne_bytes(end0, nbytes)?;
                 let dark_bytes = DarkBytes::from_ne_bytes(bytes);
                 let dark = IntraSegmentDarkBytes {
                     prev: n0,
@@ -814,7 +970,7 @@ impl CorrectedDatasetOffsets {
     }
 }
 
-impl<P, S> CorrectedOffsets_<P, S, HeaderDataOffsets, HeaderAnalysisOffsets> {
+impl<P, S, O> CorrectedOffsets_<P, S, HeaderDataOffsets, HeaderAnalysisOffsets, O> {
     /// Return DATA and ANALYSIS offsets in struct.
     ///
     /// The returned struct encodes DATA and ANALYSIS offsets that should
@@ -856,7 +1012,7 @@ impl<P, S> CorrectedOffsets_<P, S, HeaderDataOffsets, HeaderAnalysisOffsets> {
     }
 }
 
-impl<P, S, D, A> CorrectedOffsets_<P, S, D, A> {
+impl<P, S, D, A, O> CorrectedOffsets_<P, S, D, A, O> {
     pub(crate) fn as_header_final(&self) -> FinalHeaderOffsets
     where
         P: IsOffsetPair,
@@ -876,6 +1032,10 @@ impl<P, S, D, A> CorrectedOffsets_<P, S, D, A> {
 
     pub(crate) fn stext(&self) -> &S {
         &self.stext
+    }
+
+    pub(crate) fn dataset_offsets(&self) -> &O {
+        &self.dataset_offsets
     }
 
     fn contains_offsets<I, So, N>(
@@ -1008,7 +1168,9 @@ impl<P, S, D, A> CorrectedOffsets_<P, S, D, A> {
     }
 }
 
-impl<S> CorrectedOffsets_<PrimaryNonEmptyTextOffsets, S, HeaderDataOffsets, HeaderAnalysisOffsets> {
+impl<S, O>
+    CorrectedOffsets_<PrimaryNonEmptyTextOffsets, S, HeaderDataOffsets, HeaderAnalysisOffsets, O>
+{
     /// Return overlap or error if `offsets` overlaps primary TEXT.
     fn fix_offsets_from_text_overlap_ptext<I, N>(
         &self,
@@ -1052,16 +1214,16 @@ impl<S> CorrectedOffsets_<PrimaryNonEmptyTextOffsets, S, HeaderDataOffsets, Head
     }
 }
 
-impl<P, S> AsRef<HeaderDataOffsets>
-    for CorrectedOffsets_<P, S, HeaderDataOffsets, HeaderAnalysisOffsets>
+impl<P, S, O> AsRef<HeaderDataOffsets>
+    for CorrectedOffsets_<P, S, HeaderDataOffsets, HeaderAnalysisOffsets, O>
 {
     fn as_ref(&self) -> &HeaderDataOffsets {
         &self.data
     }
 }
 
-impl<P, S> AsRef<HeaderAnalysisOffsets>
-    for CorrectedOffsets_<P, S, HeaderDataOffsets, HeaderAnalysisOffsets>
+impl<P, S, O> AsRef<HeaderAnalysisOffsets>
+    for CorrectedOffsets_<P, S, HeaderDataOffsets, HeaderAnalysisOffsets, O>
 {
     fn as_ref(&self) -> &HeaderAnalysisOffsets {
         &self.analysis

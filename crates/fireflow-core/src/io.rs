@@ -19,7 +19,7 @@ use crate::logging::{
 };
 use crate::segment::read::{AnyAnalysisOffsets, IsAbsoluteOffsetPair, IsOffsetPair};
 use crate::types::buf_file::{BufFileReader, BufFileReader_};
-use crate::types::read_state::{DatasetOffset, HeaderReader, TEXTReader};
+use crate::types::read_state::{DatasetOffset, DatasetReader, HeaderReader};
 use crate::types::string_or_bytes::StringOrBytes;
 
 use fireflow_types::config::{
@@ -61,7 +61,7 @@ pub(crate) struct FlatTEXTOutputInner {
     pub(crate) output: FlatTEXTOutput,
     pub(crate) offsets: CorrectedTEXTOffsets,
     pub(crate) read_end: Instant,
-    pub(crate) reader: TEXTReader,
+    pub(crate) reader: DatasetReader,
 }
 
 impl AnyReader {
@@ -91,7 +91,7 @@ impl AnyReader {
         FlatTEXTSummary,
     > {
         self.read_flat_text_inner(dataset_offset, start_time, conf)
-            .map_ok_value(|out| (out.output, out.offsets, out.reader.into_inner()))
+            .map_ok_value(|out| (out.output, out.offsets, out.reader.into_reader()))
             .warnings_to_pure_errors(conf.shared, HeaderOrFlatTextError::from)
             .deanonymize()
     }
@@ -113,13 +113,13 @@ impl AnyReader {
             .map_commutative_warnings(StdTEXTWarning::from)
             .and_then_commutative(|out| {
                 out.output
-                    .into_std_text(out.offsets, out.read_end, &out.reader, conf)
+                    .into_std_text(out.offsets, out.read_end, conf)
                     .map_commutative_warnings(StdTEXTWarning::from)
                     .map_errors(StdTEXTError::from)
                     .group()
                     .map_errors(IOErrorGroup::Pure)
                     .map_ok_value(|(core, std_out, corr_offsets)| {
-                        (core, std_out, corr_offsets, out.reader.into_inner())
+                        (core, std_out, corr_offsets, out.reader.into_reader())
                     })
             })
             .warnings_to_pure_errors(conf.shared, StdTEXTError::from)
@@ -170,7 +170,7 @@ impl AnyReader {
                     .map_error(IOErrorGroup::Pure)
                     .map_ok_value(|x| (x, out.reader, out.output, out.offsets, out.read_end))
             })
-            .and_then_commutative(|(lconf, mut treader, flat, offsets, read_end)| {
+            .and_then_commutative(|(lconf, mut reader, flat, offsets, read_end)| {
                 let mut kws = flat.keywords;
                 let repair_res = kws
                     .repair(&lconf.repair)
@@ -197,7 +197,7 @@ impl AnyReader {
                     .into_log()
                     .and_then_commutative(|(new_version, scores)| {
                         FlatDatasetFromKwsOutput::read(
-                            &mut treader,
+                            &mut reader,
                             new_version,
                             &ltx,
                             offsets,
@@ -225,7 +225,7 @@ impl AnyReader {
                             scores,
                             repair_diag,
                         );
-                        (ret, treader.into_inner())
+                        (ret, reader.into_reader())
                     })
             })
             .warnings_to_pure_errors(conf.shared, ReadFlatDatasetError::from)
@@ -258,7 +258,7 @@ impl AnyReader {
                     )
                     .map_commutative_warnings(StdDatasetWarning::from)
                     .map_pure_errors(StdDatasetError::from)
-                    .map_ok_value(|x| (x, out.reader.into_inner()))
+                    .map_ok_value(|x| (x, out.reader.into_reader()))
             })
             .warnings_to_pure_errors(conf.shared, StdDatasetError::from)
             .deanonymize()

@@ -188,7 +188,7 @@ impl ParsedHeaderOutput {
         let oconf: &ReadOffsetConfig = conf.as_ref();
         let limit = oconf.overlap_correction_limit;
 
-        let begin = reader.dataset_abs_begin();
+        let begin = reader.dataset_begin();
         let req = io_to_log!(ReqHeader::read(reader, begin, conf));
 
         let (text, text_orig) = req.text;
@@ -217,7 +217,7 @@ impl ParsedHeaderOutput {
                 let (os_final, os_orig, dark_other) = other.finalize();
                 let original =
                     OriginalHeaderOffsets::new(text_orig, data_orig, analysis_orig, os_orig);
-                let d = reader.dataset_abs_begin();
+                let d = reader.dataset_begin();
                 CorrectedHeaderOffsets::try_new_with_limit(primary, os_final, limit)
                     .map_errors(HeaderError::from)
                     .nowarn_into_warn()
@@ -259,7 +259,7 @@ impl ReqHeader {
 
         #[allow(clippy::as_conversions, reason = "const not stable yet")]
         let buf = reader
-            .inner_mut()
+            .reader_mut()
             .read_exact_checked::<{ HEADER_LEN as usize }>(pos)
             .map_err(|e| e.fmap_once(|remaining| HeaderNoBytesError(remaining).into()))?;
 

@@ -18,7 +18,8 @@ use crate::data::{DataSchemaDiagnostics, EventOverRangeError};
 use crate::fixed_vec::OneOrTwo;
 use crate::header::final_offsets::{
     CorrectedDatasetOffsets, CorrectedHeaderOffsets, CorrectedNonEmptyHeaderOffsets,
-    CorrectedTEXTOffsets, PrimaryTEXTOverflowError, TruncateSuppTEXTOffsetsError,
+    CorrectedTEXTOffsets, NonEmptyTEXTError, PrimaryTEXTOverflowError,
+    TruncateSuppTEXTOffsetsError,
 };
 use crate::header::{
     GuessVersionError, HeaderError, HeaderMetadata, KeywordVersionScores,
@@ -1149,8 +1150,7 @@ pub enum ParseFlatTEXTWarning {
 #[derive(From, Display, Error, Debug, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum ParseFlatTEXTError {
-    Empty(EmptyTEXTError),
-    PrimaryTEXTOverflow(PrimaryTEXTOverflowError),
+    NonEmpty(NonEmptyTEXTError),
     Delim(DelimCharError),
     Primary(ParseKeywordsIssue),
     Supplemental(ParseSupplementalTEXTError),
@@ -1383,13 +1383,6 @@ pub struct NonUtf8ValueError {
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 pub struct DelimCharError(u8);
-
-/// Error when primary TEXT segment is empty
-#[derive(Debug, Error, PartialEq, Clone)]
-#[error("Primary TEXT segment is empty")]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
-#[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
-pub struct EmptyTEXTError;
 
 /// Error when delimiter of supplemental TEXT does not match primary TEXT
 #[derive(Debug, Clone, Error, New, PartialEq)]
@@ -1693,19 +1686,15 @@ impl FlatTEXTOutput {
         C: AsRef<ReadFlatTEXTInnerConfig> + AsRef<ReadOffsetConfig>,
     {
         let hconf: &ReadFlatTEXTInnerConfig = conf.as_ref();
-        // Clip the primary TEXT offsets if they exceed EOF.
-        let ptext_overflow = match final_offsets.try_truncate_primary_text(&reader, conf.as_ref()) {
-            Ok(overflow) => overflow,
-            Err(e) => {
-                let pure = IOErrorGroup::new_pure_one(ParseFlatTEXTError::from(e));
-                return LogResult::new_err(pure);
-            }
-        };
+        let dataset_offsets = reader.naive_dataset_offsets();
 
-        let Some(ne_final) = final_offsets.into_nonempty() else {
-            let e = IOErrorGroup::new_pure_one(EmptyTEXTError.into());
-            return LogResult::new_err(e);
-        };
+        // Clip the primary TEXT offsets if they exceed EOF and verify it is not
+        // empty.
+        let (ptext_overflow, ne_final) =
+            match final_offsets.into_nonempty(dataset_offsets, conf.as_ref()) {
+                Ok(x) => x,
+                Err(e) => return LogResult::new_err(IOErrorGroup::new_pure_one(e.into())),
+            };
 
         let ptext_offsets = ne_final.ptext();
         let ptext_bytes = io_to_log!(ne_final.ptext().read_contents(reader.inner_mut()));

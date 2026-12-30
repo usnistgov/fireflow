@@ -199,10 +199,7 @@ impl HeaderReader {
 
     // this should only be called if $NEXTDATA is 0 or missing (if allowed)
     pub(crate) fn into_text_reader_no_nextdata(self) -> TEXTReader {
-        let file_len = self.inner.file_len();
-        let dataset_begin = self.state.inner;
-        let offsets = DatasetOffsetPair::try_new_with_file_len(dataset_begin, file_len)
-            .expect("dataset begin offset should be less than file length");
+        let offsets = self.naive_dataset_offsets();
         let state = ReadDatasetState {
             inner: DatasetOffsetsFromNextdata::new(offsets, false),
             start_time: self.state.start_time,
@@ -213,11 +210,17 @@ impl HeaderReader {
         }
     }
 
-    pub(crate) fn dataset_len(&self) -> DatasetLen {
-        let f = self.inner.file_len();
-        let d = self.state.inner;
-        f.checked_bytes_from(d)
-            .unwrap_or_else(|| panic!("dataset offset ({d}) exceeds file length ({f})"))
+    /// Return offset pair for dataset based on start pos and file length.
+    ///
+    /// This does not take $NEXTDATA into account.
+    // TODO we may want to distinguish "dataset offsets" that are based on file
+    // length vs based on nextdata and/or file length.
+    pub(crate) fn naive_dataset_offsets(&self) -> DatasetOffsetPair {
+        let file_len = self.inner.file_len();
+        let dataset_begin = self.state.inner;
+        DatasetOffsetPair::try_new_with_file_len(dataset_begin, file_len).unwrap_or_else(|| {
+            panic!("dataset offset ({dataset_begin}) exceeds file length ({file_len})")
+        })
     }
 
     fn maybe_with_dataset_length(

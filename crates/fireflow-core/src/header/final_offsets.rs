@@ -19,7 +19,7 @@ use crate::segment::read::{
     PrimaryTextOffsets, SuppTextOffsetsName, SuppToHeaderOffsetsOverlap, SupplementalTextOffsets,
     TEXTOffsets, TextOffsetsName, TextToHeaderOffsetsOverlap, TextToHeaderOrSuppOffsetsOverlap,
 };
-use crate::types::byte_offsets::SegmentOffsetPair;
+use crate::types::byte_offsets::{DatasetOffsetPair, SegmentOffsetPair};
 use crate::types::read_state::{DatasetOffset, HeaderReader, TEXTReader};
 
 use fireflow_types::config::{OverlapCorrectionLimit, ReadOffsetConfig};
@@ -105,6 +105,44 @@ impl OtherOffsetsAndWidth {
 #[cfg(feature = "python")]
 pub type PyFinalOtherOffsets = Option<(NEVec<IndexedOtherOffsets>, OtherWidth)>;
 
+/// Error when reading non-empty primary TEXT.
+#[derive(From, Display, Debug, Error, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
+pub enum NonEmptyTEXTError {
+    Empty(EmptyTEXTError),
+    Overflow(PrimaryTEXTOverflowError),
+}
+
+/// Error when segment offsets exceed $NEXTDATA.
+///
+/// This is special and different from [`OffsetsOverflow`] since primary TEXT
+/// can only be validated against EOF and not both EOF and $NEXTDATA; the latter
+/// doesn't exist until primary TEXT is read.
+#[derive(Debug, Error, New, PartialEq, Clone)]
+#[error(
+    "primary TEXT offsets (begin = {begin}, length = {nbytes}) exceed \
+     file length {file_len} by {overflow} bytes given dataset offset of \
+     {dataset_offset}",
+    begin = self.pair.begin(),
+    nbytes = self.pair.nbytes(),
+    dataset_offset = self.dataset_offsets.begin(),
+    file_len = self.dataset_offsets.end(),
+)]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
+pub struct PrimaryTEXTOverflowError {
+    pair: SegmentOffsetPair,
+    dataset_offsets: DatasetOffsetPair,
+    overflow: NonZeroNBytes,
+}
+
+/// Error when primary TEXT segment is empty
+#[derive(Debug, Error, PartialEq, Clone)]
+#[error("Primary TEXT segment is empty")]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
+pub struct EmptyTEXTError;
+
 /// Error when making new final header offsets.
 #[derive(From, Display, Debug, Error, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
@@ -129,12 +167,28 @@ pub(crate) struct CorrectedOffsets_<P, S, D, A> {
     other: Option<OtherOffsetsAndWidth>,
 }
 
+/// Offsets after reading HEADER.
+///
+/// Includes the three required offsetst (primary TEXT, ANALYSIS, DATA) and
+/// any OTHER segments.
+///
+/// All offsets are validated as such:
+/// 1. No offsets overlap.
+/// 2. No offsets start in the HEADER.
+///
+/// For (2), the "HEADER" ends after the last byte of the last OTHER offset (if
+/// any exist) or at byte 58 if there are no OTHER offsets.
+///
+/// Empty offsets are ignored; however, corrections may be applied that turn a
+/// "0,0" in the FCS file to something non-empty.
 pub(crate) type CorrectedHeaderOffsets =
     CorrectedOffsets_<PrimaryTextOffsets, (), HeaderDataOffsets, HeaderAnalysisOffsets>;
 
+/// Like [`CorrectedHeaderOffsets`] except primary TEXT is non-empty.
 pub(crate) type CorrectedNonEmptyHeaderOffsets =
     CorrectedOffsets_<PrimaryNonEmptyTextOffsets, (), HeaderDataOffsets, HeaderAnalysisOffsets>;
 
+/// Offsets after reading both TEXT segments.
 pub(crate) type CorrectedTEXTOffsets = CorrectedOffsets_<
     PrimaryNonEmptyTextOffsets,
     SupplementalTextOffsets,
@@ -150,42 +204,43 @@ pub(crate) type CorrectedDatasetOffsets = CorrectedOffsets_<
 >;
 
 impl CorrectedHeaderOffsets {
-    pub(crate) fn into_nonempty(self) -> Option<CorrectedNonEmptyHeaderOffsets> {
-        self.ptext
-            .as_nonempty()
-            .map(|ptext| CorrectedOffsets_::new(ptext, (), self.data, self.analysis, self.other))
-    }
-
-    /// Truncate primary TEXT offsets that exceed EOF.
+    /// Check that primary TEXT is valid and non-empty.
     ///
-    /// Return the amount that was truncated (possibly none) on success, or
-    /// return error if truncation would exceed limit set by user.
-    pub(crate) fn try_truncate_primary_text(
-        &mut self,
-        reader: &HeaderReader,
+    /// This actually does two things:
+    /// 1. Check that primary TEXT is non-empty (otherwise throw error)
+    /// 2. Try to truncate primary TEXT if it exceeds EOF
+    pub(crate) fn into_nonempty(
+        mut self,
+        dataset_offsets: DatasetOffsetPair,
         conf: &ReadOffsetConfig,
-    ) -> Result<NBytes, PrimaryTEXTOverflowError> {
-        let dataset_nbytes = reader.dataset_len();
+    ) -> Result<(NBytes, CorrectedNonEmptyHeaderOffsets), NonEmptyTEXTError> {
+        // First, try to truncate TEXT if it is non-empty. Return number of
+        // bytes truncated if successful. If segment is empty this will short
+        // circuit and fail the second test below.
+        let dataset_nbytes = dataset_offsets.nbytes();
         let dataset_end = RelativeOffset(dataset_nbytes.0);
         let limit = conf.dataset_overflow_limit.0;
-        if let Some(ne) = self.ptext.as_nonempty_mut() {
-            if let Some(res) = ne.tail_overlap_offset_and_truncate(dataset_end, limit, ()) {
-                if res.truncated {
-                    Ok(res.overflow.to_monoid())
-                } else {
-                    let e = PrimaryTEXTOverflowError::new(
-                        res.offsets.pair,
-                        reader.dataset_abs_begin(),
-                        reader.inner().file_len(),
-                        res.overflow,
-                    );
-                    Err(e)
-                }
+        let nbytes = if let Some(ne) = self.ptext.as_nonempty_mut()
+            && let Some(res) = ne.tail_overlap_offset_and_truncate(dataset_end, limit, ())
+        {
+            if res.truncated {
+                res.overflow.to_monoid()
             } else {
-                Ok(NBytes(0))
+                let e =
+                    PrimaryTEXTOverflowError::new(res.offsets.pair, dataset_offsets, res.overflow);
+                return Err(e.into());
             }
         } else {
-            Ok(NBytes(0))
+            NBytes(0)
+        };
+
+        // Second, verify that TEXT is non-empty. It is cleaner to put this test
+        // second because the truncation may result in a non-empty segment.
+        if let Some(ne) = self.ptext.as_nonempty() {
+            let new = CorrectedOffsets_::new(ne, (), self.data, self.analysis, self.other);
+            Ok((nbytes, new))
+        } else {
+            Err(EmptyTEXTError.into())
         }
     }
 
@@ -1625,28 +1680,6 @@ impl AnyNonPrimaryTextHeaderOffsetsMut<'_> {
             Self::Other(s, i) => s.tail_overlap_offset_and_truncate(other, limit, i),
         }
     }
-}
-
-/// Error when segment offsets exceed $NEXTDATA.
-///
-/// This is special and different from [`OffsetsOverflow`] since primary TEXT
-/// can only be validated against EOF and not both EOF and $NEXTDATA; the latter
-/// doesn't exist until primary TEXT is read.
-#[derive(Debug, Error, New, PartialEq, Clone)]
-#[error(
-    "primary TEXT offsets (begin = {begin}, length = {nbytes}) exceed \
-     file length {file_len} by {overflow} bytes given dataset offset of \
-     {dataset_offset}",
-    begin = self.pair.begin(),
-    nbytes = self.pair.nbytes(),
-)]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
-#[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
-pub struct PrimaryTEXTOverflowError {
-    pair: SegmentOffsetPair,
-    dataset_offset: DatasetOffset,
-    file_len: FileNBytes,
-    overflow: NonZeroNBytes,
 }
 
 /// Error when validating offsets in HEADER

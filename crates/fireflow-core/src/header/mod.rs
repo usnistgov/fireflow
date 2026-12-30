@@ -31,7 +31,7 @@ use crate::text::keywords::{
 use crate::types::ascii_uint::{HeaderString, Uint8DigitOverflowError, UintZeroPad20};
 use crate::types::read_state::{CRC_LEN, DatasetOffset, HeaderReader, WriteFCSDigest};
 
-use final_offsets::InnerFinalHeaderOffsets;
+use final_offsets::CorrectedHeaderOffsets;
 use fireflow_types::config::{
     AppendableFlag, ConfigFlag as _, EnumStrIter as _, ReadHeaderInnerConfig, ReadOffsetConfig,
     SelectVersionStrategy, VersionOverride,
@@ -169,7 +169,7 @@ pub struct HeaderMetadata {
 /// Result of parsing HEADER.
 #[derive(New)]
 pub struct ParsedHeaderOutput {
-    pub(crate) offsets: InnerFinalHeaderOffsets,
+    pub(crate) offsets: CorrectedHeaderOffsets,
     pub(crate) metadata: HeaderMetadata,
     pub(crate) read_end: Instant,
 }
@@ -218,7 +218,7 @@ impl ParsedHeaderOutput {
                 let original =
                     OriginalHeaderOffsets::new(text_orig, data_orig, analysis_orig, os_orig);
                 let d = reader.dataset_abs_begin();
-                InnerFinalHeaderOffsets::try_new_with_limit(primary, os_final, limit)
+                CorrectedHeaderOffsets::try_new_with_limit(primary, os_final, limit)
                     .map_errors(HeaderError::from)
                     .nowarn_into_warn()
                     .group()

@@ -21,7 +21,7 @@ use crate::data::{
     RangeAndSeries, ReadCheckedDataframeError, ReadCheckedDataframeWarning,
     VersionedDataFrame as _, VersionedDataSchema, WithPrimitiveDataFrame,
 };
-use crate::header::final_offsets::InnerFinalHeaderOffsets1;
+use crate::header::final_offsets::{CorrectedDatasetOffsets, CorrectedTEXTOffsets};
 use crate::header::{
     GuessVersionError, HeaderKeywordsToWrite, KeywordVersionScores, OriginalDatasetHeaderOffsets,
     WriteTEXTHeaderError, autodetect_version,
@@ -628,8 +628,9 @@ pub struct InnerRootMeta3_2 {
 /// This is used later to parse DATA and ANALYSIS.
 #[derive(New)]
 pub struct TEXTOffsets<T> {
-    pub(crate) offsets: DatasetOffsets,
+    pub(crate) dataset_offsets: DatasetOffsets,
     pub(crate) tot: T,
+    pub(crate) corrected_offsets: CorrectedDatasetOffsets,
 }
 
 impl<T> TEXTOffsets<T> {
@@ -637,7 +638,11 @@ impl<T> TEXTOffsets<T> {
     where
         T: MightHave<Tot>,
     {
-        TEXTOffsets::new(self.offsets, self.tot.to_opt())
+        TEXTOffsets::new(
+            self.dataset_offsets,
+            self.tot.to_opt(),
+            self.corrected_offsets,
+        )
     }
 }
 
@@ -805,7 +810,7 @@ pub(crate) type VersionedCoreDataset<V> =
     VersionedCore<Analysis, <V as VersionMeasSet>::DataFrame, Others, V>;
 
 /// Reader for OTHER segments
-#[derive(New)]
+#[derive(New, Default)]
 pub struct OthersReader {
     pub offsets: Vec<IndexedOtherOffsets>,
 }
@@ -824,6 +829,9 @@ pub struct NewStdDatasetFromKwsOutput {
 #[derive(Clone, New, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct StdDatasetFromKwsOutput {
+    /// Final offsets from HEADER after corrections have been applied.
+    pub header_offsets: FinalHeaderOffsets,
+
     /// DATA+ANALYSIS
     pub dataset_offsets: DatasetOffsets,
 
@@ -2166,6 +2174,7 @@ pub(crate) struct LookupFlatDatasetOutput {
     pub(crate) analysis: Analysis,
     pub(crate) others: Others,
     pub(crate) ds_offsets: DatasetOffsets,
+    pub(crate) corr_offsets: CorrectedDatasetOffsets,
     pub(crate) event_diag: EventsDiagnostics,
     pub(crate) schema_diag: DataSchemaDiagnostics,
     pub(crate) timings: LookupFlatDatasetTimings,
@@ -2180,10 +2189,10 @@ pub(crate) struct LookupFlatDatasetTimings {
 }
 
 pub(crate) trait PrivVersionSet: VersionSet {
-    fn h_lookup_and_read<C>(
+    fn lookup_and_read<C>(
         reader: &mut TEXTReader,
         tx: &StdLookupTx,
-        final_offsets: &mut InnerFinalHeaderOffsets1,
+        final_offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
         start_time: Instant,
         conf: &C,
@@ -2219,9 +2228,9 @@ pub(crate) trait PrivVersionSet: VersionSet {
             .group()
             .map_error(IOErrorGroup::Pure)
             .and_then_commutative(|(mut layout_out, mut offsets)| {
-                let osr = final_offsets.others_reader();
-                let anal_offsets = offsets.offsets.final_analysis;
-                let fd = &mut offsets.offsets.final_data;
+                let osr = offsets.corrected_offsets.others_reader();
+                let anal_offsets = offsets.dataset_offsets.final_analysis;
+                let fd = &mut offsets.dataset_offsets.final_data;
                 let t0 = layout_out.end_time;
                 layout_out
                     .data_schema
@@ -2244,7 +2253,8 @@ pub(crate) trait PrivVersionSet: VersionSet {
                             df_out.inner.into(),
                             analysis,
                             others,
-                            offsets.offsets,
+                            offsets.dataset_offsets,
+                            offsets.corrected_offsets,
                             df_out.diagnostics,
                             layout_out.diagnostics,
                             timings,
@@ -2510,7 +2520,7 @@ pub trait LookupTEXTOffsets: Sized {
 
     fn lookup<C>(
         kws: &mut StdLookupTx,
-        offsets: &mut InnerFinalHeaderOffsets1,
+        offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
         reader: &TEXTReader,
         conf: &C,
@@ -2520,7 +2530,7 @@ pub trait LookupTEXTOffsets: Sized {
 
     fn lookup_ro<C>(
         kws: &StdLookupTx,
-        offsets: &mut InnerFinalHeaderOffsets1,
+        offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
         reader: &TEXTReader,
         conf: &C,
@@ -2534,7 +2544,7 @@ impl LookupTEXTOffsets for TEXTOffsets2_0 {
 
     fn lookup<C>(
         kws: &mut StdLookupTx,
-        offsets: &mut InnerFinalHeaderOffsets1,
+        offsets: CorrectedTEXTOffsets,
         _: &OriginalDatasetHeaderOffsets,
         _: &TEXTReader,
         conf: &C,
@@ -2544,7 +2554,7 @@ impl LookupTEXTOffsets for TEXTOffsets2_0 {
     {
         let (tot, te) = Tot::remove_or_drop_root_opt(kws, conf.as_ref());
         let s = offsets.as_dataset_offsets_2_0();
-        let ret = TEXTOffsets::new(s, tot);
+        let ret = TEXTOffsets::new(s, tot, offsets.into_dataset());
         let rconf: &ReadDataKeywordsConfig = conf.as_ref();
         let flag = rconf.process_optional_failure;
         LogResult::new_ok(ret).extend_warnings_or_errors3(
@@ -2558,7 +2568,7 @@ impl LookupTEXTOffsets for TEXTOffsets2_0 {
 
     fn lookup_ro<C>(
         kws: &StdLookupTx,
-        offsets: &mut InnerFinalHeaderOffsets1,
+        offsets: CorrectedTEXTOffsets,
         _: &OriginalDatasetHeaderOffsets,
         _: &TEXTReader,
         _: &C,
@@ -2571,7 +2581,7 @@ impl LookupTEXTOffsets for TEXTOffsets2_0 {
             .into_succ()
             .fmap_once(|tot| {
                 let s = offsets.as_dataset_offsets_2_0();
-                TEXTOffsets::new(s, tot)
+                TEXTOffsets::new(s, tot, offsets.into_dataset())
             });
         LogResult::Succ(succ)
     }
@@ -2595,7 +2605,7 @@ macro_rules! lookup_offsets_3_0 {
         let data_corr = dconf.text_data_correction;
         let data_res = DataSegmentId::$lookup(
             $std,
-            $offsets,
+            &mut $offsets,
             $original.data,
             data_ignore,
             data_corr,
@@ -2608,7 +2618,7 @@ macro_rules! lookup_offsets_3_0 {
         let anal_corr = dconf.text_analysis_correction;
         let anal_res = AnalysisSegmentId::$lookup(
             $std,
-            $offsets,
+            &mut $offsets,
             $original.analysis,
             anal_ignore,
             anal_corr,
@@ -2622,8 +2632,9 @@ macro_rules! lookup_offsets_3_0 {
             .and_then_commutative(|(tot, d, a)| {
                 let oconf: &ReadOffsetConfig = $conf.as_ref();
                 let limit = oconf.overlap_correction_limit;
-                DatasetOffsets::try_new(d, a, limit)
-                    .map(|dos| TEXTOffsets::new(dos, Identity(tot)))
+                $offsets
+                    .add_data_analysis(d, a, limit)
+                    .map(|(offsets, dos)| TEXTOffsets::new(dos, Identity(tot), offsets))
                     .map_err(LookupTEXTOffsetsError::from)
                     .into_log()
             })
@@ -2635,7 +2646,7 @@ impl LookupTEXTOffsets for TEXTOffsets3_0 {
 
     fn lookup<C>(
         kws: &mut StdLookupTx,
-        offsets: &mut InnerFinalHeaderOffsets1,
+        mut offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
         reader: &TEXTReader,
         conf: &C,
@@ -2656,7 +2667,7 @@ impl LookupTEXTOffsets for TEXTOffsets3_0 {
 
     fn lookup_ro<C>(
         kws: &StdLookupTx,
-        offsets: &mut InnerFinalHeaderOffsets1,
+        mut offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
         reader: &TEXTReader,
         conf: &C,
@@ -2695,7 +2706,7 @@ macro_rules! lookup_offsets_3_2 {
         let data_ignore = dconf.ignore_text_data_offsets;
         let data_res = DataSegmentId::$lookup_req(
             $std,
-            $offsets,
+            &mut $offsets,
             $original.data,
             data_ignore,
             data_corr,
@@ -2708,7 +2719,7 @@ macro_rules! lookup_offsets_3_2 {
         let anal_ignore = dconf.ignore_text_analysis_offsets;
         let anal_res = AnalysisSegmentId::$lookup_opt(
             $std,
-            $offsets,
+            &mut $offsets,
             $original.analysis,
             anal_ignore,
             anal_corr,
@@ -2722,8 +2733,9 @@ macro_rules! lookup_offsets_3_2 {
             .and_then_commutative(|(tot, d, a)| {
                 let oconf: &ReadOffsetConfig = $conf.as_ref();
                 let limit = oconf.overlap_correction_limit;
-                DatasetOffsets::try_new(d, a, limit)
-                    .map(|dos| TEXTOffsets::new(dos, Identity(tot)))
+                $offsets
+                    .add_data_analysis(d, a, limit)
+                    .map(|(offsets, dos)| TEXTOffsets::new(dos, Identity(tot), offsets))
                     .map_err(LookupTEXTOffsetsError::from)
                     .into_log()
             })
@@ -2735,7 +2747,7 @@ impl LookupTEXTOffsets for TEXTOffsets3_2 {
 
     fn lookup<C>(
         kws: &mut StdLookupTx,
-        offsets: &mut InnerFinalHeaderOffsets1,
+        mut offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
         reader: &TEXTReader,
         conf: &C,
@@ -2757,7 +2769,7 @@ impl LookupTEXTOffsets for TEXTOffsets3_2 {
 
     fn lookup_ro<C>(
         kws: &StdLookupTx,
-        offsets: &mut InnerFinalHeaderOffsets1,
+        mut offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
         reader: &TEXTReader,
         conf: &C,
@@ -6062,7 +6074,7 @@ impl<V: VersionSet> VersionedCoreTEXT<V> {
         pstd: &mut PseudoStdKeywords,
         pnonstd: PseudoNonStdKeywords,
         nonstd: NonStdKeywords,
-        final_offsets: &mut InnerFinalHeaderOffsets1,
+        final_offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
         start_time: Instant,
         reader: &TEXTReader,
@@ -6571,7 +6583,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         pstd: &mut PseudoStdKeywords,
         pnonstd: PseudoNonStdKeywords,
         nonstd: NonStdKeywords,
-        final_offsets: &mut InnerFinalHeaderOffsets1,
+        corr_offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
         scan_next_dataset: bool,
         start_time: Instant,
@@ -6593,9 +6605,9 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
             + AsRef<ReadDataKeywordsConfig>
             + AsRef<ReadDatasetConfig>,
     {
-        let fo = final_offsets;
+        let co = corr_offsets;
         VersionedCoreTEXT::<V>::new_from_transaction_with_offsets(
-            tx, pstd, pnonstd, nonstd, fo, original, start_time, reader, conf,
+            tx, pstd, pnonstd, nonstd, co, original, start_time, reader, conf,
         )
         .map_commutative_warnings(StdDatasetFromTxWarning::from)
         .map_errors(StdDatasetFromTxError::from)
@@ -6603,10 +6615,10 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         .map_error(IOErrorGroup::Pure)
         .and_then_commutative(|(core_out, mut offsets)| {
             let core = core_out.this;
-            let osr = final_offsets.others_reader();
-            let anal_offsets = offsets.offsets.final_analysis;
+            let osr = offsets.corrected_offsets.others_reader();
+            let anal_offsets = offsets.dataset_offsets.final_analysis;
             let version = core.fcs_version();
-            let final_data = &mut offsets.offsets.final_data;
+            let final_data = &mut offsets.dataset_offsets.final_data;
             let analysis = io_to_log!(reader.inner_mut().read_analysis(anal_offsets));
             let other = io_to_log!(reader.inner_mut().read_others(&osr));
             let read_other_anal_end = Instant::now();
@@ -6624,32 +6636,26 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
                 .map_pure_errors(StdDatasetFromTxError::from)
                 .and_then_commutative(|df_out| {
                     let ed = df_out.diagnostics;
-                    let d = &offsets.offsets;
+                    let co = offsets.corrected_offsets;
                     let v = version;
                     let s = scan_next_dataset;
                     let pns = core.pseudo_nonstandard_keywords;
                     let ns = core.nonstandard_keywords;
                     let new = Self::new(core.rootmeta, df_out.inner, pns, ns, analysis, other);
-                    // let final_offsets = AllFinalOffsets {
-                    //     ptext: *final_offsets.ptext(),
-                    //     stext: *final_offsets.stext(),
-                    //     data: d.final_data,
-                    //     analysis: d.final_analysis,
-                    //     other: final_offsets.header.final_offsets.other_ref().to_vec(),
-                    // };
                     let ts = LookupFlatDatasetTimings::new(
                         df_out.read_data_time,
                         df_out.check_ranges_time,
                         read_other_anal_time,
                         df_out.read_end,
                     );
-                    DatasetDiagnostics::from_parts(reader, v, ed, &final_offsets, s, &ts, conf)
+                    DatasetDiagnostics::from_parts(reader, v, ed, &co, s, &ts, conf)
                         .map_commutative_warnings(StdDatasetFromTxWarning::from)
                         .map_pure_errors(StdDatasetFromTxError::from)
                         .repack_warnings()
                         .map_ok_value(|ds_diag| {
                             let diag = StdDatasetFromKwsOutput::new(
-                                offsets.offsets,
+                                co.as_header_final(),
+                                offsets.dataset_offsets,
                                 core_out.std_diag,
                                 ds_diag,
                             );
@@ -7176,7 +7182,7 @@ impl AnyCoreTEXT {
     pub(crate) fn from_keywords<C>(
         version: Version,
         mut kws: ValidKeywords,
-        final_offsets: &mut InnerFinalHeaderOffsets1,
+        corr_offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
         read_text_end: Instant,
         reader: &TEXTReader,
@@ -7209,7 +7215,7 @@ impl AnyCoreTEXT {
                     &mut kws.pstd,
                     kws.pnonstd,
                     kws.nonstd,
-                    final_offsets,
+                    corr_offsets,
                     original,
                     read_text_end,
                     reader,
@@ -7295,7 +7301,7 @@ impl AnyCoreDataset {
     pub(crate) fn new_from_keywords<C>(
         reader: &mut TEXTReader,
         version: Version,
-        final_offsets: &mut InnerFinalHeaderOffsets1,
+        corr_offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
         mut kws: ValidKeywords,
         scan_next_dataset: bool,
@@ -7338,7 +7344,7 @@ impl AnyCoreDataset {
                     &mut kws.pstd,
                     kws.pnonstd,
                     kws.nonstd,
-                    final_offsets,
+                    corr_offsets,
                     original,
                     scan_next_dataset,
                     start_time,
@@ -7527,44 +7533,44 @@ impl PlateData {
     }
 }
 
-impl DatasetOffsets {
-    fn try_new(
-        mut data: HeaderOrTextOffsets<DataSegmentId>,
-        mut analysis: HeaderOrTextOffsets<AnalysisSegmentId>,
-        limit: OverlapCorrectionLimit,
-    ) -> Result<Self, OffsetPairsOverlapError<TextOffsetsName, TextOffsetsName>> {
-        // Check for overlaps if we have two non-empty segments that are both
-        // from TEXT. We can assume that if they are both from HEADER that
-        // this has already been checked.
-        let da_overlap = if let (
-            HeaderOrTextOffsets::Text { seg: dt, .. },
-            HeaderOrTextOffsets::Text { seg: at, .. },
-        ) = (&mut data, &mut analysis)
-            && let (Some(d_ne), Some(a_ne)) = (dt.as_nonempty_mut(), at.as_nonempty_mut())
-        {
-            let res = if d_ne.begin() < a_ne.begin() {
-                d_ne.tail_overlap_pair_and_truncate(&a_ne, limit.0, ())
-            } else {
-                a_ne.tail_overlap_pair_and_truncate(&d_ne, limit.0, ())
-            };
-            if let Some(r) = res {
-                if r.truncated {
-                    // TODO add more detail
-                    Some(r.overlap.overlap)
-                } else {
-                    return Err(OffsetPairsOverlapError(r.overlap));
-                }
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        let (dseg, dorig) = data.into_any();
-        let (aseg, aorig) = analysis.into_any();
-        Ok(Self::new(dseg, aseg, dorig, aorig, da_overlap))
-    }
-}
+// impl DatasetOffsets {
+//     fn try_new(
+//         mut data: HeaderOrTextOffsets<DataSegmentId>,
+//         mut analysis: HeaderOrTextOffsets<AnalysisSegmentId>,
+//         limit: OverlapCorrectionLimit,
+//     ) -> Result<Self, OffsetPairsOverlapError<TextOffsetsName, TextOffsetsName>> {
+//         // Check for overlaps if we have two non-empty segments that are both
+//         // from TEXT. We can assume that if they are both from HEADER that
+//         // this has already been checked.
+//         let da_overlap = if let (
+//             HeaderOrTextOffsets::Text { seg: dt, .. },
+//             HeaderOrTextOffsets::Text { seg: at, .. },
+//         ) = (&mut data, &mut analysis)
+//             && let (Some(d_ne), Some(a_ne)) = (dt.as_nonempty_mut(), at.as_nonempty_mut())
+//         {
+//             let res = if d_ne.begin() < a_ne.begin() {
+//                 d_ne.tail_overlap_pair_and_truncate(&a_ne, limit.0, ())
+//             } else {
+//                 a_ne.tail_overlap_pair_and_truncate(&d_ne, limit.0, ())
+//             };
+//             if let Some(r) = res {
+//                 if r.truncated {
+//                     // TODO add more detail
+//                     Some(r.overlap.overlap)
+//                 } else {
+//                     return Err(OffsetPairsOverlapError(r.overlap));
+//                 }
+//             } else {
+//                 None
+//             }
+//         } else {
+//             None
+//         };
+//         let (dseg, dorig) = data.into_any();
+//         let (aseg, aorig) = analysis.into_any();
+//         Ok(Self::new(dseg, aseg, dorig, aorig, da_overlap))
+//     }
+// }
 
 impl TEXTOffsetsOrigin {
     #[cfg(feature = "python")]
@@ -7692,79 +7698,12 @@ impl DarkBytes {
     }
 }
 
-impl AllFinalOffsets {
-    fn max_offset(&self) -> AbsoluteOffset {
-        let text_end = self.ptext.abs_end();
-        let supp_end = self.stext.as_nonempty().map(|o| o.abs_end());
-        let analysis_end = self.analysis.as_nonempty().map(|o| o.abs_end());
-        let data_end = self.data.as_nonempty().map(|o| o.abs_end());
-        let other_max = self
-            .other
-            .iter()
-            .filter_map(|o| o.offsets.as_nonempty())
-            .map(|o| o.abs_end())
-            .chain([supp_end, analysis_end, data_end].into_iter().flatten())
-            .max();
-        other_max.map_or(text_end, |o| o.max(text_end))
-    }
-
-    fn read_intra_dark(&self, reader: &mut TEXTReader) -> io::Result<Vec<IntraSegmentDarkBytes>> {
-        macro_rules! go {
-            ($pair:expr, $name:expr) => {
-                $pair
-                    .as_nonempty()
-                    .map(|ne| (ne.abs_begin(), ne.abs_end(), $name))
-            };
-        }
-        let ptext = (
-            self.ptext.abs_begin(),
-            self.ptext.abs_end(),
-            FlankingSegmentName::PrimaryText,
-        );
-        let other = self
-            .other
-            .iter()
-            .filter_map(|o| go!(o.offsets, FlankingSegmentName::Other(o.index)));
-        let mut ret = vec![];
-        let pairs = [
-            go!(self.data, FlankingSegmentName::Data),
-            go!(self.analysis, FlankingSegmentName::Analysis),
-            go!(self.stext, FlankingSegmentName::SupplementalText),
-        ]
-        .into_iter()
-        .flatten()
-        .chain(once(ptext))
-        .chain(other)
-        .sorted_by_key(|(b, _, _)| *b)
-        .tuple_windows();
-        for ((_, end0, n0), (start1, _, n1)) in pairs {
-            if let Some(nbytes) = start1
-                .checked_diff(end0)
-                .expect("offsets should not overlap")
-                .to_semigroup()
-            {
-                let bytes = reader.inner_mut().read_ne_bytes(end0, nbytes)?;
-                let dark_bytes = DarkBytes::from_ne_bytes(bytes);
-                let dark = IntraSegmentDarkBytes {
-                    prev: n0,
-                    next: n1,
-                    begin: end0,
-                    end: start1,
-                    bytes: dark_bytes,
-                };
-                ret.push(dark);
-            }
-        }
-        Ok(ret)
-    }
-}
-
 impl DatasetDiagnostics {
     pub(crate) fn from_parts<C>(
         reader: &mut TEXTReader,
         version: Version,
         events: EventsDiagnostics,
-        final_offsets: &AllFinalOffsets,
+        final_offsets: &CorrectedDatasetOffsets,
         scan_next_dataset: bool,
         timings: &LookupFlatDatasetTimings,
         conf: C,

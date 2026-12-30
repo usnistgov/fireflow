@@ -17,8 +17,8 @@ use crate::core::{
 use crate::data::{DataSchemaDiagnostics, EventOverRangeError};
 use crate::fixed_vec::OneOrTwo;
 use crate::header::final_offsets::{
-    InnerFinalHeaderOffsets, InnerFinalHeaderOffsets0, InnerFinalHeaderOffsets1,
-    PrimaryTEXTOverflowError, TruncateSuppTEXTOffsetsError,
+    CorrectedDatasetOffsets, CorrectedHeaderOffsets, CorrectedNonEmptyHeaderOffsets,
+    CorrectedTEXTOffsets, PrimaryTEXTOverflowError, TruncateSuppTEXTOffsetsError,
 };
 use crate::header::{
     GuessVersionError, HeaderError, HeaderMetadata, KeywordVersionScores,
@@ -35,9 +35,9 @@ use crate::logging::{
 use crate::macros::def_summary;
 use crate::segment::read::{
     AnyRegion, DatasetOverflowError, FinalHeaderOffsets, GuessOtherWidthError, HalfParsedOffset,
-    HeaderOffsetsName, HeaderOffsetsOverflow, KeyedOptSegment as _, KeyedReqSegment as _,
-    NonEmptyOffsets, OptOffsetsError, OptPairResult, OptSegmentKeyError, OriginalOffsets,
-    PairResult, ReqOffsetsError, ReqSegmentKeyError, SuppOffsetsOverflow,
+    HeaderOffsetsName, HeaderOffsetsOverflow, IsOffsetPair, KeyedOptSegment as _,
+    KeyedReqSegment as _, NonEmptyOffsets, OptOffsetsError, OptPairResult, OptSegmentKeyError,
+    OriginalOffsets, PairResult, ReqOffsetsError, ReqSegmentKeyError, SuppOffsetsOverflow,
     SuppToHeaderOffsetsOverlap, SupplementalTextOffsets,
 };
 use crate::std_index::index::{RawStdKeyIndex, StdLookupTx};
@@ -127,7 +127,7 @@ pub fn fcs_read_header(
         .and_then_commutative(|mut hreader| {
             ParsedHeaderOutput::read(&mut hreader, conf)
                 .map_error(|e| e.fmap(ReadHeaderError::from))
-                .map_ok_value(|out| HeaderOutput::new(out.offsets.as_final(), out.metadata))
+                .map_ok_value(|out| HeaderOutput::new(out.offsets.as_header_final(), out.metadata))
             // .warnings_to_pure_errors(&conf.shared, ReadHeaderError::from)
         })
         .deanonymize()
@@ -168,7 +168,7 @@ pub fn fcs_read_std_text(
     let start_time = Instant::now();
     let fr = io_to_log!(AnyReader::open(path, mmap));
     fr.read_std_text(dataset_offset, start_time, conf)
-        .map_ok_value(|(core, std_out, _)| (core, std_out))
+        .map_ok_value(|(core, std_out, _, _)| (core, std_out))
 }
 
 /// Read dataset from FCS at given position file using flat TEXT.
@@ -436,6 +436,9 @@ pub struct FlatTEXTOutput {
 
     /// Miscellaneous data from parsing TEXT
     pub flat_diagnostics: FlatTEXTDiagnostics,
+
+    /// Final offsets from HEADER after corrections have been applied.
+    pub header_offsets: FinalHeaderOffsets,
 }
 
 /// Output of parsing the TEXT segment and standardizing keywords.
@@ -447,7 +450,10 @@ pub struct StdTEXTOutput {
     /// This should always be Some for 3.0+ and might be None for 2.0.
     pub tot: Option<Tot>,
 
-    /// Offsets for DATA and ANALYSIS
+    /// Final offsets from HEADER after corrections have been applied.
+    pub header_offsets: FinalHeaderOffsets,
+
+    /// Offsets for DATA and ANALYSIS.
     pub dataset_offsets: DatasetOffsets,
 
     /// Diagnostic output from TEXT standardization
@@ -471,6 +477,9 @@ pub struct StdTEXTOutput {
 pub struct FlatDatasetOutput {
     /// Standard and nonstandard keywords.
     pub keywords: ValidKeywords,
+
+    /// Final offsets from HEADER after corrections have been applied.
+    pub header_offsets: FinalHeaderOffsets,
 
     /// Output from parsing HEADER+TEXT
     pub flat_diagnostics: FlatTEXTDiagnostics,
@@ -541,9 +550,6 @@ pub struct FlatDatasetFromKwsOutput {
 #[derive(New, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct FlatTEXTDiagnostics {
-    /// Final offsets from HEADER after corrections have been applied.
-    pub final_header_offsets: FinalHeaderOffsets,
-
     /// HEADER as parsed from dataset in file.
     pub header_metadata: HeaderMetadata,
 
@@ -1562,7 +1568,7 @@ impl FlatDatasetOutput {
         let fd = self.flat_diagnostics;
         let hdr = fd.header_metadata;
         let ds = self.dataset;
-        let txt = fd.final_header_offsets.text;
+        let txt = self.header_offsets.text;
         let datatype = self
             .keywords
             .std
@@ -1601,7 +1607,7 @@ impl FlatDatasetFromKwsOutput {
         reader: &mut TEXTReader,
         new_version: Version,
         tx: &StdLookupTx,
-        final_offsets: InnerFinalHeaderOffsets1,
+        corr_offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
         scan_next_dataset: bool,
         start_time: Instant,
@@ -1615,13 +1621,13 @@ impl FlatDatasetFromKwsOutput {
     where
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig> + AsRef<ReadDatasetConfig>,
     {
-        let fo = &mut final_offsets;
+        let co = corr_offsets;
         let oo = original;
         let lookup_res = match new_version {
-            Version::FCS2_0 => Version2_0::h_lookup_and_read(reader, tx, fo, oo, start_time, conf),
-            Version::FCS3_0 => Version3_0::h_lookup_and_read(reader, tx, fo, oo, start_time, conf),
-            Version::FCS3_1 => Version3_1::h_lookup_and_read(reader, tx, fo, oo, start_time, conf),
-            Version::FCS3_2 => Version3_2::h_lookup_and_read(reader, tx, fo, oo, start_time, conf),
+            Version::FCS2_0 => Version2_0::lookup_and_read(reader, tx, co, oo, start_time, conf),
+            Version::FCS3_0 => Version3_0::lookup_and_read(reader, tx, co, oo, start_time, conf),
+            Version::FCS3_1 => Version3_1::lookup_and_read(reader, tx, co, oo, start_time, conf),
+            Version::FCS3_2 => Version3_2::lookup_and_read(reader, tx, co, oo, start_time, conf),
         };
 
         lookup_res
@@ -1630,17 +1636,10 @@ impl FlatDatasetFromKwsOutput {
             .and_then_commutative(|out| {
                 let snd = scan_next_dataset;
                 let v = new_version;
-                let d = &out.ds_offsets;
                 let ed = out.event_diag;
                 let t = &out.timings;
-                // let final_offsets = AllFinalOffsets {
-                //     ptext: *final_offsets.ptext(),
-                //     stext: *final_offsets.stext(),
-                //     data: d.final_data,
-                //     analysis: d.final_analysis,
-                //     other: final_offsets.other_ref().to_vec(),
-                // };
-                DatasetDiagnostics::from_parts(reader, v, ed, &final_offsets, snd, t, conf)
+                let cdo = out.corr_offsets;
+                DatasetDiagnostics::from_parts(reader, v, ed, &cdo, snd, t, conf)
                     .map_commutative_warnings(ReadFlatDatasetFromKwsOutputWarning::from)
                     .map_pure_errors(ReadFlatDatasetFromKwsOutputError::from)
                     .repack_warnings()
@@ -1686,7 +1685,7 @@ impl FlatTEXTOutput {
     fn read_from_header<C>(
         mut reader: HeaderReader,
         header_metadata: HeaderMetadata,
-        mut final_offsets: InnerFinalHeaderOffsets,
+        mut final_offsets: CorrectedHeaderOffsets,
         start_time: Instant,
         conf: &C,
     ) -> WarningsAndIOGroupResult<FlatTEXTOutputInner, ParseFlatTEXTWarning, ParseFlatTEXTError, ()>
@@ -1818,7 +1817,6 @@ impl FlatTEXTOutput {
                         let text_read_end = Instant::now();
                         let read_text_ns = text_read_end.duration_since1(start_time).as_nanos();
                         let diag = FlatTEXTDiagnostics {
-                            final_header_offsets: supp_final.as_final(),
                             header_metadata,
                             supp_text: stext_offsets,
                             nextdata,
@@ -1828,7 +1826,8 @@ impl FlatTEXTOutput {
                             primary_split: pout,
                             supp_split: sout,
                         };
-                        let ret = FlatTEXTOutput::new(vk, diag);
+                        let header_final = supp_final.as_header_final();
+                        let ret = FlatTEXTOutput::new(vk, diag, header_final);
                         FlatTEXTOutputInner::new(ret, supp_final, text_read_end, tread)
                     })
                 },
@@ -1838,12 +1837,12 @@ impl FlatTEXTOutput {
     /// Convert flat TEXT into standardized TEXT.
     pub(crate) fn into_std_text<C>(
         self,
-        mut final_offsets: InnerFinalHeaderOffsets1,
+        corr_offsets: CorrectedTEXTOffsets,
         read_text_end: Instant,
         reader: &TEXTReader,
         conf: &C,
     ) -> WarningsAndErrorsResult<
-        (AnyCoreTEXT, StdTEXTOutput),
+        (AnyCoreTEXT, StdTEXTOutput, CorrectedDatasetOffsets),
         (),
         AnyStdTEXTFromKeywordsWarning,
         AnyStdTEXTFromKeywordsError,
@@ -1864,7 +1863,7 @@ impl FlatTEXTOutput {
         AnyCoreTEXT::from_keywords(
             version,
             self.keywords,
-            &mut final_offsets,
+            corr_offsets,
             &original,
             read_text_end,
             reader,
@@ -1873,14 +1872,15 @@ impl FlatTEXTOutput {
         .map_ok_value(|out| {
             let std_out = StdTEXTOutput::new(
                 out.offsets.tot,
-                out.offsets.offsets,
+                out.offsets.corrected_offsets.as_header_final(),
+                out.offsets.dataset_offsets,
                 out.std_diag,
                 self.flat_diagnostics,
                 out.repair_diag,
                 out.scores,
                 out.pseudostandard,
             );
-            (out.inner, std_out)
+            (out.inner, std_out, out.offsets.corrected_offsets)
         })
     }
 
@@ -1888,7 +1888,7 @@ impl FlatTEXTOutput {
     pub(crate) fn into_std_dataset<C>(
         self,
         reader: &mut TEXTReader,
-        mut final_offsets: InnerFinalHeaderOffsets1,
+        corr_offsets: CorrectedTEXTOffsets,
         scan_next_dataset: bool,
         read_text_end: Instant,
         conf: &C,
@@ -1915,7 +1915,7 @@ impl FlatTEXTOutput {
         AnyCoreDataset::new_from_keywords(
             reader,
             version,
-            &mut final_offsets,
+            corr_offsets,
             &original,
             self.keywords,
             scan_next_dataset,
@@ -2675,12 +2675,12 @@ impl SuppTEXTOffsetsOutput {
     fn lookup<C>(
         index: &StdKeywords,
         version: Version,
-        header: InnerFinalHeaderOffsets0,
+        header: CorrectedNonEmptyHeaderOffsets,
         original_offsets: &OriginalHeaderOffsets,
         reader: &TEXTReader,
         conf: &C,
     ) -> WarningsAndErrorsResult<
-        (Self, InnerFinalHeaderOffsets1),
+        (Self, CorrectedTEXTOffsets),
         (),
         STextOffsetsWarning,
         STextOffsetsError,

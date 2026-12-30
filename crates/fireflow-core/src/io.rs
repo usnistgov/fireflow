@@ -12,7 +12,7 @@ use crate::config::{
 };
 use crate::core::{Analysis, AnyCoreDataset, AnyCoreTEXT, Other, Others, OthersReader};
 use crate::header::autodetect_version;
-use crate::header::final_offsets::InnerFinalHeaderOffsets1;
+use crate::header::final_offsets::{CorrectedDatasetOffsets, CorrectedTEXTOffsets};
 use crate::logging::{
     IOAnonErrorGroup, IOErrorGroup, IOResult, ImpureError, LogResult, ResultExt as _,
     WarningsAndIOGroupResult, io_to_log, split_log,
@@ -59,7 +59,7 @@ pub enum AnyReader_<R> {
 #[new(visibility = "pub(crate)")]
 pub(crate) struct FlatTEXTOutputInner {
     pub(crate) output: FlatTEXTOutput,
-    pub(crate) offsets: InnerFinalHeaderOffsets1,
+    pub(crate) offsets: CorrectedTEXTOffsets,
     pub(crate) read_end: Instant,
     pub(crate) reader: TEXTReader,
 }
@@ -85,7 +85,7 @@ impl AnyReader {
         start_time: Instant,
         conf: &ReadFlatTEXTConfig,
     ) -> WarningsAndIOGroupResult<
-        (FlatTEXTOutput, InnerFinalHeaderOffsets1, Self),
+        (FlatTEXTOutput, CorrectedTEXTOffsets, Self),
         HeaderOrFlatTEXTWarning,
         HeaderOrFlatTextError,
         FlatTEXTSummary,
@@ -96,13 +96,14 @@ impl AnyReader {
             .deanonymize()
     }
 
+    // TODO simplify type
     pub(crate) fn read_std_text(
         self,
         dataset_offset: DatasetOffset,
         start_time: Instant,
         conf: &ReadStdTEXTConfig,
     ) -> WarningsAndIOGroupResult<
-        (AnyCoreTEXT, StdTEXTOutput, Self),
+        (AnyCoreTEXT, StdTEXTOutput, CorrectedDatasetOffsets, Self),
         StdTEXTWarning,
         StdTEXTError,
         StdTEXTSummary,
@@ -117,7 +118,9 @@ impl AnyReader {
                     .map_errors(StdTEXTError::from)
                     .group()
                     .map_errors(IOErrorGroup::Pure)
-                    .map_ok_value(|(core, std_out)| (core, std_out, out.reader.into_inner()))
+                    .map_ok_value(|(core, std_out, corr_offsets)| {
+                        (core, std_out, corr_offsets, out.reader.into_inner())
+                    })
             })
             .warnings_to_pure_errors(conf.shared, StdTEXTError::from)
             .deanonymize()
@@ -182,6 +185,12 @@ impl AnyReader {
                     .header_metadata
                     .original_offsets
                     .as_dataset();
+                // Rebuild final header offsets since these may have
+                // changed to read DATA/ANALYSIS
+                //
+                // TODO what happens if the DATA offset is corrected again to
+                // fix a remainder?
+                let final_header_offsets = offsets.as_header_final();
                 autodetect_version(version, &kws.std, oride)
                     .map_err(ReadFlatDatasetError::from)
                     .map_err(IOErrorGroup::new_pure_one)
@@ -210,6 +219,7 @@ impl AnyReader {
                             ValidKeywords::new(final_std, kws.pnonstd, kws.pstd, kws.nonstd);
                         let ret = FlatDatasetOutput::new(
                             final_kws,
+                            final_header_offsets,
                             flat.flat_diagnostics,
                             dataset,
                             scores,
@@ -343,7 +353,14 @@ impl AnyReader {
                 let ((ret, offsets, next_reader), ()) =
                     split_log!(res).resolve(|ws| warnings.extend(ws));
                 this_reader = next_reader;
-                let abs_pos = offsets.text_other_max_end_offset();
+                // TODO this offsets struct needs to include final DATA and
+                // ANALYSIS since we are trying to find the next dataset after
+                // this one, and DATA/ANALYSIS should be taken into account even
+                // if they aren't read. If these don't exist it isn't the end of
+                // the world, but if they do exist then the buffer scanner needs
+                // to crunch through all of them just to get to the end of the
+                // dataset and find the next one.
+                let abs_pos = offsets.max_offset();
                 let scanned_dataset_offset = get_scanned!(this_reader, abs_pos);
                 dataset_offset =
                     scanned_dataset_offset.or_else(|| offsets.next_dataset_abs_offset());
@@ -352,24 +369,13 @@ impl AnyReader {
                 let res = Self::read_std_text(this_reader, dso, start_time, conf)
                     .map_commutative_warnings(MultiStdTEXTWarning::from)
                     .map_pure_errors(MultiStdTEXTError::from);
-                let ((ret, std_out, next_reader), ()) =
+                let ((ret, std_out, corr_offsets, next_reader), ()) =
                     split_log!(res).resolve(|ws| warnings.extend(ws));
                 this_reader = next_reader;
-                let abs_pos = std_out
-                    .flat_diagnostics
-                    .header_supp
-                    .header
-                    .final_offsets
-                    .text_other_max_end_offset();
+                let abs_pos = corr_offsets.max_offset();
                 let scanned_dataset_offset = get_scanned!(this_reader, abs_pos);
-                dataset_offset = scanned_dataset_offset.or_else(|| {
-                    std_out
-                        .flat_diagnostics
-                        .header_supp
-                        .header
-                        .final_offsets
-                        .next_dataset_abs_offset()
-                });
+                dataset_offset =
+                    scanned_dataset_offset.or_else(|| corr_offsets.next_dataset_abs_offset());
                 Some((ret, std_out))
             };
             outputs.extend(nextdata_res);
@@ -650,6 +656,7 @@ impl AnyReader {
         )
     }
 
+    /// Find position of next dataset starting at `pos`.
     pub(crate) fn next_dataset_boundary(
         &mut self,
         pos: AbsoluteOffset,

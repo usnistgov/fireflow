@@ -10,7 +10,7 @@ pub use self::mut_pair::NonEmptyOffsetsMut;
 use crate::core::{DarkBytes, MismatchedTEXTOffsetOrigin, TEXTOffsetsOrigin};
 use crate::fixed_vec::OneOrTwo;
 use crate::header::final_offsets::{
-    HEADER_LEN, InnerFinalHeaderOffsets1, InnerFinalOtherOffsets,
+    CorrectedTEXTOffsets, HEADER_LEN, OtherOffsetsAndWidth,
     TextToHeaderOrSuppOffsetsValidationError,
 };
 use crate::io::AnyReader;
@@ -103,15 +103,16 @@ pub struct OriginalOffsets {
 
 /// Segment offsets after applying all corrections.
 ///
-/// Useful for diagnostics.
-///
 /// Unlike offsets in an FCS file, the end offset points to the next byte
 /// rather than the final byte.
-#[derive(Debug, Clone, Copy, PartialEq, New)]
-#[cfg_attr(feature = "serde", derive(Serialize))]
-pub struct FinalOffsets {
-    pub begin: RelativeOffset,
-    pub end: RelativeOffset,
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize), serde(transparent))]
+pub struct FinalOffsets(pub(crate) SegmentOffsetPair);
+
+impl FinalOffsets {
+    pub(crate) fn from_offsets<X: IsOffsetPair>(offsets: &X) -> Self {
+        Self(offsets.as_offset_pair())
+    }
 }
 
 /// The segment offsets as read from HEADER.
@@ -840,6 +841,40 @@ pub(crate) trait IsAbsoluteOffsetPair {
     fn abs_end(&self) -> AbsoluteOffset;
 }
 
+impl<I, S> IsOffsetPair for Offsets<I, S> {
+    type NBytes = NBytes;
+
+    // For this impl, map "empty" to "0,0". Note in the FCS spec the second
+    // number points to the last byte, so "0,0" actually is one byte long.
+    // Confusingly, the FCS spec denotes "0,0" as "empty" (ie a contradiction").
+    // All this to say that "0,0" in an FCS file shouldn't mean empty, but it
+    // does, and it also means empty here.
+
+    fn as_offset_pair(&self) -> SegmentOffsetPair {
+        self.as_nonempty()
+            .map_or(SegmentOffsetPair::new_empty(RelativeOffset(0)), |s| {
+                s.as_offset_pair()
+            })
+    }
+
+    fn nbytes(&self) -> Self::NBytes {
+        self.as_nonempty()
+            .map_or(NBytes(0), |s| s.nbytes().to_monoid())
+    }
+}
+
+impl IsOffsetPair for FinalOffsets {
+    type NBytes = NBytes;
+
+    fn as_offset_pair(&self) -> SegmentOffsetPair {
+        self.0
+    }
+
+    fn nbytes(&self) -> Self::NBytes {
+        self.0.nbytes()
+    }
+}
+
 impl<N> IsOffsetPair for NamedOffsets<N> {
     type NBytes = NBytes;
     fn as_offset_pair(&self) -> SegmentOffsetPair {
@@ -1029,7 +1064,7 @@ where
 
     fn get_req_or<C>(
         kws: &StdLookupTx,
-        segs: &mut InnerFinalHeaderOffsets1,
+        segs: &mut CorrectedTEXTOffsets,
         hdr_uncorr: OriginalOffsets,
         ignore: Self::IgnoreFlag,
         corr: TEXTCorrection<Self>,
@@ -1037,7 +1072,7 @@ where
         conf: &C,
     ) -> ReqSegResult<Self>
     where
-        InnerFinalHeaderOffsets1: AsRef<HeaderOffsets<Self>>,
+        CorrectedTEXTOffsets: AsRef<HeaderOffsets<Self>>,
         Self: IsDataOrAnalysis,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
         i128: From<Self::B> + From<Self::E>,
@@ -1057,7 +1092,7 @@ where
 
     fn remove_req_or<C>(
         kws: &mut StdLookupTx,
-        segs: &mut InnerFinalHeaderOffsets1,
+        segs: &mut CorrectedTEXTOffsets,
         hdr_uncorr: OriginalOffsets,
         ignore: Self::IgnoreFlag,
         corr: TEXTCorrection<Self>,
@@ -1065,7 +1100,7 @@ where
         conf: &C,
     ) -> ReqSegResult<Self>
     where
-        InnerFinalHeaderOffsets1: AsRef<HeaderOffsets<Self>>,
+        CorrectedTEXTOffsets: AsRef<HeaderOffsets<Self>>,
         Self: IsDataOrAnalysis,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
         i128: From<Self::B> + From<Self::E>,
@@ -1085,7 +1120,7 @@ where
 
     fn with_req_pair_default<C>(
         pair: ReqPair<Self::B, Self::E>,
-        segs: &mut InnerFinalHeaderOffsets1,
+        segs: &mut CorrectedTEXTOffsets,
         uncorr_hdr: OriginalOffsets,
         corr: TEXTCorrection<Self>,
         ignore: Self::IgnoreFlag,
@@ -1093,7 +1128,7 @@ where
         conf: &C,
     ) -> ReqSegResult<Self>
     where
-        InnerFinalHeaderOffsets1: AsRef<HeaderOffsets<Self>>,
+        CorrectedTEXTOffsets: AsRef<HeaderOffsets<Self>>,
         Self: IsDataOrAnalysis,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
         i128: From<Self::B> + From<Self::E>,
@@ -1344,7 +1379,7 @@ where
 
     fn get_opt_or<C>(
         kws: &StdLookupTx,
-        hdr_offsets: &mut InnerFinalHeaderOffsets1,
+        hdr_offsets: &mut CorrectedTEXTOffsets,
         hdr_uncorr: OriginalOffsets,
         ignore: Self::IgnoreFlag,
         corr: TEXTCorrection<Self>,
@@ -1352,7 +1387,7 @@ where
         conf: &C,
     ) -> OptSegRes<Self>
     where
-        InnerFinalHeaderOffsets1: AsRef<HeaderOffsets<Self>>,
+        CorrectedTEXTOffsets: AsRef<HeaderOffsets<Self>>,
         Self: IsDataOrAnalysis,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
         i128: From<Self::B> + From<Self::E>,
@@ -1365,7 +1400,7 @@ where
 
     fn remove_opt_or<C>(
         kws: &mut StdLookupTx,
-        hdr_offsets: &mut InnerFinalHeaderOffsets1,
+        hdr_offsets: &mut CorrectedTEXTOffsets,
         hdr_uncorr: OriginalOffsets,
         ignore: Self::IgnoreFlag,
         corr: TEXTCorrection<Self>,
@@ -1373,7 +1408,7 @@ where
         conf: &C,
     ) -> OptSegRes<Self>
     where
-        InnerFinalHeaderOffsets1: AsRef<HeaderOffsets<Self>>,
+        CorrectedTEXTOffsets: AsRef<HeaderOffsets<Self>>,
         Self: IsDataOrAnalysis,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
         i128: From<Self::B> + From<Self::E>,
@@ -1386,7 +1421,7 @@ where
 
     fn with_opt_pair_default<C>(
         pair: OptPair<Self::B, Self::E>,
-        hdr_offsets: &mut InnerFinalHeaderOffsets1,
+        hdr_offsets: &mut CorrectedTEXTOffsets,
         hdr_uncorr: OriginalOffsets,
         corr: TEXTCorrection<Self>,
         ignore: Self::IgnoreFlag,
@@ -1394,7 +1429,7 @@ where
         conf: &C,
     ) -> OptSegRes<Self>
     where
-        InnerFinalHeaderOffsets1: AsRef<HeaderOffsets<Self>>,
+        CorrectedTEXTOffsets: AsRef<HeaderOffsets<Self>>,
         Self: IsDataOrAnalysis,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
         i128: From<Self::B> + From<Self::E>,
@@ -1754,17 +1789,6 @@ impl<I, S> Offsets<I, S> {
     /// Return true if segment has 0 bytes
     pub(crate) fn is_empty(&self) -> bool {
         self.inner.is_empty()
-    }
-
-    /// Return the number of bytes in this segment
-    pub(crate) fn nbytes(&self) -> NBytes {
-        // NOTE In FCS a 0,0 means "empty" but this also means one byte
-        // according to the spec's own definitions. The first number points to
-        // the first byte in a segment, and the second number points to the last
-        // byte, therefore 0,0 means "0 is both the first and last byte, which
-        // also means there is one byte".
-        self.as_nonempty()
-            .map_or_default(|s| s.nbytes().to_monoid())
     }
 
     fn try_new(
@@ -2319,13 +2343,17 @@ impl OtherOffsetOutput {
     pub(crate) fn finalize(
         self,
     ) -> (
-        InnerFinalOtherOffsets,
+        Option<OtherOffsetsAndWidth>,
         Vec<OriginalOffsets>,
         Option<DarkBytes>,
     ) {
         let (final_, original) = if let Some((os, w)) = self.offsets {
             let (final_, orig): (NEVec<_>, NEVec<_>) = os.into_nonempty_iter().unzip();
-            (Some((final_, w)), Vec::from(orig))
+            let ret = OtherOffsetsAndWidth {
+                offsets: final_,
+                width: w,
+            };
+            (Some(ret), Vec::from(orig))
         } else {
             (None, vec![])
         };

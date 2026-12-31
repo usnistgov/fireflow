@@ -114,8 +114,6 @@ impl FinalOffsets {
 }
 
 /// The segment offsets as read from HEADER.
-///
-/// These are validated such that no segment will be overlapping with another.
 #[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct FinalHeaderOffsets {
@@ -124,6 +122,19 @@ pub struct FinalHeaderOffsets {
     pub analysis: FinalOffsets,
     pub other: FinalOtherOffsets,
 }
+
+impl FinalHeaderOffsets {
+    /// Return parsed OTHER offsets data
+    #[cfg(feature = "python")]
+    #[must_use]
+    pub fn py_other(&self) -> PyFinalOtherOffsets {
+        let (ws, w) = self.other.as_ref()?;
+        Some((ws.into_nonempty_iter().copied().collect(), *w))
+    }
+}
+
+#[cfg(feature = "python")]
+pub type PyFinalOtherOffsets = Option<(NEVec<IndexedFinalOtherOffsets>, OtherWidth)>;
 
 pub(crate) type FinalOtherOffsets = Option<(NEVec<IndexedFinalOtherOffsets>, OtherWidth)>;
 
@@ -2494,68 +2505,58 @@ mod serialize {
 #[cfg(feature = "python")]
 mod python {
     use super::{
-        AbsoluteNEOffsetPair, HeaderOffsetsName, HeaderOrSuppOffsetsName, IndexedOtherOffsets,
-        InnerOffsets, NamedOffsets, Offsets, OriginalOffsets, OtherOffsets20, SuppTextOffsetsName,
-        TextOffsetsName,
+        FinalOffsets, HeaderOffsetsName, HeaderOrSuppOffsetsName, IndexedFinalOtherOffsets,
+        NamedOffsets, OriginalOffsets, SuppTextOffsetsName, TextOffsetsName,
     };
 
     use crate::types::byte_offsets::SegmentOffsetPair;
 
-    use fireflow_types::offset::{AbsoluteOffset, NBytes, RelativeOffset, SubNBytes as _};
+    use fireflow_types::offset::{NBytes, RelativeOffset};
     use fireflow_types::python as py;
 
     use pyo3::exceptions::{PyOverflowError, PyValueError};
     use pyo3::types::{PyString, PyTuple};
     use pyo3::{IntoPyObjectExt as _, prelude::*};
 
-    // TODO this won't allow anyone to access datasets after the first using
-    // anything that requires an offset.
-
     // offsets will be tuples like (int, int) where first number is starting
     // offset and second is byte after last in segment (NOT the final byte as in
     // FCS files)
-    impl<'a, 'py, I, S> FromPyObject<'a, 'py> for Offsets<I, S> {
+    impl<'a, 'py> FromPyObject<'a, 'py> for FinalOffsets {
         type Error = PyErr;
         fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
-            let (begin, end): (RelativeOffset, RelativeOffset) = obj.extract()?;
+            let (begin, end): (u64, u64) = obj.extract()?;
             let length = end
-                .checked_diff(begin)
+                .checked_sub(begin)
                 .ok_or(PyValueError::new_err("end must be >= begin"))?;
-            let inner = if let Some(n) = length.to_semigroup() {
-                let dso = AbsoluteOffset(0);
-                if let Some(ret) = AbsoluteNEOffsetPair::try_new(begin, n, dso) {
-                    Ok(InnerOffsets::NonEmpty(ret))
-                } else {
-                    Err(PyOverflowError::new_err("could not fit offset into u64"))
-                }
+            if let Some(seg) = SegmentOffsetPair::try_new(RelativeOffset(begin), NBytes(length)) {
+                Ok(Self(seg))
             } else {
-                Ok(InnerOffsets::Empty)
-            };
-            inner.map(Self::new)
+                Err(PyOverflowError::new_err("could not fit offset into u64"))
+            }
         }
     }
 
-    impl<'py, I, S> IntoPyObject<'py> for Offsets<I, S> {
+    impl<'py> IntoPyObject<'py> for FinalOffsets {
         type Target = PyTuple;
         type Output = Bound<'py, <(u64, u64) as IntoPyObject<'py>>::Target>;
         type Error = PyErr;
 
         fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
-            self.slice_pair().into_pyobject(py)
+            (self.0.begin(), self.0.end()).into_pyobject(py)
         }
     }
 
     // indexed OTHER segments are like regular segments except they have the
     // index in front, like (int, (int, int))
-    impl<'py> FromPyObject<'_, 'py> for IndexedOtherOffsets {
+    impl<'py> FromPyObject<'_, 'py> for IndexedFinalOtherOffsets {
         type Error = PyErr;
         fn extract(obj: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
-            let (index, seg): (usize, OtherOffsets20) = obj.extract()?;
+            let (index, seg): (usize, FinalOffsets) = obj.extract()?;
             Ok(Self::new(index, seg))
         }
     }
 
-    impl<'py> IntoPyObject<'py> for IndexedOtherOffsets {
+    impl<'py> IntoPyObject<'py> for IndexedFinalOtherOffsets {
         type Target = PyTuple;
         type Output = Bound<'py, <(usize, (i128, i128)) as IntoPyObject<'py>>::Target>;
         type Error = PyErr;

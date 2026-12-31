@@ -13,6 +13,7 @@ use crate::data::{
     ScaleDatatypeMismatchErrors, VersionedDataFrame, VersionedDataSchema, WithPrimitiveDataFrame,
 };
 use crate::fixed_vec::OneOrTwo;
+use crate::header::final_offsets::CorrectedDatasetOffsets;
 use crate::io::AnyReader;
 use crate::logging::{
     DeferredError, DeferredSwitchableErrors, ErrorGroup, ErrorsResult, LogResult, OptionExt as _,
@@ -20,7 +21,6 @@ use crate::logging::{
     WarningsAndErrorsResult, WarningsAndIOGroupResult,
 };
 use crate::macros::{assert_eq_msg, def_summary};
-use crate::segment::read::AnyDataOffsets;
 use crate::std_index::index::{OpticalOnlyErrors, StdLookupTx};
 use crate::text::keyword_enum::{
     AnyOpticalKeyLossError, AnyOpticalToTemporalKeyLossError, AnyTemporalKeyLossError,
@@ -3809,7 +3809,7 @@ where
         mut self,
         reader: &mut AnyReader,
         tot: <V::DataSchema as VersionedDataSchema>::Tot,
-        seg: &mut AnyDataOffsets,
+        corr_offsets: &mut CorrectedDatasetOffsets,
         start_time: Instant,
         conf: &ReadDatasetConfig,
     ) -> WarningsAndIOGroupResult<
@@ -3822,7 +3822,7 @@ where
         V::DataSchema: VersionedDataSchema + DataSchemaToEmptyDataFrame<DfTarget = V::DataFrame>,
     {
         self.data
-            .read_df(reader, tot, seg, start_time, conf)
+            .read_df(reader, tot, corr_offsets, start_time, conf)
             .map_ok_value(|df_out| {
                 // New dataframe should have same metadata and column number
                 // compared to old schema, so calling new with no checks should

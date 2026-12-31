@@ -441,7 +441,7 @@ pub struct BuildInfo {
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct HeaderOutput {
     /// The final offsets after corrections have been applied.
-    pub offsets: FinalHeaderOffsets,
+    pub final_offsets: FinalHeaderOffsets,
 
     /// Miscellaneous data from parsing TEXT
     pub metadata: HeaderMetadata,
@@ -458,7 +458,7 @@ pub struct FlatTEXTOutput {
     pub flat_diagnostics: FlatTEXTDiagnostics,
 
     /// Final offsets from HEADER after corrections have been applied.
-    pub header_offsets: FinalHeaderOffsets,
+    pub final_offsets: FinalHeaderOffsets,
 }
 
 /// Output of parsing the TEXT segment and standardizing keywords.
@@ -470,8 +470,8 @@ pub struct StdTEXTOutput {
     /// This should always be Some for 3.0+ and might be None for 2.0.
     pub tot: Option<Tot>,
 
-    /// Final offsets from HEADER after corrections have been applied.
-    pub header_offsets: FinalHeaderOffsets,
+    /// Final offsets after corrections have been applied.
+    pub final_offsets: FinalHeaderOffsets,
 
     /// Offsets for DATA and ANALYSIS.
     pub dataset_offsets: DatasetOffsets,
@@ -499,7 +499,7 @@ pub struct FlatDatasetOutput {
     pub keywords: ValidKeywords,
 
     /// Final offsets from HEADER after corrections have been applied.
-    pub header_offsets: FinalHeaderOffsets,
+    pub final_offsets: FinalHeaderOffsets,
 
     /// Output from parsing HEADER+TEXT
     pub flat_diagnostics: FlatTEXTDiagnostics,
@@ -518,6 +518,9 @@ pub struct FlatDatasetOutput {
 #[derive(Clone, New, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct StdDatasetOutput {
+    /// (Possibly modified) offsets used to parse HEADER.
+    pub final_offsets: FinalHeaderOffsets,
+
     /// Standardized data from one FCS dataset
     pub dataset: StdDatasetFromKwsOutput,
 
@@ -541,7 +544,7 @@ pub struct NewFlatDatasetFromKwsOutput {
     pub dataset: FlatDatasetFromKwsOutput,
 
     /// (Possibly modified) offsets used to parse HEADER.
-    pub header: FinalHeaderOffsets,
+    pub final_offsets: FinalHeaderOffsets,
 }
 
 /// Output when making flat TEXT+DATA
@@ -598,28 +601,6 @@ pub struct FlatTEXTDiagnostics {
     /// Output from splitting supplemental TEXT
     pub supp_split: Option<SplitTEXTDiagnostics>,
 }
-
-// /// HEADER data and supplemental offsets.
-// ///
-// /// These are together because reading DATA and ANALYSIS from TEXT needs to be
-// /// validated against everything here. Offsets here may even be modified.
-// /// Keeping this together makes this easier.
-// #[derive(New, Clone, PartialEq)]
-// #[cfg_attr(feature = "serde", derive(Serialize))]
-// pub struct HeaderAndSuppOffsets_<F> {
-//     /// HEADER as parsed from dataset in file.
-//     pub header: Header_<F>,
-
-//     /// Supplemental TEXT offsets and their reason for exclusion if not present.
-//     pub supp_text: SuppTEXTOffsetsOutput,
-
-//     // TODO add original $NEXTDATA (so we can see if it was corrected).
-//     /// NEXTDATA offset
-//     ///
-//     /// This will be copied as represented in TEXT. If it is 0, there is no next
-//     /// dataset, otherwise it points to the next dataset in the file.
-//     pub nextdata: Option<Nextdata>,
-// }
 
 /// The supplemental TEXT offsets from a file after parsing.
 #[derive(Clone, PartialEq)]
@@ -1491,97 +1472,13 @@ enum TEXTKind {
 
 // Implement methods on public types
 
-// impl HeaderAndSuppOffsets {
-//     // /// Ensure this offset pair does not overlap with another offset pair.
-//     // ///
-//     // /// Specifically check that no other offset pairs (except its analogue in
-//     // /// HEADER if non-empty) overlaps with this one. Also ensure that that these
-//     // /// offsets don't overlap with HEADER itself.
-//     // pub(crate) fn validate_text_offsets<I>(
-//     //     &mut self,
-//     //     offsets: &mut TEXTOffsets<I>,
-//     //     limit: OverlapCorrectionLimit,
-//     // ) -> DeferredErrors<
-//     //     Vec<TextToHeaderOrSuppOffsetsOverlap>,
-//     //     TextToHeaderOrSuppOffsetsValidationError,
-//     // >
-//     // where
-//     //     I: HasRegion + AreNamedOffsets<TextOffsetsName, Params = ()> + IsDataOrAnalysis,
-//     // {
-//     //     if let Some(this_ne) = offsets.as_nonempty_mut() {
-//     //         // Check for overlap with STEXT offsets. This offset pair should not
-//     //         // be modified since it has already been read. Therefore, only
-//     //         // change the offsets of the new pair if its ending offset is within
-//     //         // STEXT.
-//     //         let mut supp_overlap = None;
-//     //         let stxt_error = self.supp_text.as_offset_pair().and_then(|mut supp_pair| {
-//     //             let supp_ne = supp_pair.as_nonempty_mut()?;
-//     //             if this_ne.slice_pair() < supp_ne.slice_pair() {
-//     //                 let res = this_ne.tail_overlap_pair_and_truncate(&supp_ne, limit.0, ())?;
-//     //                 let o = res.overlap.second_into_once();
-//     //                 if res.truncated {
-//     //                     supp_overlap = Some(o);
-//     //                     None
-//     //                 } else {
-//     //                     Some(OffsetPairsOverlapError(o))
-//     //                 }
-//     //             } else {
-//     //                 supp_ne.tail_overlap_pair(&this_ne).map(|truncated_len| {
-//     //                     // TODO these offsets should be flipped
-//     //                     let o = OffsetsOverlap::new(
-//     //                         this_ne.as_named1(),
-//     //                         supp_ne.as_named1().fmap_into_once(),
-//     //                         truncated_len,
-//     //                     );
-//     //                     OffsetPairsOverlapError(o)
-//     //                 })
-//     //             }
-//     //         });
-//     //         // Check for any errors between this offset pair and HEADER offset
-//     //         // pair, modifying as necessary and as overlap limit permits.
-//     //         self.header
-//     //             .final_offsets
-//     //             .validate_text_data_or_analysis(offsets, limit)
-//     //             .map_errors(OffsetsValidationError::into2)
-//     //             .extend_errors(stxt_error.map(OffsetsValidationError::from), |v| v)
-//     //             .map_deferred_value(|hdr_overlaps| {
-//     //                 hdr_overlaps
-//     //                     .into_iter()
-//     //                     .map(BifunctorOnce::second_into_once)
-//     //                     .chain(supp_overlap)
-//     //                     .collect()
-//     //             })
-//     //     } else {
-//     //         LogResult::new_ok(vec![])
-//     //     }
-//     // }
-
-//     // /// Return maximum offset given TEXT and OTHER offsets.
-//     // pub(crate) fn text_other_max_end_offset(&self) -> AbsoluteOffset {
-//     //     let hdr_max = self.header.final_offsets.ptext_other_max_end_offset();
-//     //     self.supp_text
-//     //         .final_offsets()
-//     //         .and_then(|o| o.as_nonempty())
-//     //         .map_or(hdr_max, |o| o.abs_end().max(hdr_max))
-//     // }
-
-//     // pub(crate) fn next_dataset_abs_offset(&self) -> Option<AbsoluteOffset> {
-//     //     let n = u64::from(self.nextdata?);
-//     //     (n > 0).then_some(
-//     //         self.header
-//     //             .dataset_offset
-//     //             .checked_add_relative(RelativeOffset(n))
-//     //             .expect("$NEXTDATA + dataset offset should be within file length"),
-//     //     )
-//     // }
-// }
-
 impl FlatDatasetOutput {
     fn summarize(self) -> DatasetSummary {
         let fd = self.flat_diagnostics;
         let hdr = fd.header_metadata;
         let ds = self.dataset;
-        let txt = self.header_offsets.text;
+        let offsets = &self.final_offsets;
+        let txt = offsets.text;
         let datatype = self
             .keywords
             .std
@@ -1591,8 +1488,8 @@ impl FlatDatasetOutput {
         DatasetSummary {
             version: hdr.version,
             text_len: txt.nbytes(),
-            data_len: ds.dataset_offsets.final_data.nbytes(),
-            analysis_len: ds.dataset_offsets.final_analysis.nbytes(),
+            data_len: offsets.data.nbytes(),
+            analysis_len: offsets.analysis.nbytes(),
             n_events: ds.data.nrows(),
             n_measurements: ds.data.ncols(),
             n_other: ds.others.0.len(),
@@ -1940,6 +1837,7 @@ impl FlatTEXTOutput {
         )
         .map_ok_value(|out| {
             let dx = StdDatasetOutput::new(
+                out.corrected_offsets.as_header_final(),
                 out.data,
                 self.flat_diagnostics,
                 out.scores,

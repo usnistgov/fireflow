@@ -107,6 +107,7 @@
 // * width: The value of $PnB
 
 use crate::convert::InstantExt as _;
+use crate::header::final_offsets::CorrectedDatasetOffsets;
 use crate::io::{AnyReader, AnyReader_};
 use crate::logging::{
     Error2, Error3, ErrorGroup, ErrorsResult, IOAnonErrorGroup, IOErrorGroup, IOResult,
@@ -120,7 +121,7 @@ use crate::meas::{
     VNamedTemporalsAndOpticalsWithScale, VersionMeasSet, wrap_scaled_opticals,
 };
 use crate::segment::read::{
-    AnyDataOffsets, AnyNonEmptyDataOffsets, AnyNonEmptyDataOffsetsMut, IsAbsoluteOffsetPair as _,
+    AnyNonEmptyDataOffsets, AnyNonEmptyDataOffsetsMut, IsAbsoluteOffsetPair as _,
     IsOffsetPair as _, NonEmptyOffsets, OffsetsFromAnywhere, TruncateResult,
 };
 use crate::std_index::index::StdLookupTx;
@@ -2100,7 +2101,7 @@ where
         &mut self,
         reader: &mut AnyReader,
         tot: Self::Tot,
-        offsets: &mut AnyDataOffsets,
+        corr_offsets: &mut CorrectedDatasetOffsets,
         start_time: Instant,
         conf: &ReadDatasetConfig,
     ) -> WarningsAndIOGroupResult<
@@ -2112,7 +2113,7 @@ where
     where
         <Self as DataSchemaToEmptyDataFrame>::DfTarget: DataFrameCheckRanges,
     {
-        if let Some(ne_offsets) = offsets.as_nonempty_mut() {
+        if let Some(ne_offsets) = corr_offsets.data_mut() {
             self.normalize();
             // read dataframe
             self.read_df_inner(reader, tot, ne_offsets, conf)

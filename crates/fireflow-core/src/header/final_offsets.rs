@@ -9,27 +9,28 @@ use crate::logging::{
 };
 use crate::macros::def_summary;
 use crate::segment::read::{
-    AnyAnalysisOffsets, AnyDataOffsets, AreNamedOffsets, DatasetOverflowError, FinalHeaderOffsets,
-    FinalOffsets, HasOneName, HasRegion, HasSource, HeaderAnalysisOffsets, HeaderDataOffsets,
-    HeaderOffsetPairOverlapOverlapError, HeaderOffsetsName, HeaderOffsetsOverflow,
-    HeaderOrSuppOffsetsName, HeaderOrTextOffsets, HeaderToHeaderOffsetsOverlap, InHeaderError,
-    IndexedFinalOtherOffsets, IndexedOtherOffsets, IsAbsoluteOffsetPair as _, IsDataOrAnalysis,
-    IsOffsetPair, NonEmptyOffsetsMut, OffsetPairsOverlapError, Offsets, OffsetsOverflow,
-    OffsetsOverlap, OtherOffsets20, OverflowResult, OverlapResult, PrimaryNonEmptyTextOffsets,
-    PrimaryTextOffsets, SuppTextOffsetsName, SuppToHeaderOffsetsOverlap, SupplementalTextOffsets,
-    TEXTOffsets, TextOffsetsName, TextToHeaderOffsetsOverlap, TextToHeaderOrSuppOffsetsOverlap,
+    AnyAnalysisOffsets, AnyDataOffsets, AnyRegion, AreNamedOffsets, DatasetOverflowError,
+    FinalHeaderOffsets, FinalOffsets, FinalOtherOffsets, HasOneName, HasRegion, HasSource,
+    HeaderAnalysisOffsets, HeaderDataOffsets, HeaderOffsetPairOverlapOverlapError,
+    HeaderOffsetsName, HeaderOffsetsOverflow, HeaderOrSuppOffsetsName, HeaderOrTextOffsets,
+    HeaderToHeaderOffsetsOverlap, InHeaderError, IndexedFinalOtherOffsets, IndexedOtherOffsets,
+    IsAbsoluteOffsetPair as _, IsDataOrAnalysis, IsOffsetPair, NonEmptyOffsetsMut,
+    OffsetPairsOverlapError, Offsets, OffsetsOverflow, OffsetsOverlap, OtherOffsets20,
+    OverflowResult, OverlapResult, PrimaryNonEmptyTextOffsets, PrimaryTextOffsets,
+    SuppTextOffsetsName, SuppToHeaderOffsetsOverlap, SupplementalTextOffsets, TEXTOffsets,
+    TextOffsetsName, TextToHeaderOffsetsOverlap, TextToHeaderOrSuppOffsetsOverlap,
 };
 use crate::text::keywords::Nextdata;
 use crate::types::byte_offsets::SegmentOffsetPair;
 use crate::types::dataset_offsets::{
-    DatasetNextdataEOFError, DatasetOffsetsFromNextdata, NaiveDatasetOffsets,
+    DatasetNextdataEOFError, DatasetOffsetEOFError, DatasetOffsetsFromNextdata, NaiveDatasetOffsets,
 };
 use crate::types::read_state::{DatasetOffset, DatasetReader};
 
 use fireflow_types::config::{DatasetOverflowLimit, OverlapCorrectionLimit, ReadOffsetConfig};
 use fireflow_types::num::Usize64Ext as _;
 use fireflow_types::offset::{
-    AbsoluteOffset, NBytes, NonZeroNBytes, RelativeOffset, SubNBytes as _,
+    AbsoluteOffset, FileNBytes, NBytes, NonZeroNBytes, RelativeOffset, SubNBytes as _,
 };
 use fireflow_types::other_width::OtherWidth;
 use fireflow_types::segment::{
@@ -296,6 +297,42 @@ pub enum TruncateSuppTEXTOffsetsError {
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::ParseKeyError))]
 pub struct NextdataInPrimaryError(Nextdata, RelativeOffset);
+
+#[derive(From, Display, Error, Debug, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
+pub enum NewCorrectedTEXTOffsetsError {
+    FileLen(DatasetOffsetEOFError),
+    Nextdata(DatasetNextdataEOFError),
+    Overflow(AnyOffsetsOverflowError),
+    Overlap(AnyOffsetsOverlapError),
+    Final(FinalOffsetsError),
+    Empty(EmptyTEXTError),
+}
+
+#[derive(Debug, Error, PartialEq, Clone)]
+#[error("At least two offsets overlap")]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(feature = "python", pyerr(py::ConfigError))]
+pub struct AnyOffsetsOverlapError;
+
+#[derive(Debug, Error, PartialEq, Clone)]
+#[error("At least one offset exceeds dataset length ({0})")]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(feature = "python", pyerr(py::ConfigError))]
+pub struct AnyOffsetsOverflowError(NBytes);
+
+#[derive(Debug, Error, PartialEq, Clone, New)]
+#[error(
+    "Could not use {location}, value was ({}, {})",
+    self.offsets.begin(),
+    self.offsets.end(),
+)]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(feature = "python", pyerr(py::ConfigError))]
+pub struct FinalOffsetsError {
+    offsets: SegmentOffsetPair,
+    location: AnyRegion,
+}
 
 #[derive(New)]
 pub(crate) struct CorrectedNextdataHeaderOutput {
@@ -710,14 +747,77 @@ impl CorrectedNextdataHeaderOffsets {
 
 impl CorrectedTEXTOffsets {
     pub(crate) fn try_from_final(
+        file_len: FileNBytes,
         ptext: FinalOffsets,
         stext: FinalOffsets,
         data: FinalOffsets,
         analysis: FinalOffsets,
+        _: Option<FinalOtherOffsets>,
         nextdata: Option<Nextdata>,
         dataset_begin: DatasetOffset,
-    ) -> Self {
-        unimplemented!()
+    ) -> ErrorsResult<Self, (), NewCorrectedTEXTOffsetsError> {
+        // First, make dataset bounds and test all offsets to see if they fit.
+        let offsets_res = NaiveDatasetOffsets::try_new(dataset_begin, file_len)
+            .map_err(NewCorrectedTEXTOffsetsError::from)
+            .and_then(|naive| {
+                DatasetOffsetsFromNextdata::try_new(naive, nextdata)
+                    .map_err(NewCorrectedTEXTOffsetsError::from)
+            })
+            .and_then(|dataset_offsets| {
+                // TODO sloppy and not DRY
+                let dataset_nbytes = dataset_offsets.offsets().nbytes();
+                let dataset_end = RelativeOffset(dataset_nbytes.0);
+                let none_overflow = [ptext, stext, data, analysis]
+                    .iter()
+                    .all(|x| x.tail_overlap_offset(dataset_end).is_none());
+                if none_overflow {
+                    Ok(dataset_offsets)
+                } else {
+                    Err(AnyOffsetsOverflowError(dataset_nbytes).into())
+                }
+            })
+            .into_nowarn();
+
+        // Next, check if any offsets overlap.
+        let overlap_res = [ptext, stext, data, analysis]
+            .iter()
+            // TODO use partialOrd
+            .sorted_by_key(|x| x.0.begin())
+            .tuple_windows()
+            .all(|(a, b)| a.tail_overlap_pair(b).is_none())
+            .then_some(AnyOffsetsOverlapError.into())
+            .map_or(Ok(()), Err)
+            .into_nowarn();
+
+        // Next, try to convert the input offsets into usable internal offsets
+        // (which means they must not overflow numerically and should occur
+        // after dataset start).
+        //
+        // TODO also check that no offset overlaps header.
+        let t = ptext.as_offset_pair();
+        let s = stext.as_offset_pair();
+        let d = data.as_offset_pair();
+        let a = analysis.as_offset_pair();
+        // TODO this can be cleaned up
+        let ptext_res = Offsets::from_pair(dataset_begin, t)
+            .ok_or(FinalOffsetsError::new(t, AnyRegion::Text).into())
+            .and_then(|pt| pt.as_nonempty().ok_or(EmptyTEXTError.into()))
+            .into_nowarn();
+        let stext_res = Offsets::from_pair(dataset_begin, s)
+            .ok_or(FinalOffsetsError::new(s, AnyRegion::Stext).into())
+            .into_nowarn();
+        let data_res = Offsets::from_pair(dataset_begin, d)
+            .ok_or(FinalOffsetsError::new(d, AnyRegion::Data).into())
+            .into_nowarn();
+        let anal_res = Offsets::from_pair(dataset_begin, a)
+            .ok_or(FinalOffsetsError::new(a, AnyRegion::Analysis).into())
+            .into_nowarn();
+
+        // TODO add OTHER
+        offsets_res
+            .zip4_commutative(overlap_res, ptext_res, stext_res)
+            .zip3_commutative(data_res, anal_res)
+            .map_ok_value(|((dso, (), t_, s_), d_, a_)| Self::new(t_, s_, d_, a_, None, dso))
     }
 
     pub(crate) fn max_nondataset_offset(&self) -> AbsoluteOffset {

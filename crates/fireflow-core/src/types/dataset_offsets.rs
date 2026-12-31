@@ -28,6 +28,13 @@ pub struct DatasetOffsetsFromNextdata {
     from_nextdata: bool,
 }
 
+/// Error when $NEXTDATA is before the ending offset of primary TEXT.
+#[derive(Debug, Error, PartialEq, Clone)]
+#[error("dataset offset ({0}) exceeds length of file ({1} bytes)")]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(feature = "python", pyerr(py::ConfigError))]
+pub struct DatasetOffsetEOFError(DatasetOffset, FileNBytes);
+
 #[derive(New, Error, Debug, PartialEq, Clone)]
 #[error(
     "dataset offset ({dataset_offset}) + new length from $NEXTDATA \
@@ -42,8 +49,13 @@ pub struct DatasetNextdataEOFError {
 }
 
 impl NaiveDatasetOffsets {
-    pub(crate) fn try_new(begin: AbsoluteOffset, file_len: FileNBytes) -> Option<Self> {
-        DatasetOffsetPair::try_new_with_file_len(begin, file_len).map(Self)
+    pub(crate) fn try_new(
+        begin: AbsoluteOffset,
+        file_len: FileNBytes,
+    ) -> Result<Self, DatasetOffsetEOFError> {
+        DatasetOffsetPair::try_new_with_file_len(begin, file_len)
+            .map(Self)
+            .ok_or(DatasetOffsetEOFError(begin, file_len))
     }
 
     // TODO not DRY

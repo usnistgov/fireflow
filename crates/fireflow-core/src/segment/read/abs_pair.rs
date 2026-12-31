@@ -100,6 +100,10 @@ impl IsAbsoluteOffsetPair for AbsoluteNEOffsetPair {
 }
 
 impl AbsoluteNEOffsetPair {
+    pub(crate) fn from_pair(dataset_begin: DatasetOffset, pair: SegmentOffsetPair) -> Option<Self> {
+        Self::try_new(pair.begin(), pair.nbytes().to_semigroup()?, dataset_begin)
+    }
+
     pub(crate) fn pair(&self) -> &NESegmentOffsetPair {
         &self.pair
     }

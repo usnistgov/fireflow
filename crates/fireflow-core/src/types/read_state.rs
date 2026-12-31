@@ -185,9 +185,8 @@ impl HeaderReader {
     pub(crate) fn naive_dataset_offsets(&self) -> NaiveDatasetOffsets {
         let file_len = self.reader.file_len();
         let dataset_begin = self.dataset_begin;
-        NaiveDatasetOffsets::try_new(dataset_begin, file_len).unwrap_or_else(|| {
-            panic!("dataset offset ({dataset_begin}) exceeds file length ({file_len})")
-        })
+        NaiveDatasetOffsets::try_new(dataset_begin, file_len)
+            .expect("this should have been checked upon creation")
     }
 
     // pub(crate) fn into_text_reader_nextdata(

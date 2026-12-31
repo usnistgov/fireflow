@@ -1703,6 +1703,10 @@ impl<I, S> Default for Offsets<I, S> {
 }
 
 impl<I, S> Offsets<I, S> {
+    pub(crate) fn from_pair(dataset_begin: DatasetOffset, pair: SegmentOffsetPair) -> Option<Self> {
+        InnerOffsets::from_pair(dataset_begin, pair).map(Self::new)
+    }
+
     pub(crate) fn into_any(self) -> AnyOffsets<I> {
         Offsets::new(self.inner)
     }
@@ -1784,6 +1788,14 @@ impl<I, S> Offsets<I, S> {
 }
 
 impl InnerOffsets {
+    pub(crate) fn from_pair(dataset_begin: DatasetOffset, pair: SegmentOffsetPair) -> Option<Self> {
+        if pair.nbytes().is_empty() {
+            Some(Self::Empty)
+        } else {
+            AbsoluteNEOffsetPair::from_pair(dataset_begin, pair).map(Self::NonEmpty)
+        }
+    }
+
     fn try_new<I: HasRegion, S: HasSource>(
         begin: i128,
         end: i128,

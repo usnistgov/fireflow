@@ -21,7 +21,9 @@ use crate::data::{
     RangeAndSeries, ReadCheckedDataframeError, ReadCheckedDataframeWarning,
     VersionedDataFrame as _, VersionedDataSchema, WithPrimitiveDataFrame,
 };
-use crate::header::final_offsets::{CorrectedDatasetOffsets, CorrectedTEXTOffsets};
+use crate::header::final_offsets::{
+    CorrectedDatasetOffsets, CorrectedTEXTOffsets, NewCorrectedTEXTOffsetsError,
+};
 use crate::header::{
     GuessVersionError, HeaderKeywordsToWrite, KeywordVersionScores, OriginalDatasetHeaderOffsets,
     WriteTEXTHeaderError, autodetect_version,
@@ -54,13 +56,12 @@ use crate::meas::{
     VersionMeasSet, impl_ref_specific_ro, impl_ref_specific_rw,
 };
 use crate::segment::read::{
-    AnyAnalysisOffsets, AnyDataOffsets, FinalHeaderOffsets, FinalOffsets, HalfParsedOffset,
-    HeaderAnalysisOffsets, HeaderDataOffsets, HeaderOrTextOffsets, IndexedOtherOffsets,
-    IsAbsoluteOffsetPair as _, IsOffsetPair as _, KeyedOptSegmentWithDefault as _,
+    AnyAnalysisOffsets, AnyDataOffsets, FinalHeaderOffsets, FinalOffsets, FinalOtherOffsets,
+    HalfParsedOffset, IndexedOtherOffsets, KeyedOptSegmentWithDefault as _,
     KeyedReqSegmentWithDefault as _, OffsetPairsOverlapError, OffsetsMismatchError,
-    OptOffsetsWithDefaultWarning, OriginalOffsets, PrimaryNonEmptyTextOffsets,
-    ReqOffsetsWithDefaultError, ReqOffsetsWithDefaultWarning, SupplementalTextOffsets,
-    TextOffsetsName, TextOffsetsOverflow, TextToHeaderOrSuppOffsetsOverlap,
+    OptOffsetsWithDefaultWarning, OriginalOffsets, ReqOffsetsWithDefaultError,
+    ReqOffsetsWithDefaultWarning, TextOffsetsName, TextOffsetsOverflow,
+    TextToHeaderOrSuppOffsetsOverlap,
 };
 use crate::std_index::index::{
     DroppedStdKeywords, ExtraStdKeywordError, ExtraStdKeywords, StdLookupTx,
@@ -1395,6 +1396,7 @@ pub enum NewStdDatasetFromKeywordsError {
     Reader(DatasetOffsetError),
     Inner(StdDatasetFromTxError),
     Warn(NewStdDatasetFromKeywordsWarning),
+    CorrectedOffsets(NewCorrectedTEXTOffsetsError),
 }
 
 #[derive(From, Display, Debug, Error, PartialEq, Clone)]
@@ -6487,6 +6489,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         stext: FinalOffsets,
         data: FinalOffsets,
         analysis: FinalOffsets,
+        other: Option<FinalOtherOffsets>,
         nextdata: Option<Nextdata>,
         dataset_begin: DatasetOffset,
         scan_next_dataset: bool,
@@ -6520,37 +6523,35 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         // TODO consolidate
         let fr = io_to_log!(AnyReader::open(p, mmap));
         let original = OriginalDatasetHeaderOffsets::new(original_data, original_analysis);
-        let corr_offsets = CorrectedTEXTOffsets::try_from_final(
-            ptext,
-            stext,
-            data,
-            analysis,
-            nextdata,
-            dataset_begin,
-        );
-        DatasetReader::try_new(fr, dataset_begin, start_time)
-            .map_err(NewStdDatasetFromKeywordsError::from)
-            .map_err(IOErrorGroup::new_pure_one)
-            .into_log()
-            .and_then_commutative(|mut reader| {
-                let tx = std.as_transaction();
-                Self::new_from_transaction(
-                    &mut reader,
-                    tx,
-                    &mut pstd,
-                    pnonstd,
-                    nonstd,
-                    corr_offsets,
-                    &original,
-                    scan_next_dataset,
-                    start_time,
-                    &conf,
-                )
-                .map_commutative_warnings(NewStdDatasetFromKeywordsWarning::from)
-                .map_pure_errors(NewStdDatasetFromKeywordsError::from)
-            })
-            .warnings_to_pure_errors(*conf.as_ref(), NewStdDatasetFromKeywordsError::from)
-            .deanonymize()
+        let file_len = fr.file_len();
+        let dso = dataset_begin;
+        CorrectedTEXTOffsets::try_from_final(
+            file_len, ptext, stext, data, analysis, other, nextdata, dso,
+        )
+        .map_errors(NewStdDatasetFromKeywordsError::from)
+        .nowarn_into_warn()
+        .group()
+        .map_error(IOErrorGroup::Pure)
+        .and_then_commutative(|co| {
+            DatasetReader::try_new(fr, dataset_begin, start_time)
+                .map_err(NewStdDatasetFromKeywordsError::from)
+                .map_err(IOErrorGroup::new_pure_one)
+                .into_log()
+                .and_then_commutative(|mut reader| {
+                    let tx = std.as_transaction();
+                    let rdr = &mut reader;
+                    let s = scan_next_dataset;
+                    let t = start_time;
+                    let o = &original;
+                    Self::new_from_transaction(
+                        rdr, tx, &mut pstd, pnonstd, nonstd, co, o, s, t, &conf,
+                    )
+                    .map_commutative_warnings(NewStdDatasetFromKeywordsWarning::from)
+                    .map_pure_errors(NewStdDatasetFromKeywordsError::from)
+                })
+        })
+        .warnings_to_pure_errors(*conf.as_ref(), NewStdDatasetFromKeywordsError::from)
+        .deanonymize()
     }
 
     pub(crate) fn new_from_transaction<C>(
@@ -6612,7 +6613,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
                 .map_pure_errors(StdDatasetFromTxError::from)
                 .and_then_commutative(|df_out| {
                     let ed = df_out.diagnostics;
-                    let co = offsets.corrected_offsets;
+                    let co_ = offsets.corrected_offsets;
                     let v = version;
                     let s = scan_next_dataset;
                     let pns = core.pseudo_nonstandard_keywords;
@@ -6624,13 +6625,13 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
                         read_other_anal_time,
                         df_out.read_end,
                     );
-                    DatasetDiagnostics::from_parts(reader, v, ed, &co, s, &ts, conf)
+                    DatasetDiagnostics::from_parts(reader, v, ed, &co_, s, &ts, conf)
                         .map_commutative_warnings(StdDatasetFromTxWarning::from)
                         .map_pure_errors(StdDatasetFromTxError::from)
                         .repack_warnings()
                         .map_ok_value(|ds_diag| {
                             let diag = StdDatasetFromKwsOutput::new(
-                                co.as_header_final(),
+                                co_.as_header_final(),
                                 offsets.dataset_offsets,
                                 core_out.std_diag,
                                 ds_diag,

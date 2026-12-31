@@ -7673,7 +7673,7 @@ impl DatasetDiagnostics {
         reader: &mut DatasetReader,
         version: Version,
         events: EventsDiagnostics,
-        final_offsets: &CorrectedDatasetOffsets,
+        corr_offsets: &CorrectedDatasetOffsets,
         scan_next_dataset: bool,
         timings: &LookupFlatDatasetTimings,
         conf: C,
@@ -7685,14 +7685,14 @@ impl DatasetDiagnostics {
         // First, find next byte after the last segment in the dataset. At
         // minimum, this should always be at least the byte after TEXT since
         // TEXT should be valid and non-empty if we got this far.
-        let max_abs_end_offset = final_offsets.max_offset();
+        let max_abs_end_offset = corr_offsets.max_offset();
 
         // If desired, read any "dark bytes" between segments that have been
         // previously read. This involves many scattered reads across the file
         // so it is turned off by default.
         let (intra_seg_dark, read_intra_dark_end) = if dconf.read_intra_segment_dark_bytes.is_set()
         {
-            let dark = io_to_log!(final_offsets.read_intra_dark(reader));
+            let dark = io_to_log!(corr_offsets.read_intra_dark(reader));
             (dark, Instant::now())
         } else {
             (vec![], timings.end)
@@ -7717,10 +7717,10 @@ impl DatasetDiagnostics {
             );
             (coord, Instant::now())
         } else {
-            let coord = reader
+            let coord = corr_offsets
                 .dataset_offsets()
-                .from_nextdata
-                .then_some(reader.dataset_offsets().offsets.end());
+                .from_nextdata()
+                .then_some(corr_offsets.dataset_offsets().offsets().end());
             (coord, read_intra_dark_end)
         };
         let dataset_abs_end = next_dataset_abs_start.unwrap_or(reader.file_len().to_offset());

@@ -59,7 +59,11 @@ pub enum AnyReader_<R> {
 #[new(visibility = "pub(crate)")]
 pub(crate) struct FlatTEXTOutputInner {
     pub(crate) output: FlatTEXTOutput,
-    pub(crate) offsets: CorrectedTEXTOffsets,
+    // NOTE: these are the offsets after reading/correcting all possible
+    // segments since this will be used to process multiple datasets where we
+    // need to know the maximum offset which can only be determined after
+    // considering every segment.
+    pub(crate) offsets: CorrectedDatasetOffsets,
     pub(crate) read_end: Instant,
     pub(crate) reader: DatasetReader,
 }
@@ -79,13 +83,29 @@ impl AnyReader {
         Ok(Others(others))
     }
 
-    pub(crate) fn read_flat_text(
+    pub(crate) fn read_flat_text<C>(
+        self,
+        dataset_offset: DatasetOffset,
+        start_time: Instant,
+        conf: &C,
+    ) -> WarningsAndIOGroupResult<FlatTEXTOutput, HeaderOrFlatTEXTWarning, HeaderOrFlatTextError, ()>
+    where
+        C: AsRef<ReadFlatTEXTInnerConfig> + AsRef<ReadHeaderInnerConfig> + AsRef<ReadOffsetConfig>,
+    {
+        HeaderReader::try_new(self, dataset_offset, start_time)
+            .map_err(HeaderOrFlatTextError::from)
+            .map_err(IOAnonErrorGroup::new_pure_one)
+            .into_log()
+            .and_then_commutative(|hreader| FlatTEXTOutput::read(hreader, conf))
+    }
+
+    pub(crate) fn read_flat_text_with_offsets(
         self,
         dataset_offset: DatasetOffset,
         start_time: Instant,
         conf: &ReadFlatTEXTConfig,
     ) -> WarningsAndIOGroupResult<
-        (FlatTEXTOutput, CorrectedTEXTOffsets, Self),
+        (FlatTEXTOutput, CorrectedDatasetOffsets, Self),
         HeaderOrFlatTEXTWarning,
         HeaderOrFlatTextError,
         FlatTEXTSummary,
@@ -286,12 +306,12 @@ impl AnyReader {
         while let Some(dso) = dataset_offset
             && abs_limit.is_none_or(|x| count < x)
         {
-            let res = Self::read_flat_text(this_reader, dso, start_time, conf);
+            let res = Self::read_flat_text_with_offsets(this_reader, dso, start_time, conf);
             let succ = split_log!(res);
             let ((ret, offsets, next_reader), ()) = succ.resolve(|ws| warnings.extend(ws));
             this_reader = next_reader;
             let scanned_dataset_offset = if scan_next_dataset {
-                let abs_pos = offsets.text_other_max_end_offset();
+                let abs_pos = offsets.max_offset();
                 io_to_log!(this_reader.next_dataset_boundary(abs_pos))
             } else {
                 None
@@ -346,11 +366,11 @@ impl AnyReader {
             && abs_limit.is_none_or(|x| count < x)
         {
             let nextdata_res = if skip.is_some_and(|s| count < s) {
-                let res = Self::read_flat_text(this_reader, dso, start_time, &rconf)
+                let res = Self::read_flat_text_with_offsets(this_reader, dso, start_time, &rconf)
                     .map_commutative_warnings(MultiStdTEXTWarning::from)
                     .map_pure_errors(MultiStdTEXTError::from)
                     .map_error(|e| e.set_group(StdTEXTSummary));
-                let ((ret, offsets, next_reader), ()) =
+                let ((_, offsets, next_reader), ()) =
                     split_log!(res).resolve(|ws| warnings.extend(ws));
                 this_reader = next_reader;
                 // TODO this offsets struct needs to include final DATA and
@@ -455,7 +475,7 @@ impl AnyReader {
             .map_err(HeaderOrFlatTextError::from)
             .map_err(IOAnonErrorGroup::new_pure_one)
             .into_log()
-            .and_then_commutative(|hreader| FlatTEXTOutput::read(hreader, conf))
+            .and_then_commutative(|hreader| FlatTEXTOutput::read_with_offsets(hreader, conf))
     }
 
     fn read_nextdata_loop<X, W, E, Wi, Ei, G, C, Fsucc, Fnext>(
@@ -503,13 +523,13 @@ impl AnyReader {
             && abs_limit.is_none_or(|x| count < x)
         {
             let nextdata_res = if skip.is_some_and(|s| count < s) {
-                let res = Self::read_flat_text(this_reader, dso, start_time, &rconf)
+                let res = Self::read_flat_text_with_offsets(this_reader, dso, start_time, &rconf)
                     .map_commutative_warnings(W::from)
                     .map_pure_errors(E::from)
                     .map_error(|e| e.set_group(g));
                 let ((_, offsets, next_reader), ()) =
                     split_log!(res).resolve(|ws| warnings.extend(ws));
-                let abs_pos = offsets.text_other_max_end_offset();
+                let abs_pos = offsets.max_offset();
                 this_reader = next_reader;
                 let scanned_dataset_offset = if scan_next_dataset {
                     io_to_log!(this_reader.next_dataset_boundary(abs_pos))

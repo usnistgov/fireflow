@@ -4,7 +4,6 @@ use crate::logging::{
     DeferredError, DeferredSwitchableErrors, LogResult, ResultExt as _, WarningAndErrorResult,
 };
 use crate::macros::impl_newtype_try_from;
-use crate::segment::read::{IsOffsetPair as _, PrimaryNonEmptyTextOffsets};
 use crate::std_index::index::{LookupAction, StdLookupTx};
 use crate::text::byteord::{ArrayByteOrd, BitsOrChars, Endian, NewByteOrdError, NoByteOrd};
 use crate::text::datetimes::{BeginDateTime, EndDateTime};
@@ -30,7 +29,6 @@ use crate::types::compensation::Compensation;
 use crate::types::data::{U24, U40, U48, U56};
 use crate::types::finite_float::{DecimalToFloatError, FiniteFloat};
 use crate::types::overlap_matrix::{NewNonZeroOverlapMatrixError, NewSquareOverlapMatrixError};
-use crate::types::read_state::DatasetReader;
 use crate::types::shortname::{NoCommaNEString, Shortname};
 
 use fireflow_types::byteord::ConfigByteOrd;
@@ -52,13 +50,12 @@ use fireflow_types::keywords::{
     MeasKeywordClass, OpticalFeature, OpticalFeatureError, RootKeywordClass, Version,
 };
 use fireflow_types::num::{IntExt as _, OverflowMulIntegerError};
-use fireflow_types::offset::RelativeOffset;
 use fireflow_types::ranged_float::{NonNegFloat, PositiveFloat, RangedFloatError};
 use fireflow_types::textdelim::{DelimCollisionError, HasDelim, TEXTDelim};
 use nonempty::{
-    DisplayableNE as _, IntoIteratorExt as _, IntoNonEmptyIterator as _, NEAlt, NEConcat,
-    NEConcat3, NEConcat5, NEDelim, NEMap, NESlice, NEStr, NEString, NEVec, NonEmptyIterator,
-    NonEmptyStringError, ToDisplayNE, ToNE, ambassador_impl_ToDisplayNE, ne_str, once,
+    IntoIteratorExt as _, IntoNonEmptyIterator as _, NEAlt, NEConcat, NEConcat3, NEConcat5,
+    NEDelim, NEMap, NESlice, NEStr, NEString, NEVec, NonEmptyIterator, NonEmptyStringError,
+    ToDisplayNE, ToNE, ambassador_impl_ToDisplayNE, ne_str, once,
 };
 
 use type_families::{BifunctorOnce, impl_functor, impl_kind1};
@@ -139,41 +136,6 @@ impl Nextdata {
     // // TODO unlike all other keyword lookup ops this won't demote a bad key on
     // // failure since it is read-only. Not sure how to fix this without
     // // destroying many other things
-    // pub(crate) fn lookup_ro<C>(
-    //     index: &StdKeywords,
-    //     ptext: &PrimaryNonEmptyTextOffsets,
-    //     conf: &C,
-    // ) -> WarningAndErrorResult<Option<Self>, (), ReadNextdataError, LookupNextdataError>
-    // where
-    //     C: AsRef<ReadFlatTEXTInnerConfig>,
-    // {
-    //     // let ptext_rel_end = ptext.end();
-    //     Self::lookup_ro_inner(index, conf.as_ref()).map_errors(LookupNextdataError::from)
-    //     // .and_then_nowarn_commutative(|nextdata| {
-    //     //     // If $NEXTDATA exists (almost all the time) validate that it is
-    //     //     // a) less than the length of the FCS file from which it was
-    //     //     // read and b) beyond the end of the TEXT segment from which it
-    //     //     // was read.
-    //     //     let res = if let Some(nd) = nextdata {
-    //     //         let n64 = u64::from(nd);
-    //     //         let n = RelativeOffset::from(n64);
-    //     //         if n64 == 0 {
-    //     //             Ok(reader.into_text_reader_no_nextdata())
-    //     //         } else if n < ptext_rel_end {
-    //     //             let e = NextdataInPrimaryError(nd, ptext_rel_end);
-    //     //             Err(LookupNextdataError::PrimaryTEXT(e))
-    //     //         } else {
-    //     //             reader
-    //     //                 .into_text_reader_nextdata(nd)
-    //     //                 .map_err(LookupNextdataError::from)
-    //     //         }
-    //     //     } else {
-    //     //         Ok(reader.into_text_reader_no_nextdata())
-    //     //     };
-    //     //     res.map(|txt_st| (nextdata, txt_st)).into_nowarn1()
-    //     // })
-    // }
-
     pub(crate) fn lookup_ro(
         index: &StdKeywords,
         conf: &ReadFlatTEXTInnerConfig,
@@ -207,15 +169,6 @@ impl Nextdata {
     }
 }
 
-/// Error when parsing or validating [`Nextdata`].
-#[derive(Debug, Display, From, Error, PartialEq, Clone)]
-#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
-pub enum LookupNextdataError {
-    Parse(ReadNextdataError),
-    // FromHeader(HeaderReaderWithDatasetLenError),
-    PrimaryTEXT(NextdataInPrimaryError),
-}
-
 pub type ReadNextdataError = ReqKeyErrorInner<ParseNextdataError, Nextdata>;
 
 /// Error when parsing [`Nextdata`] from [`String`]
@@ -225,17 +178,6 @@ pub enum ParseNextdataError {
     Int(ParseIntError),
     Negative(NegativeNextdataError),
 }
-
-/// Error when $NEXTDATA exceeds EOF.
-#[derive(Debug, Error, PartialEq, Clone)]
-#[error(
-    "$NEXTDATA ({}) occurs before primary TEXT ends (offset = {})",
-    self.0.as_displayable(),
-    self.1
-)]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
-#[cfg_attr(feature = "python", pyerr(py::ParseKeyError))]
-pub struct NextdataInPrimaryError(Nextdata, RelativeOffset);
 
 /// Error when $NEXTDATA is negative
 #[derive(Debug, Error, PartialEq, Clone)]

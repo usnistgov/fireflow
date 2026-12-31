@@ -33,7 +33,7 @@ use fireflow_types::other_width::OtherWidth;
 use fireflow_types::segment::{
     AnalysisSegmentId, DataSegmentId, OffsetsFromHeader, OtherSegmentId, PrimaryTextSegmentId,
 };
-use nonempty::{IntoNonEmptyIterator, NEVec, NonEmptyIterator, nev};
+use nonempty::{DisplayableNE as _, IntoNonEmptyIterator, NEVec, NonEmptyIterator, nev};
 use type_families::{BifunctorOnce, FunctorOnce};
 
 use derive_more::{Display, From};
@@ -272,7 +272,8 @@ pub enum NewFinalHeaderOffsetsError {
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum CheckNextdataError {
     Overflow(DatasetOverflowError<HeaderOffsetsName>),
-    Nextdata(DatasetNextdataEOFError),
+    EOF(DatasetNextdataEOFError),
+    PrimaryTEXT(NextdataInPrimaryError),
 }
 
 #[derive(From, Display, Error, Debug, PartialEq, Clone)]
@@ -281,6 +282,17 @@ pub enum TruncateSuppTEXTOffsetsError {
     Overlap(SuppToHeaderOffsetsValidationError),
     Overflow(DatasetOverflowError<SuppTextOffsetsName>),
 }
+
+/// Error when $NEXTDATA is before the ending offset of primary TEXT.
+#[derive(Debug, Error, PartialEq, Clone)]
+#[error(
+    "$NEXTDATA ({}) occurs before primary TEXT ends (offset = {})",
+    self.0.as_displayable(),
+    self.1
+)]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(feature = "python", pyerr(py::ParseKeyError))]
+pub struct NextdataInPrimaryError(Nextdata, RelativeOffset);
 
 #[derive(New)]
 pub(crate) struct CorrectedNextdataHeaderOutput {
@@ -472,10 +484,13 @@ impl CorrectedHeaderOffsets {
 }
 
 impl CorrectedNonEmptyHeaderOffsets {
-    // TODO check that nextdata is not in HEADER
-    /// Add $NEXTDATA without supplemental TEXT.
+    /// Add $NEXTDATA to offset data.
     ///
-    /// The caller must ensure that supplemental TEXT is not to be used.
+    /// Validate that $NEXTDATA is between the end of primary TEXT and EOF and
+    /// that all other existing offsets fit within the boundaries imposed by
+    /// $NEXTDATA.
+    ///
+    /// If $NEXTDATA either does not exist or is 0, skip all checks.
     pub(crate) fn add_nextdata(
         mut self,
         nextdata: Option<Nextdata>,
@@ -488,9 +503,17 @@ impl CorrectedNonEmptyHeaderOffsets {
             Err(e) => return LogResult::new_err(CheckNextdataError::from(e).into()),
         };
 
-        // Second, ensure $NEXTDATA does not intersect with HEADER or primary TEXT.
-
-        // TODO
+        // Second, ensure $NEXTDATA is after the ending offset of primary TEXT.
+        // This implicitly ensure that $NEXTDATA does not intersect with HEADER
+        // since HEADER always comes before primary TEXT.
+        let ptext_end = self.ptext.end();
+        if let Some(n) = nextdata
+            && u64::from(n) > 0
+            && u64::from(n) < ptext_end.0
+        {
+            let e = NextdataInPrimaryError(n, ptext_end);
+            return LogResult::new_err(e.into());
+        }
 
         // Finally, truncate offsets given new dataset length given $NEXTDATA.
         let dataset_nbytes = new_offsets.offsets().nbytes();

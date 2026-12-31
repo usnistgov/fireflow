@@ -4,7 +4,6 @@ use crate::io::AnyReader;
 use crate::logging::{
     IOErrorGroup, LogResult, SwitchableErrorResult, WarningAndIOGroupResult, io_to_log,
 };
-use crate::text::keywords::Nextdata;
 use crate::types::string_or_bytes::StringOrBytes;
 
 use derive_new::New;
@@ -21,7 +20,6 @@ use thiserror::Error;
 use std::io::{self, Read as _, Write as _};
 use std::time::{Duration, Instant};
 
-use super::byte_offsets::DatasetOffsetPair;
 use super::dataset_offsets::NaiveDatasetOffsets;
 
 #[cfg(feature = "python")]
@@ -248,6 +246,100 @@ impl HeaderReader {
     //         Err(DatasetOffsetsOverflowError::new(dataset_begin, dataset_len).into())
     //     }
     // }
+
+    pub(crate) fn test_crc(
+        &mut self,
+        crc_begin: AbsoluteOffset,
+        next_dataset_begin: AbsoluteOffset,
+        version: Version,
+        start_time: Instant,
+        conf: &ReadDatasetConfig,
+    ) -> WarningAndIOGroupResult<TestCRCOutput, CRCError, CRCError, ()> {
+        if version == Version::FCS2_0 {
+            let ret = TestCRCOutput::new(None, None, Duration::default(), start_time);
+            return LogResult::new_ok(ret);
+        }
+        let file_crc_out = io_to_log!(self.read_crc(crc_begin, next_dataset_begin));
+        let res = match file_crc_out {
+            CRCOutput::Invalid(_) => {
+                let e = CRCError::from(MissingCRCError(crc_begin));
+                let computed_crc = if matches!(conf.compute_crc, ComputeCRC::Always) {
+                    Some(io_to_log!(self.compute_crc(crc_begin)))
+                } else {
+                    None
+                };
+                SwitchableErrorResult::new_switchable3(computed_crc, (), e, conf.allow_missing_crc)
+                    .switchable_into_commutative()
+            }
+            CRCOutput::Valid(file_crc) => {
+                if matches!(conf.compute_crc, ComputeCRC::Never) {
+                    LogResult::new_ok(None)
+                } else {
+                    let computed_crc = io_to_log!(self.compute_crc(crc_begin));
+                    let e = CRCError::from(FailedChecksumError::new(file_crc, computed_crc));
+                    let flag = conf.allow_mismatch_crc;
+                    let crc_match = file_crc == 0 || file_crc == computed_crc;
+                    let v = Some(computed_crc);
+                    SwitchableErrorResult::new_switchable_ok_if3(crc_match, v, (), e, flag)
+                        .switchable_into_commutative()
+                }
+            }
+        };
+        let read_end = Instant::now();
+        let read_time = read_end.duration_since1(start_time);
+        res.map_ok_value(|computed| {
+            TestCRCOutput::new(Some(file_crc_out), computed, read_time, read_end)
+        })
+        .group()
+        .map_errors(IOErrorGroup::Pure)
+    }
+
+    fn read_crc(
+        &mut self,
+        crc_begin: AbsoluteOffset,
+        next_dataset_begin: AbsoluteOffset,
+    ) -> io::Result<CRCOutput> {
+        let remaining = next_dataset_begin
+            .checked_diff(crc_begin)
+            .expect("CRC begin offset should be within dataset boundaries");
+        let to_read = remaining.min(CRC_LEN.into());
+        let bytes = self.reader.read_bytes(crc_begin, to_read)?;
+        if bytes.len() == usize::from(CRC_LEN) {
+            // NOTE the CRC has 8 digits but must parse to a 16-bit number. It
+            // isn't clear why the CRC isn't just 5 bytes, since the max u16 is
+            // ~64k.
+            let ret = str::from_utf8(&bytes)
+                .ok()
+                .and_then(|s| s.parse::<u16>().ok())
+                .map_or_else(
+                    || CRCOutput::Invalid(StringOrBytes::from(bytes.into_owned())),
+                    CRCOutput::Valid,
+                );
+            Ok(ret)
+        } else {
+            Ok(CRCOutput::Invalid(StringOrBytes::from(bytes.into_owned())))
+        }
+    }
+
+    fn compute_crc(&mut self, crc_begin: AbsoluteOffset) -> io::Result<u16> {
+        let mut digest = Digest::new(FCS_CRC);
+        let dataset_abs_begin = self.dataset_begin;
+        match &mut self.reader {
+            AnyReader::Buffered(r) => {
+                let nbytes = crc_begin
+                    .checked_diff(dataset_abs_begin)
+                    .expect("CRC begin offset should be after the beginning of the dataset");
+                dataset_abs_begin.seek_from(r)?;
+                io::copy(&mut r.take(nbytes.0), &mut digest)?;
+            }
+            AnyReader::Mmap(r) => {
+                let bytes = dataset_abs_begin.slice_to(crc_begin, r);
+                digest.write_all(bytes)?;
+            }
+        }
+        let crc = u16::try_from(digest.finalize()).expect("CRC should be 16 bit");
+        Ok(crc)
+    }
 }
 
 // impl TEXTReader {
@@ -259,100 +351,6 @@ impl HeaderReader {
 //     ) -> Result<Self, NewTEXTReaderError> {
 //         let hdr = HeaderReader::try_new(reader, dataset_offset, start_time)?;
 //         Ok(hdr.maybe_with_dataset_length(dataset_len)?)
-//     }
-
-//     pub(crate) fn test_crc(
-//         &mut self,
-//         crc_begin: AbsoluteOffset,
-//         next_dataset_begin: AbsoluteOffset,
-//         version: Version,
-//         start_time: Instant,
-//         conf: &ReadDatasetConfig,
-//     ) -> WarningAndIOGroupResult<TestCRCOutput, CRCError, CRCError, ()> {
-//         if version == Version::FCS2_0 {
-//             let ret = TestCRCOutput::new(None, None, Duration::default(), start_time);
-//             return LogResult::new_ok(ret);
-//         }
-//         let file_crc_out = io_to_log!(self.read_crc(crc_begin, next_dataset_begin));
-//         let res = match file_crc_out {
-//             CRCOutput::Invalid(_) => {
-//                 let e = CRCError::from(MissingCRCError(crc_begin));
-//                 let computed_crc = if matches!(conf.compute_crc, ComputeCRC::Always) {
-//                     Some(io_to_log!(self.compute_crc(crc_begin)))
-//                 } else {
-//                     None
-//                 };
-//                 SwitchableErrorResult::new_switchable3(computed_crc, (), e, conf.allow_missing_crc)
-//                     .switchable_into_commutative()
-//             }
-//             CRCOutput::Valid(file_crc) => {
-//                 if matches!(conf.compute_crc, ComputeCRC::Never) {
-//                     LogResult::new_ok(None)
-//                 } else {
-//                     let computed_crc = io_to_log!(self.compute_crc(crc_begin));
-//                     let e = CRCError::from(FailedChecksumError::new(file_crc, computed_crc));
-//                     let flag = conf.allow_mismatch_crc;
-//                     let crc_match = file_crc == 0 || file_crc == computed_crc;
-//                     let v = Some(computed_crc);
-//                     SwitchableErrorResult::new_switchable_ok_if3(crc_match, v, (), e, flag)
-//                         .switchable_into_commutative()
-//                 }
-//             }
-//         };
-//         let read_end = Instant::now();
-//         let read_time = read_end.duration_since1(start_time);
-//         res.map_ok_value(|computed| {
-//             TestCRCOutput::new(Some(file_crc_out), computed, read_time, read_end)
-//         })
-//         .group()
-//         .map_errors(IOErrorGroup::Pure)
-//     }
-
-//     fn read_crc(
-//         &mut self,
-//         crc_begin: AbsoluteOffset,
-//         next_dataset_begin: AbsoluteOffset,
-//     ) -> io::Result<CRCOutput> {
-//         let remaining = next_dataset_begin
-//             .checked_diff(crc_begin)
-//             .expect("CRC begin offset should be within dataset boundaries");
-//         let to_read = remaining.min(CRC_LEN.into());
-//         let bytes = self.inner.read_bytes(crc_begin, to_read)?;
-//         if bytes.len() == usize::from(CRC_LEN) {
-//             // NOTE the CRC has 8 digits but must parse to a 16-bit number. It
-//             // isn't clear why the CRC isn't just 5 bytes, since the max u16 is
-//             // ~64k.
-//             let ret = str::from_utf8(&bytes)
-//                 .ok()
-//                 .and_then(|s| s.parse::<u16>().ok())
-//                 .map_or_else(
-//                     || CRCOutput::Invalid(StringOrBytes::from(bytes.into_owned())),
-//                     CRCOutput::Valid,
-//                 );
-//             Ok(ret)
-//         } else {
-//             Ok(CRCOutput::Invalid(StringOrBytes::from(bytes.into_owned())))
-//         }
-//     }
-
-//     fn compute_crc(&mut self, crc_begin: AbsoluteOffset) -> io::Result<u16> {
-//         let mut digest = Digest::new(FCS_CRC);
-//         let dataset_abs_begin = self.dataset_abs_begin();
-//         match &mut self.inner {
-//             AnyReader::Buffered(r) => {
-//                 let nbytes = crc_begin
-//                     .checked_diff(dataset_abs_begin)
-//                     .expect("CRC begin offset should be after the beginning of the dataset");
-//                 dataset_abs_begin.seek_from(r)?;
-//                 io::copy(&mut r.take(nbytes.0), &mut digest)?;
-//             }
-//             AnyReader::Mmap(r) => {
-//                 let bytes = dataset_abs_begin.slice_to(crc_begin, r);
-//                 digest.write_all(bytes)?;
-//             }
-//         }
-//         let crc = u16::try_from(digest.finalize()).expect("CRC should be 16 bit");
-//         Ok(crc)
 //     }
 
 //     pub(crate) fn dataset_offsets(&self) -> &DatasetOffsetsFromNextdata {

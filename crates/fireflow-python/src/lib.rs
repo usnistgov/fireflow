@@ -1,4 +1,4 @@
-//! Python interface for
+//! Python interface for pyreflow
 //!
 //! Just turn back now, this is almost pure macro-insanity.
 //!
@@ -58,11 +58,11 @@ use fireflow_core::api;
 use fireflow_core::config as cfg;
 use fireflow_core::core;
 use fireflow_core::data::{self, LayoutByteOrder as _, LayoutDatatype as _, PhantomInto as _};
-use fireflow_core::header::{HeaderMetadata, OriginalHeaderOffsets};
+use fireflow_core::header::{HeaderMetadata, OriginalOffsets};
 use fireflow_core::match_map_uint;
 use fireflow_core::meas;
 use fireflow_core::segment;
-use fireflow_core::segment::read::FinalHeaderOffsets;
+use fireflow_core::segment::read::FinalOffsets;
 use fireflow_core::text::byteord::{ArrayByteOrd, Endian};
 use fireflow_core::text::gating::{self, Region};
 use fireflow_core::text::keywords as kws;
@@ -119,16 +119,16 @@ fpp::impl_config_defaults!(cfg::ReadFlatDatasetFromKeywordsConfig);
 fpp::impl_config_defaults_newcore!(cfg::NewCoreTEXTConfig);
 fpp::impl_config_defaults_newcore!(cfg::NewCoreDatasetConfig);
 
-fpp::impl_py_header!(HeaderMetadata);
-fpp::impl_py_header_offsets!(FinalHeaderOffsets);
-fpp::impl_py_original_header_offsets!(OriginalHeaderOffsets);
+fpp::impl_py_header_output!(api::HeaderOutput);
+fpp::impl_py_header_metadata!(HeaderMetadata);
+fpp::impl_py_final_offsets!(FinalOffsets);
+fpp::impl_py_original_offsets!(OriginalOffsets);
 fpp::impl_py_valid_keywords!(api::ValidKeywords);
 fpp::impl_py_std_diagnostics!(core::StdTEXTDiagnostics);
 fpp::impl_py_data_schema_diagnostics!(data::DataSchemaDiagnostics);
 fpp::impl_py_dataset_offsets!(core::DatasetOffsets);
 
 fpp::impl_py_flat_text_output!(api::FlatTEXTOutput);
-fpp::impl_py_header_supp!(api::HeaderAndSuppOffsets);
 fpp::impl_py_flat_dataset_output!(api::FlatDatasetOutput);
 fpp::impl_py_flat_text_diagnostics!(api::FlatTEXTDiagnostics);
 fpp::impl_py_split_text_diagnostics!(api::SplitTEXTDiagnostics);

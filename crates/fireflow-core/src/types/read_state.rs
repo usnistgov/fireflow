@@ -167,9 +167,9 @@ impl HeaderReader {
         self.reader
     }
 
-    pub(crate) fn reader(&self) -> &AnyReader {
-        &self.reader
-    }
+    // pub(crate) fn reader(&self) -> &AnyReader {
+    //     &self.reader
+    // }
 
     pub(crate) fn reader_mut(&mut self) -> &mut AnyReader {
         &mut self.reader
@@ -188,63 +188,6 @@ impl HeaderReader {
         NaiveDatasetOffsets::try_new(dataset_begin, file_len)
             .expect("this should have been checked upon creation")
     }
-
-    // pub(crate) fn into_text_reader_nextdata(
-    //     self,
-    //     nd: Nextdata,
-    // ) -> Result<TEXTReader, HeaderReaderWithDatasetLenError> {
-    //     self.try_with_dataset_length(NBytes(u64::from(nd)), true)
-    // }
-
-    // // this should only be called if $NEXTDATA is 0 or missing (if allowed)
-    // pub(crate) fn into_text_reader_no_nextdata(self) -> TEXTReader {
-    //     let offsets = self.naive_dataset_offsets();
-    //     let state = ReadDatasetState {
-    //         inner: DatasetOffsetsFromNextdata::new(offsets, false),
-    //         start_time: self.state.start_time,
-    //     };
-    //     DatasetReader {
-    //         reader: self.reader,
-    //         state,
-    //     }
-    // }
-
-    // fn maybe_with_dataset_length(
-    //     self,
-    //     dataset_len: Option<DatasetLen>,
-    // ) -> Result<TEXTReader, HeaderReaderWithDatasetLenError> {
-    //     if let Some(dl) = dataset_len {
-    //         self.try_with_dataset_length(dl, false)
-    //     } else {
-    //         Ok(self.into_text_reader_no_nextdata())
-    //     }
-    // }
-
-    // fn try_with_dataset_length(
-    //     self,
-    //     dataset_len: DatasetLen,
-    //     from_nextdata: bool,
-    // ) -> Result<TEXTReader, HeaderReaderWithDatasetLenError> {
-    //     let file_len = self.reader.file_len();
-    //     let dataset_begin = self.state.inner;
-    //     if let Some(offsets) = DatasetOffsetPair::try_new(dataset_begin, dataset_len) {
-    //         if offsets.end().0 <= self.reader.file_len().0 {
-    //             let file_offsets = DatasetOffsetsFromNextdata::new(offsets, from_nextdata);
-    //             let state = ReadDatasetState {
-    //                 inner: file_offsets,
-    //                 start_time: self.state.start_time,
-    //             };
-    //             Ok(DatasetReader {
-    //                 reader: self.reader,
-    //                 state,
-    //             })
-    //         } else {
-    //             Err(DatasetLenEOFError::new(dataset_begin, dataset_len, file_len).into())
-    //         }
-    //     } else {
-    //         Err(DatasetOffsetsOverflowError::new(dataset_begin, dataset_len).into())
-    //     }
-    // }
 
     pub(crate) fn test_crc(
         &mut self,

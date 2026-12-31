@@ -4467,13 +4467,13 @@ class TestConfig:
         path: Path,
         v: str,
         text_diff: tuple[int, int] = (0, 0),
-        header_data: pt.FinalOffsets = (0, 0),
-        header_analysis: pt.FinalOffsets = (0, 0),
+        header_data: pt.FinalOffsetsPair = (0, 0),
+        header_analysis: pt.FinalOffsetsPair = (0, 0),
         other_width: int = 8,
         other_segs: list[tuple[int, int]] = [],
         delim: int = 47,
         kws: dict[str, str] = {},
-        stext: pt.FinalOffsets | None = (0, 0),
+        stext: pt.FinalOffsetsPair | None = (0, 0),
         nextdata: int | None = 0,
         rest: bytes = b"",
     ) -> None:
@@ -4515,15 +4515,15 @@ class TestConfig:
         path: Path,
         v: str,
         text_diff: tuple[int, int] = (0, 0),
-        header_data: pt.FinalOffsets = (0, 0),
-        header_analysis: pt.FinalOffsets = (0, 0),
+        header_data: pt.FinalOffsetsPair = (0, 0),
+        header_analysis: pt.FinalOffsetsPair = (0, 0),
         other_width: int = 8,
         other_segs: list[tuple[int, int]] = [],
         delim: int = 47,
         kws: dict[str, str] = {},
-        stext: pt.FinalOffsets | None = (0, 0),
-        text_data: pt.FinalOffsets | None = (0, 0),
-        text_analysis: pt.FinalOffsets | None = (0, 0),
+        stext: pt.FinalOffsetsPair | None = (0, 0),
+        text_data: pt.FinalOffsetsPair | None = (0, 0),
+        text_analysis: pt.FinalOffsetsPair | None = (0, 0),
         nextdata: int | None = 0,
         par: int | None = 0,
         tot: int | None = 0,
@@ -4670,16 +4670,16 @@ class TestConfig:
             rest=b"\0\0\0\0",
         )
 
-        def go(f: pt.AllowHeaderTextOffsetMismatch) -> pt.FinalOffsets:
+        def go(f: pt.AllowHeaderTextOffsetMismatch) -> pt.FinalOffsetsPair:
             core, uncore = pf.api.fcs_read_std_text(
                 path,
                 allow_header_text_offset_mismatch=f,
                 time_meas_pattern="",
             )
             if is_analysis:
-                return uncore.dataset_offsets.final_analysis_offsets
+                return uncore.final_offsets.analysis
             else:
-                return uncore.dataset_offsets.final_data_offsets
+                return uncore.final_offsets.data
 
         if version == "FCS2.0":
             assert go("error") == real_header
@@ -4907,7 +4907,7 @@ class TestConfig:
             process_supp_text="ignore",
         )
         # note, second offset is next byte and not last byte
-        assert out.flat_diagnostics.header_supp.header.final_offsets.text == (58, 59)
+        assert out.final_offsets.text == (58, 59)
 
     @all_versions
     def test_overlap_correction_limit(
@@ -4937,7 +4937,7 @@ class TestConfig:
 
         def go(corr: tuple[int, int]) -> pfa.SuppTEXTOffsetsOutput:
             out = pf.api.fcs_read_flat_text(p, supp_text_correction=corr)
-            return out.flat_diagnostics.header_supp.supp_text
+            return out.flat_diagnostics.supp_text
 
         if version == "FCS2.0":
             # 2.0 shouldn't parse supp text at all
@@ -4984,13 +4984,13 @@ class TestConfig:
 
         def go2(f: TriFlag) -> pt.SuppTEXTOffsetsOriginType:
             out = pf.api.fcs_read_flat_text(p, allow_duplicated_supp_text=f)
-            return out.flat_diagnostics.header_supp.supp_text.origin_type
+            return out.flat_diagnostics.supp_text.origin_type
 
         def go3(
             f: TriFlag,
-        ) -> tuple[pt.SuppTEXTOffsetsOriginType, pt.FinalOffsets | None]:
+        ) -> tuple[pt.SuppTEXTOffsetsOriginType, pt.FinalOffsetsPair | None]:
             out = pf.api.fcs_read_flat_text(p, allow_duplicated_supp_text=f)
-            sout = out.flat_diagnostics.header_supp.supp_text
+            sout = out.flat_diagnostics.supp_text
             return (sout.origin_type, sout.final_offsets)
 
         # no supp text in 2.0 so no error
@@ -4998,12 +4998,12 @@ class TestConfig:
             self._test_tri_flag_nofail(go2, "empty")
         else:
             comp: pt.SuppTEXTOffsetsOriginType = "dup_ptext"
-            offsets: pt.FinalOffsets | None = None
+            offsets: pt.FinalOffsetsPair | None = None
             self._test_tri_flag(go3, (comp, offsets), [pf.FileLayoutError])
 
             out3 = pf.api.fcs_read_flat_text(
                 p, process_supp_text="ignore"
-            ).flat_diagnostics.header_supp.supp_text
+            ).flat_diagnostics.supp_text
             assert out3.final_offsets is None
 
     @all_versions
@@ -5026,14 +5026,15 @@ class TestConfig:
 
         def go2(f: TriFlag) -> pt.SuppTEXTOffsetsOriginType:
             out = pf.api.fcs_read_flat_text(p, allow_duplicated_supp_text=f)
-            h = out.flat_diagnostics.header_supp
-            return h.supp_text.origin_type
+            return out.flat_diagnostics.supp_text.origin_type
 
-        Out3 = tuple[pt.SuppTEXTOffsetsOriginType, pt.FinalOffsets | None, int | None]
+        Out3 = tuple[
+            pt.SuppTEXTOffsetsOriginType, pt.FinalOffsetsPair | None, int | None
+        ]
 
         def go3(f: TriFlag) -> Out3:
             out = pf.api.fcs_read_flat_text(p, allow_duplicated_supp_text=f)
-            s = out.flat_diagnostics.header_supp.supp_text
+            s = out.flat_diagnostics.supp_text
             return (s.origin_type, s.final_offsets, s.other_index)
 
         # no supp text in 2.0 so no error
@@ -5045,16 +5046,12 @@ class TestConfig:
             self._test_tri_flag(go3, comp1, [pf.FileLayoutError])
 
             out = pf.api.fcs_read_flat_text(p, process_supp_text="ignore")
-            sout = out.flat_diagnostics.header_supp.supp_text
+            sout = out.flat_diagnostics.supp_text
             assert sout.origin_type == "ignored"
             assert sout.final_offsets is None
             assert sout.original_offsets == stext_coords
-            assert (
-                out.flat_diagnostics.header_supp.header.final_offsets.others is not None
-            )
-            assert out.flat_diagnostics.header_supp.header.final_offsets.others[0] == [
-                (0, real_stext_coords)
-            ]
+            assert out.final_offsets.others is not None
+            assert out.final_offsets.others[0] == [(0, real_stext_coords)]
 
     # TODO add test for supp test -> other conversion
 
@@ -5290,7 +5287,7 @@ class TestConfig:
 
         def go(f: TriFlag) -> pt.SuppTEXTOffsetsOriginType:
             out = pf.api.fcs_read_flat_text(p, allow_missing_supp_text=f)
-            return out.flat_diagnostics.header_supp.supp_text.origin_type
+            return out.flat_diagnostics.supp_text.origin_type
 
         if version in ["FCS2.0", "FCS3.2"]:
             # supp text doesn't exist in 2.0 and is optional in 3.2, so no
@@ -5335,7 +5332,7 @@ class TestConfig:
 
         def go(f: TriFlag) -> int | None:
             out = pf.api.fcs_read_flat_text(p, allow_missing_nextdata=f)
-            return out.flat_diagnostics.header_supp.nextdata
+            return out.flat_diagnostics.nextdata
 
         self._test_tri_flag(go, None, [pf.ParseKeywordValueError])
 
@@ -6214,13 +6211,13 @@ class TestConfig:
         p = tmp_path / "thing.fcs"
         self.mock_header_std_text(p, version, text_data=(0, -1))
 
-        def go(f: tuple[int, int]) -> pt.FinalOffsets:
+        def go(f: tuple[int, int]) -> pt.FinalOffsetsPair:
             core, uncore = pf.api.fcs_read_std_text(
                 p,
                 text_data_correction=f,
                 time_meas_pattern="",
             )
-            return uncore.dataset_offsets.final_data_offsets
+            return uncore.final_offsets.data
 
         if version == "FCS2.0":
             assert go((0, 0)) == (0, 0)
@@ -6238,13 +6235,13 @@ class TestConfig:
         p = tmp_path / "thing.fcs"
         self.mock_header_std_text(p, version, text_analysis=(0, -1))
 
-        def go(f: tuple[int, int]) -> pt.FinalOffsets:
+        def go(f: tuple[int, int]) -> pt.FinalOffsetsPair:
             core, uncore = pf.api.fcs_read_std_text(
                 p,
                 text_analysis_correction=f,
                 time_meas_pattern="",
             )
-            return uncore.dataset_offsets.final_analysis_offsets
+            return uncore.final_offsets.analysis
 
         if version == "FCS2.0":
             assert go((0, 0)) == (0, 0)
@@ -6266,13 +6263,13 @@ class TestConfig:
         p = tmp_path / "thing.fcs"
         self.mock_header_std_text(p, version, text_data=(0, -1))
 
-        def go(f: bool) -> pt.FinalOffsets:
+        def go(f: bool) -> pt.FinalOffsetsPair:
             core, uncore = pf.api.fcs_read_std_text(
                 p,
                 ignore_text_data_offsets=f,
                 time_meas_pattern="",
             )
-            return uncore.dataset_offsets.final_data_offsets
+            return uncore.final_offsets.data
 
         if version == "FCS2.0":
             self._test_config_flag_nofail(go, (0, 0))
@@ -6287,13 +6284,13 @@ class TestConfig:
         p = tmp_path / "thing.fcs"
         self.mock_header_std_text(p, version, text_data=(0, 0), text_analysis=(0, -1))
 
-        def go(f: bool) -> pt.FinalOffsets:
+        def go(f: bool) -> pt.FinalOffsetsPair:
             core, uncore = pf.api.fcs_read_std_text(
                 p,
                 ignore_text_analysis_offsets=f,
                 time_meas_pattern="",
             )
-            return uncore.dataset_offsets.final_analysis_offsets
+            return uncore.final_offsets.analysis
 
         if version == "FCS2.0":
             self._test_config_flag_nofail(go, (0, 0))
@@ -6330,13 +6327,13 @@ class TestConfig:
         p = tmp_path / "thing.fcs"
         self.mock_header_std_text(p, version, text_data=None)
 
-        def go(f: TriFlag) -> pt.FinalOffsets:
+        def go(f: TriFlag) -> pt.FinalOffsetsPair:
             core, uncore = pf.api.fcs_read_std_text(
                 p,
                 allow_missing_required_offsets=f,
                 time_meas_pattern="",
             )
-            return uncore.dataset_offsets.final_data_offsets
+            return uncore.final_offsets.data
 
         if version == "FCS2.0":
             assert go("false") == (0, 0)
@@ -6361,13 +6358,13 @@ class TestConfig:
         p = tmp_path / "thing.fcs"
         self.mock_header_std_text(p, version, text_analysis=None)
 
-        def go(f: TriFlag) -> pt.FinalOffsets:
+        def go(f: TriFlag) -> pt.FinalOffsetsPair:
             core, uncore = pf.api.fcs_read_std_text(
                 p,
                 allow_missing_required_offsets=f,
                 time_meas_pattern="",
             )
-            return uncore.dataset_offsets.final_analysis_offsets
+            return uncore.final_offsets.analysis
 
         if version in ["FCS2.0", "FCS3.2"]:
             assert go("false") == (0, 0)
@@ -6529,7 +6526,7 @@ class TestConfig:
         ],
     )
     def test_allow_uneven_event_width(
-        self, version: pt.FCSVersion, data_seg: pt.FinalOffsets, tmp_path: Path
+        self, version: pt.FCSVersion, data_seg: pt.FinalOffsetsPair, tmp_path: Path
     ) -> None:
         """Test the allow_uneven_event_width arg."""
         p = tmp_path / "thing.fcs"
@@ -6569,7 +6566,7 @@ class TestConfig:
         ],
     )
     def test_allow_tot_mismatch(
-        self, version: pt.FCSVersion, data_seg: pt.FinalOffsets, tmp_path: Path
+        self, version: pt.FCSVersion, data_seg: pt.FinalOffsetsPair, tmp_path: Path
     ) -> None:
         """Test the allow_tot_mistmatch arg."""
         p = tmp_path / "thing.fcs"
@@ -6608,7 +6605,7 @@ class TestConfig:
         ],
     )
     def test_truncate_range_datatypes_int(
-        self, version: pt.FCSVersion, data_seg: pt.FinalOffsets, tmp_path: Path
+        self, version: pt.FCSVersion, data_seg: pt.FinalOffsetsPair, tmp_path: Path
     ) -> None:
         """Test $PnR truncation on read (int case).
 
@@ -6726,7 +6723,7 @@ class TestConfig:
         ],
     )
     def test_truncate_range_datatypes_float(
-        self, version: pt.FCSVersion, data_seg: pt.FinalOffsets, tmp_path: Path
+        self, version: pt.FCSVersion, data_seg: pt.FinalOffsetsPair, tmp_path: Path
     ) -> None:
         """Test range truncation on read (float case).
 
@@ -8061,7 +8058,7 @@ class TestReadWrite:
         assert core.cyt == nu_core.cyt
         assert core == nu_core
         # supp text should have non-zero offsets in new file
-        assert un_core.flat_diagnostics.header_supp.supp_text is not None
+        assert un_core.flat_diagnostics.supp_text is not None
 
 
 # Ensure pydantic classes match their corresponding API functions. This is
@@ -8107,7 +8104,20 @@ class TestPydantic:
         pydantic_seen = []
 
         # ignore kw args that are not supposed to be in pydantic classes
-        ignore = ["dataset_offset", "dataset_len", "scan", "mmap"]
+        ignore = [
+            "original_data",
+            "original_analysis",
+            "ptext",
+            "stext",
+            "data",
+            "analysis",
+            "others",
+            "nextdata",
+            "dataset_offset",
+            "dataset_len",
+            "scan",
+            "mmap",
+        ]
 
         # get dict of pydantic attrs and types
         sig = ins.signature(pydantic_class)

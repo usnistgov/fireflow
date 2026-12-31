@@ -12,7 +12,7 @@ use crate::logging::{
 };
 use crate::segment::read::{
     GuessOtherWidthError, HeaderAnalysisOffsets, HeaderDataOffsets, HeaderOffsets,
-    HeaderOffsetsError, HeaderOffsetsName, HeaderToHeaderOffsetsOverlap, OriginalOffsets,
+    HeaderOffsetsError, HeaderOffsetsName, HeaderToHeaderOffsetsOverlap, OriginalOffsetsPair,
     OtherOffsetOutput, OtherOffsets20, PrimaryTextOffsets,
 };
 use crate::segment::write::{
@@ -69,14 +69,14 @@ use {
 /// The uncorrected segments from the HEADER
 #[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-pub struct OriginalHeaderOffsets {
-    pub text: OriginalOffsets,
-    pub data: OriginalOffsets,
-    pub analysis: OriginalOffsets,
-    pub other: Vec<OriginalOffsets>,
+pub struct OriginalOffsets {
+    pub text: OriginalOffsetsPair,
+    pub data: OriginalOffsetsPair,
+    pub analysis: OriginalOffsetsPair,
+    pub other: Vec<OriginalOffsetsPair>,
 }
 
-impl OriginalHeaderOffsets {
+impl OriginalOffsets {
     pub(crate) fn as_dataset(&self) -> OriginalDatasetHeaderOffsets {
         OriginalDatasetHeaderOffsets {
             data: self.data,
@@ -90,8 +90,8 @@ impl OriginalHeaderOffsets {
 #[derive(New)]
 #[new(visibility = "pub(crate)")]
 pub struct OriginalDatasetHeaderOffsets {
-    pub(crate) data: OriginalOffsets,
-    pub(crate) analysis: OriginalOffsets,
+    pub(crate) data: OriginalOffsetsPair,
+    pub(crate) analysis: OriginalOffsetsPair,
 }
 
 /// Keyword scores for all versions generated when guessing version
@@ -154,7 +154,7 @@ pub struct HeaderMetadata {
     pub version: Version,
 
     /// The offsets as originally written in the FCS file.
-    pub original_offsets: OriginalHeaderOffsets,
+    pub original_offsets: OriginalOffsets,
 
     /// Overlaps between offsets from HEADER that were corrected.
     pub overlaps: Vec<HeaderToHeaderOffsetsOverlap>,
@@ -218,8 +218,7 @@ impl ParsedHeaderOutput {
             })
             .and_then_commutative(|(primary, other)| {
                 let (os_final, os_orig, dark_other) = other.finalize();
-                let original =
-                    OriginalHeaderOffsets::new(text_orig, data_orig, analysis_orig, os_orig);
+                let original = OriginalOffsets::new(text_orig, data_orig, analysis_orig, os_orig);
                 let d = reader.dataset_begin();
                 CorrectedHeaderOffsets::try_new_with_limit(primary, os_final, limit)
                     .map_errors(HeaderError::from)
@@ -241,9 +240,9 @@ impl ParsedHeaderOutput {
 #[derive(New)]
 struct ReqHeader {
     version: Version,
-    text: (PrimaryTextOffsets, OriginalOffsets),
-    data: (HeaderDataOffsets, OriginalOffsets),
-    analysis: (HeaderAnalysisOffsets, OriginalOffsets),
+    text: (PrimaryTextOffsets, OriginalOffsetsPair),
+    data: (HeaderDataOffsets, OriginalOffsetsPair),
+    analysis: (HeaderAnalysisOffsets, OriginalOffsetsPair),
 }
 
 impl ReqHeader {

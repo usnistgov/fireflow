@@ -56,9 +56,9 @@ use crate::meas::{
     VersionMeasSet, impl_ref_specific_ro, impl_ref_specific_rw,
 };
 use crate::segment::read::{
-    FinalHeaderOffsets, FinalOffsets, FinalOtherOffsets, HalfParsedOffset, IndexedOtherOffsets,
+    FinalOffsets, FinalOffsetsPair, FinalOtherOffsets, HalfParsedOffset, IndexedOtherOffsets,
     KeyedOptSegmentWithDefault as _, KeyedReqSegmentWithDefault as _, OffsetPairsOverlapError,
-    OffsetsMismatchError, OptOffsetsWithDefaultWarning, OriginalOffsets,
+    OffsetsMismatchError, OptOffsetsWithDefaultWarning, OriginalOffsetsPair,
     ReqOffsetsWithDefaultError, ReqOffsetsWithDefaultWarning, TextOffsetsName, TextOffsetsOverflow,
     TextToHeaderOrSuppOffsetsOverlap,
 };
@@ -821,7 +821,7 @@ pub struct NewStdDatasetFromKwsOutput {
     pub dataset: StdDatasetFromKwsOutput,
 
     /// Offsets after corrections have been applied.
-    pub final_offsets: FinalHeaderOffsets,
+    pub final_offsets: FinalOffsets,
 }
 
 /// Output when making standardized TEXT+DATA
@@ -956,7 +956,7 @@ pub enum TEXTOffsetsOrigin {
     #[default]
     EmptyTEXT,
     /// TEXT offsets were present but ignored.
-    Ignored(Option<OriginalOffsets>),
+    Ignored(Option<OriginalOffsetsPair>),
     /// TEXT offsets are required but could not be parsed.
     // TODO this could either mean the offsets were entirely missing or that
     // they were present but could not be parsed into numbers.
@@ -966,11 +966,11 @@ pub enum TEXTOffsetsOrigin {
     /// This only applies to ANALYSIS offsets in FCS 3.2.
     HalfParsed(HalfParsedOffset),
     /// TEXT offsets are required but were numerically malformed.
-    Malformed(OriginalOffsets),
+    Malformed(OriginalOffsetsPair),
     /// TEXT offsets present and match HEADER exactly.
     Match,
     /// TEXT offsets present and mismatch HEADER, latter were chosen
-    MismatchHeader(OriginalOffsets),
+    MismatchHeader(OriginalOffsetsPair),
     /// TEXT offsets present and mismatch HEADER, former were chosen
     MismatchTEXT(MismatchedTEXTOffsetOrigin),
 }
@@ -980,7 +980,7 @@ pub enum TEXTOffsetsOrigin {
 #[new(visibility = "pub")]
 pub struct MismatchedTEXTOffsetOrigin {
     header_is_empty: bool,
-    uncorr: OriginalOffsets,
+    uncorr: OriginalOffsetsPair,
     overlaps: Vec<TextToHeaderOrSuppOffsetsOverlap>,
     overflow: Option<TextOffsetsOverflow>,
 }
@@ -6472,13 +6472,13 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         std: &StdKeywords,
         pnonstd: PseudoNonStdKeywords,
         nonstd: NonStdKeywords,
-        original_data: OriginalOffsets,
-        original_analysis: OriginalOffsets,
-        ptext: FinalOffsets,
-        stext: FinalOffsets,
-        data: FinalOffsets,
-        analysis: FinalOffsets,
-        other: Option<FinalOtherOffsets>,
+        original_data: OriginalOffsetsPair,
+        original_analysis: OriginalOffsetsPair,
+        ptext: FinalOffsetsPair,
+        stext: FinalOffsetsPair,
+        data: FinalOffsetsPair,
+        analysis: FinalOffsetsPair,
+        other: FinalOtherOffsets,
         nextdata: Option<Nextdata>,
         dataset_begin: DatasetOffset,
         scan_next_dataset: bool,
@@ -7538,7 +7538,7 @@ impl TEXTOffsetsOrigin {
     #[cfg(feature = "python")]
     pub fn py_try_new(
         level: py::TEXTOffsetOriginType,
-        uncorr: Option<OriginalOffsets>,
+        uncorr: Option<OriginalOffsetsPair>,
         overlaps: Vec<TextToHeaderOrSuppOffsetsOverlap>,
         overflow: Option<TextOffsetsOverflow>,
         half_offsets: Option<(i128, bool)>,
@@ -7603,7 +7603,7 @@ impl TEXTOffsetsOrigin {
 
     #[cfg(feature = "python")]
     #[must_use]
-    pub fn py_original_offsets(&self) -> Option<OriginalOffsets> {
+    pub fn py_original_offsets(&self) -> Option<OriginalOffsetsPair> {
         match self {
             Self::EmptyTEXT | Self::Unparsed | Self::Match | Self::HalfParsed(_) => None,
             Self::MismatchHeader(u) | Self::Malformed(u) => Some(*u),

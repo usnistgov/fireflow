@@ -9,15 +9,15 @@ use crate::logging::{
 use crate::macros::def_summary;
 use crate::segment::read::{
     AnyAnalysisOffsets, AnyDataOffsets, AnyNonEmptyDataOffsetsMut, AnyRegion, AreNamedOffsets,
-    DatasetOverflowError, FinalHeaderOffsets, FinalOffsets, FinalOtherOffsets, HasOneName,
-    HasRegion, HasSource, HeaderAnalysisOffsets, HeaderDataOffsets,
-    HeaderOffsetPairOverlapOverlapError, HeaderOffsetsName, HeaderOffsetsOverflow,
-    HeaderOrSuppOffsetsName, HeaderOrTextOffsets, HeaderToHeaderOffsetsOverlap, InHeaderError,
-    IndexedFinalOtherOffsets, IndexedOtherOffsets, IsAbsoluteOffsetPair as _, IsDataOrAnalysis,
-    IsOffsetPair, NonEmptyOffsetsMut, OffsetPairsOverlapError, Offsets, OffsetsOverflow,
-    OffsetsOverlap, OtherOffsets20, OverflowResult, OverlapResult, PrimaryNonEmptyTextOffsets,
-    PrimaryTextOffsets, SuppTextOffsetsName, SuppToHeaderOffsetsOverlap, SupplementalTextOffsets,
-    TEXTOffsets, TextOffsetsName, TextToHeaderOffsetsOverlap, TextToHeaderOrSuppOffsetsOverlap,
+    DatasetOverflowError, FinalOffsets, FinalOffsetsPair, FinalOtherOffsets, HasOneName, HasRegion,
+    HasSource, HeaderAnalysisOffsets, HeaderDataOffsets, HeaderOffsetPairOverlapOverlapError,
+    HeaderOffsetsName, HeaderOffsetsOverflow, HeaderOrSuppOffsetsName, HeaderOrTextOffsets,
+    HeaderToHeaderOffsetsOverlap, InHeaderError, IndexedFinalOtherOffsets, IndexedOtherOffsets,
+    IsAbsoluteOffsetPair as _, IsDataOrAnalysis, IsOffsetPair, NonEmptyOffsetsMut,
+    OffsetPairsOverlapError, Offsets, OffsetsOverflow, OffsetsOverlap, OtherOffsets20,
+    OverflowResult, OverlapResult, PrimaryNonEmptyTextOffsets, PrimaryTextOffsets,
+    SuppTextOffsetsName, SuppToHeaderOffsetsOverlap, SupplementalTextOffsets, TEXTOffsets,
+    TextOffsetsName, TextToHeaderOffsetsOverlap, TextToHeaderOrSuppOffsetsOverlap,
 };
 use crate::text::keywords::Nextdata;
 use crate::types::byte_offsets::SegmentOffsetPair;
@@ -98,7 +98,7 @@ impl OtherOffsetsAndWidth {
         let xs = (&self.offsets)
             .into_nonempty_iter()
             .map(|i| {
-                let o = FinalOffsets::from_offsets(&i.offsets);
+                let o = FinalOffsetsPair::from_offsets(&i.offsets);
                 IndexedFinalOtherOffsets::new(i.index, o)
             })
             .collect();
@@ -214,7 +214,7 @@ pub type CorrectedTEXTOffsets = CorrectedOffsets_<
 /// In addition to previous validation:
 /// 1. Ensure DATA and ANALYSIS do not overlap anything else
 /// 2. Ensure DATA and ANALYSIS do not exceed EOF or $NEXTDATA
-pub(crate) type CorrectedDatasetOffsets = CorrectedOffsets_<
+pub type CorrectedDatasetOffsets = CorrectedOffsets_<
     PrimaryNonEmptyTextOffsets,
     SupplementalTextOffsets,
     AnyDataOffsets,
@@ -508,7 +508,7 @@ impl CorrectedHeaderOffsets {
         ];
         self.other
             .iter_mut()
-            .flat_map(|ow| ow.iter_mut())
+            .flat_map(OtherOffsetsAndWidth::iter_mut)
             .filter_map(|(i, x)| {
                 x.as_nonempty_mut()
                     .map(|y| AnyNonPrimaryTextHeaderOffsetsMut::Other(y, i))
@@ -585,6 +585,11 @@ impl CorrectedNonEmptyHeaderOffsets {
         LogResult::new_from_err_iter(errors, out, ())
     }
 }
+
+type SuppErrorsOutput = (
+    Option<OffsetsOverflow<SuppTextOffsetsName>>,
+    Vec<SuppToHeaderOffsetsOverlap>,
+);
 
 impl CorrectedNextdataHeaderOffsets {
     pub(crate) fn without_supp(self) -> CorrectedTEXTOffsets {
@@ -676,14 +681,7 @@ impl CorrectedNextdataHeaderOffsets {
         &mut self,
         stext: &mut SupplementalTextOffsets,
         conf: &C,
-    ) -> ErrorsResult<
-        (
-            Option<OffsetsOverflow<SuppTextOffsetsName>>,
-            Vec<SuppToHeaderOffsetsOverlap>,
-        ),
-        (),
-        TruncateSuppTEXTOffsetsError,
-    >
+    ) -> ErrorsResult<SuppErrorsOutput, (), TruncateSuppTEXTOffsetsError>
     where
         C: AsRef<ReadOffsetConfig>,
     {
@@ -744,11 +742,11 @@ impl CorrectedNextdataHeaderOffsets {
 impl CorrectedTEXTOffsets {
     pub(crate) fn try_from_final(
         file_len: FileNBytes,
-        ptext: FinalOffsets,
-        stext: FinalOffsets,
-        data: FinalOffsets,
-        analysis: FinalOffsets,
-        _: Option<FinalOtherOffsets>,
+        ptext: FinalOffsetsPair,
+        stext: FinalOffsetsPair,
+        data: FinalOffsetsPair,
+        analysis: FinalOffsetsPair,
+        _: FinalOtherOffsets,
         nextdata: Option<Nextdata>,
         dataset_begin: DatasetOffset,
     ) -> ErrorsResult<Self, (), NewCorrectedTEXTOffsetsError> {
@@ -1087,7 +1085,7 @@ impl<P, S, O> CorrectedOffsets_<P, S, HeaderDataOffsets, HeaderAnalysisOffsets, 
         ];
         self.other
             .iter_mut()
-            .flat_map(|os| os.iter_mut())
+            .flat_map(OtherOffsetsAndWidth::iter_mut)
             .filter_map(|(i, o)| {
                 o.as_nonempty_mut()
                     .map(|y| AnyNonPrimaryTextHeaderOffsetsMut::Other(y, i))
@@ -1158,21 +1156,25 @@ impl<P, S, A, O> CorrectedOffsets_<P, S, AnyDataOffsets, A, O> {
 }
 
 impl<P, S, D, A, O> CorrectedOffsets_<P, S, D, A, O> {
-    pub(crate) fn as_header_final(&self) -> FinalHeaderOffsets
+    pub(crate) fn as_header_final(&self) -> FinalOffsets
     where
         P: IsOffsetPair,
         D: IsOffsetPair,
         A: IsOffsetPair,
     {
-        let t = FinalOffsets::from_offsets(&self.ptext);
-        let d = FinalOffsets::from_offsets(&self.data);
-        let a = FinalOffsets::from_offsets(&self.analysis);
-        let other = self.other.as_ref().map(|os| os.as_final());
-        FinalHeaderOffsets::new(t, d, a, other)
+        let t = FinalOffsetsPair::from_offsets(&self.ptext);
+        let d = FinalOffsetsPair::from_offsets(&self.data);
+        let a = FinalOffsetsPair::from_offsets(&self.analysis);
+        let other = self.other.as_ref().map(OtherOffsetsAndWidth::as_final);
+        FinalOffsets::new(t, d, a, other)
     }
 
     pub(crate) fn ptext(&self) -> &P {
         &self.ptext
+    }
+
+    pub(crate) fn stext(&self) -> &S {
+        &self.stext
     }
 
     pub(crate) fn analysis(&self) -> &A {
@@ -1208,7 +1210,9 @@ impl<P, S, D, A, O> CorrectedOffsets_<P, S, D, A, O> {
     }
 
     fn other_nbytes(&self) -> NBytes {
-        self.other.as_ref().map_or_default(|o| o.nbytes())
+        self.other
+            .as_ref()
+            .map_or_default(OtherOffsetsAndWidth::nbytes)
     }
 
     fn fix_offsets_from_text_overlap_non_ptext<'a, I, N>(
@@ -1309,7 +1313,7 @@ impl<P, S, D, A, O> CorrectedOffsets_<P, S, D, A, O> {
     }
 
     fn iter_others(&self) -> impl Iterator<Item = &IndexedOtherOffsets> {
-        self.other.iter().flat_map(|os| os.iter())
+        self.other.iter().flat_map(OtherOffsetsAndWidth::iter)
     }
 }
 

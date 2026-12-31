@@ -2,8 +2,6 @@
 //!
 //! These are validated internally to prevent overflow errors.
 
-#[cfg(feature = "python")]
-use fireflow_types::offset::SubNBytes;
 use fireflow_types::offset::{
     AbsoluteOffset, AddNBytes, FileNBytes, NBytes, NonZeroNBytes, RelativeOffset, SubNBytes as _,
 };

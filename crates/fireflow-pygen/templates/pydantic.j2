@@ -106,7 +106,7 @@ class _FlatDatasetMethods(BaseModel):
 # NOTE order of _*Config classes is important to preserve order of parameters
 # in docs (for some reason its in reverse order)
 class PyreflowReadHeaderConfig(_OffsetConfig, _HeaderConfig):
-    def read_header(self, path: Path, dataset_offset: int = 0) -> pfa.Header:
+    def read_header(self, path: Path, dataset_offset: int = 0) -> pfa.HeaderOutput:
         """Wrapper for :func:`~pyreflow.api.fcs_read_header`."""
         return pfa.fcs_read_header(
             path, dataset_offset=dataset_offset, **self.model_dump()
@@ -366,16 +366,34 @@ class PyreflowReadFlatDatasetFromKeywordsConfig(
     def read_flat_dataset_with_keywords(
         self,
         path: Path,
-        header: pfa.HeaderAndSuppOffsets,
         std: pft.StdKeywords,
+        version: pft.FCSVersion,
+        original_data: pft.OriginalOffsetsPair = (0, 0),
+        original_analysis: pft.OriginalOffsetsPair = (0, 0),
+        ptext: pft.FinalOffsetsPair = (0, 0),
+        stext: pft.FinalOffsetsPair = (0, 0),
+        data: pft.FinalOffsetsPair = (0, 0),
+        analysis: pft.FinalOffsetsPair = (0, 0),
+        other: pft.FinalOtherOffsets | None = None,
+        nextdata: int | None = None,
+        dataset_offset: int = 0,
         scan: bool = False,
         mmap: bool = False,
     ) -> pfa.NewFlatDatasetFromKwsOutput:
         """Wrapper for :py::func:`~pyreflow.api.fcs_read_flat_dataset_with_keywords`."""
         return pfa.fcs_read_flat_dataset_with_keywords(
             path,
-            header,
             std,
+            version,
+            original_data,
+            original_analysis,
+            ptext,
+            stext,
+            data,
+            analysis,
+            other,
+            nextdata,
+            dataset_offset,
             scan=scan,
             mmap=mmap,
             **self.model_dump(),

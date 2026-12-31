@@ -1067,18 +1067,16 @@ coupled with other adjacent values in this class.
 
 """
 
-type FinalOffsets = tuple[int, int]
+type FinalOffsetsPair = tuple[int, int]
 """The offsets used to parse a segment in an FCS file.
 
-The final offset points to the next byte after the segment (not the last
-as is the case for offsets in the FCS file).
-
-The offsets will always point to a valid region in the original FCS file and
-will never be empty.
+The final offset points to the next byte after the segment (not the last as is
+the case for offsets in the FCS file). Both offsets are relative to the start of
+the dataset.
 
 """
 
-type FinalOtherOffsets = tuple[list[tuple[int, FinalOffsets]], int]
+type FinalOtherOffsets = tuple[list[tuple[int, FinalOffsetsPair]], int]
 """Output from parsing *OTHER* offsets from an FCS file.
 
 The first element corresponds to the offsets themselves. Each tuple pair in the
@@ -1090,7 +1088,7 @@ used to parse the offsets.
 
 """
 
-type OriginalOffsets = tuple[int, int]
+type OriginalOffsetsPair = tuple[int, int]
 """An offset pair as literally written in an FCS file."""
 
 type CRCOutput = bytes | str | tuple[int, int] | None

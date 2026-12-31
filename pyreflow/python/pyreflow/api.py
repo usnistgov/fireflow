@@ -16,11 +16,11 @@ from ._pyreflow import fcs_summarize as fcs_summarize
 from ._pyreflow import fcs_write_datasets as fcs_write_datasets
 from ._pyreflow import fcs_scan_dataset_boundaries as fcs_scan_dataset_boundaries
 
-from ._pyreflow import Header as Header
-from ._pyreflow import FinalHeaderOffsets as FinalHeaderOffsets
-from ._pyreflow import OriginalHeaderOffsets as OriginalHeaderOffsets
-from ._pyreflow import HeaderAndSuppOffsets as HeaderAndSuppOffsets
+from ._pyreflow import HeaderOutput as HeaderOutput
+from ._pyreflow import FinalOffsets as FinalOffsets
+from ._pyreflow import OriginalOffsets as OriginalOffsets
 
+from ._pyreflow import HeaderMetadata as HeaderMetadata
 from ._pyreflow import FlatTEXTOutput as FlatTEXTOutput
 from ._pyreflow import FlatDatasetOutput as FlatDatasetOutput
 from ._pyreflow import FlatDatasetFromKwsOutput as FlatDatasetFromKwsOutput

@@ -73,12 +73,12 @@ fn add_classes(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ff::PyVariableUintDataSchema>()?;
     m.add_class::<ff::PyMixedDataSchema>()?;
 
-    m.add_class::<ff::PyHeader>()?;
-    m.add_class::<ff::PyFinalHeaderOffsets>()?;
-    m.add_class::<ff::PyOriginalHeaderOffsets>()?;
+    m.add_class::<ff::PyHeaderOutput>()?;
+    m.add_class::<ff::PyFinalOffsets>()?;
+    m.add_class::<ff::PyOriginalOffsets>()?;
 
+    m.add_class::<ff::PyHeaderMetadata>()?;
     m.add_class::<ff::PyFlatTEXTOutput>()?;
-    m.add_class::<ff::PyHeaderAndSuppOffsets>()?;
     m.add_class::<ff::PyFlatDatasetOutput>()?;
     m.add_class::<ff::PyFlatDatasetFromKwsOutput>()?;
     m.add_class::<ff::PyNewFlatDatasetFromKwsOutput>()?;

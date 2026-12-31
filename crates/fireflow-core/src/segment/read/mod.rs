@@ -94,7 +94,7 @@ pub struct Offsets<I, S> {
 #[derive(Clone, Copy, PartialEq, Display, Debug, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 #[display("({begin}, {end})")]
-pub struct OriginalOffsets {
+pub struct OriginalOffsetsPair {
     pub begin: i128,
     pub end: i128,
 }
@@ -105,9 +105,15 @@ pub struct OriginalOffsets {
 /// rather than the final byte.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize), serde(transparent))]
-pub struct FinalOffsets(pub(crate) SegmentOffsetPair);
+pub struct FinalOffsetsPair(pub(crate) SegmentOffsetPair);
 
-impl FinalOffsets {
+impl Default for FinalOffsetsPair {
+    fn default() -> Self {
+        Self(SegmentOffsetPair::new_empty(RelativeOffset(0)))
+    }
+}
+
+impl FinalOffsetsPair {
     pub(crate) fn from_offsets<X: IsOffsetPair>(offsets: &X) -> Self {
         Self(offsets.as_offset_pair())
     }
@@ -116,27 +122,14 @@ impl FinalOffsets {
 /// The segment offsets as read from HEADER.
 #[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-pub struct FinalHeaderOffsets {
-    pub text: FinalOffsets,
-    pub data: FinalOffsets,
-    pub analysis: FinalOffsets,
+pub struct FinalOffsets {
+    pub text: FinalOffsetsPair,
+    pub data: FinalOffsetsPair,
+    pub analysis: FinalOffsetsPair,
     pub other: FinalOtherOffsets,
 }
 
-impl FinalHeaderOffsets {
-    /// Return parsed OTHER offsets data
-    #[cfg(feature = "python")]
-    #[must_use]
-    pub fn py_other(&self) -> PyFinalOtherOffsets {
-        let (ws, w) = self.other.as_ref()?;
-        Some((ws.into_nonempty_iter().copied().collect(), *w))
-    }
-}
-
-#[cfg(feature = "python")]
-pub type PyFinalOtherOffsets = Option<(NEVec<IndexedFinalOtherOffsets>, OtherWidth)>;
-
-pub(crate) type FinalOtherOffsets = Option<(NEVec<IndexedFinalOtherOffsets>, OtherWidth)>;
+pub type FinalOtherOffsets = Option<(NEVec<IndexedFinalOtherOffsets>, OtherWidth)>;
 
 /// A segment offset that exceeds the end of the dataset.
 ///
@@ -314,7 +307,7 @@ pub struct OffsetsFromAnywhere;
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct IndexedFinalOtherOffsets {
     pub index: usize,
-    pub offsets: FinalOffsets,
+    pub offsets: FinalOffsetsPair,
 }
 
 /// A [`Offsets`] pertains to OTHER with its index in the HEADER.
@@ -405,17 +398,17 @@ pub(crate) enum ChoseHeaderReason {
     /// TEXT is empty (or possibly totally absent if optional)
     Empty,
     /// TEXT is ignored
-    Ignored(Option<OriginalOffsets>),
+    Ignored(Option<OriginalOffsetsPair>),
     /// TEXT is required but could not be parsed.
     Unparsed,
     /// TEXT is required but only one offset was parsed.
     HalfParsed(HalfParsedOffset),
     /// TEXT is required but was numerically malformed.
-    Malformed(OriginalOffsets),
+    Malformed(OriginalOffsetsPair),
     /// TEXT matches HEADER, HEADER chosen arbitrarily
     Match,
     /// TEXT mismatches HEADER, HEADER chosen
-    Mismatch(OriginalOffsets),
+    Mismatch(OriginalOffsetsPair),
 }
 
 #[derive(New, Clone, Copy, PartialEq)]
@@ -427,8 +420,8 @@ pub struct HalfParsedOffset {
 
 /// Result from parsing a pair of strings into a segment offset pair
 pub(crate) enum PairResult<T, E> {
-    Valid(Offsets<T, OffsetsFromTEXT>, OriginalOffsets),
-    Malformed(OriginalOffsets, NewOffsetPairError),
+    Valid(Offsets<T, OffsetsFromTEXT>, OriginalOffsetsPair),
+    Malformed(OriginalOffsetsPair, NewOffsetPairError),
     Unparsed(OneOrTwo<E>),
 }
 
@@ -684,8 +677,8 @@ pub struct SegmentOffsetsDefaultWarning<I>(PhantomData<I>);
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 #[cfg_attr(feature = "python", bound(I: HasRegion))]
 pub struct OffsetsMismatchError<I> {
-    header: OriginalOffsets,
-    text: OriginalOffsets,
+    header: OriginalOffsetsPair,
+    text: OriginalOffsetsPair,
     use_header: Option<bool>,
     _region: PhantomData<I>,
 }
@@ -873,7 +866,7 @@ impl<I, S> IsOffsetPair for Offsets<I, S> {
     }
 }
 
-impl IsOffsetPair for FinalOffsets {
+impl IsOffsetPair for FinalOffsetsPair {
     type NBytes = NBytes;
 
     fn as_offset_pair(&self) -> SegmentOffsetPair {
@@ -930,7 +923,7 @@ pub(crate) trait KeyedSegmentInner: KeyedOffsets + HasRegion {
         conf: &C,
     ) -> (
         Result<Offsets<Self, OffsetsFromTEXT>, NewOffsetPairError>,
-        OriginalOffsets,
+        OriginalOffsetsPair,
     )
     where
         C: AsRef<ReadOffsetConfig>,
@@ -939,7 +932,7 @@ pub(crate) trait KeyedSegmentInner: KeyedOffsets + HasRegion {
         Self::E: Copy,
     {
         let new_conf = NewOffsetsConfig::from_read_config(corr, dataset_begin, conf);
-        let raw = OriginalOffsets::new(x0, x1);
+        let raw = OriginalOffsetsPair::new(x0, x1);
         (Offsets::try_new(x0, x1, &new_conf), raw)
     }
 }
@@ -1041,7 +1034,7 @@ where
     fn get_req_or<C>(
         kws: &StdLookupTx,
         corr_offsets: &mut CorrectedTEXTOffsets,
-        hdr_uncorr: OriginalOffsets,
+        hdr_uncorr: OriginalOffsetsPair,
         ignore: Self::IgnoreFlag,
         corr: TEXTCorrection<Self>,
         conf: &C,
@@ -1067,7 +1060,7 @@ where
     fn remove_req_or<C>(
         kws: &mut StdLookupTx,
         corr_offsets: &mut CorrectedTEXTOffsets,
-        hdr_uncorr: OriginalOffsets,
+        hdr_uncorr: OriginalOffsetsPair,
         ignore: Self::IgnoreFlag,
         corr: TEXTCorrection<Self>,
         conf: &C,
@@ -1093,7 +1086,7 @@ where
     fn with_req_pair_default<C>(
         pair: ReqPair<Self::B, Self::E>,
         corr_offsets: &mut CorrectedTEXTOffsets,
-        uncorr_hdr: OriginalOffsets,
+        uncorr_hdr: OriginalOffsetsPair,
         corr: TEXTCorrection<Self>,
         ignore: Self::IgnoreFlag,
         conf: &C,
@@ -1128,7 +1121,7 @@ where
             res
         };
 
-        let mut pair_to_text = |txt_orig: OriginalOffsets, mismatch_warn, header_is_empty| {
+        let mut pair_to_text = |txt_orig: OriginalOffsetsPair, mismatch_warn, header_is_empty| {
             // mismatch_warn and header_is_empty need to be independent because we
             // may or may not throw a warning if a mismatch actually happened
             let offsets_conf =
@@ -1205,7 +1198,7 @@ where
         match pair {
             // TEXT offsets found, compare with HEADER
             Ok((x0, x1)) => {
-                let uncorr_txt = OriginalOffsets::new(x0, x1);
+                let uncorr_txt = OriginalOffsetsPair::new(x0, x1);
                 if ignore.is_set() {
                     // If ignore is set, return immediately with uncorrected offsets
                     LogResult::new_ok(header_pair(ChoseHeaderReason::Ignored(Some(uncorr_txt))))
@@ -1351,7 +1344,7 @@ where
     fn get_opt_or<C>(
         kws: &StdLookupTx,
         corr_offsets: &mut CorrectedTEXTOffsets,
-        hdr_uncorr: OriginalOffsets,
+        hdr_uncorr: OriginalOffsetsPair,
         ignore: Self::IgnoreFlag,
         corr: TEXTCorrection<Self>,
         conf: &C,
@@ -1371,7 +1364,7 @@ where
     fn remove_opt_or<C>(
         kws: &mut StdLookupTx,
         corr_offsets: &mut CorrectedTEXTOffsets,
-        hdr_uncorr: OriginalOffsets,
+        hdr_uncorr: OriginalOffsetsPair,
         ignore: Self::IgnoreFlag,
         corr: TEXTCorrection<Self>,
         conf: &C,
@@ -1391,7 +1384,7 @@ where
     fn with_opt_pair_default<C>(
         pair: OptPair<Self::B, Self::E>,
         corr_offsets: &mut CorrectedTEXTOffsets,
-        hdr_uncorr: OriginalOffsets,
+        hdr_uncorr: OriginalOffsetsPair,
         corr: TEXTCorrection<Self>,
         ignore: Self::IgnoreFlag,
         conf: &C,
@@ -1413,7 +1406,7 @@ where
         let mismatch_flag = dconf.allow_header_text_offset_mismatch;
         let overlap_limit = oconf.overlap_correction_limit;
 
-        let mut pair_to_text = |txt_orig: OriginalOffsets, mismatch_warn, header_is_empty| {
+        let mut pair_to_text = |txt_orig: OriginalOffsetsPair, mismatch_warn, header_is_empty| {
             // mismatch_warn and header_is_empty need to be independent because we
             // may or may not throw a warning if a mismatch actually happened
             let offsets_conf =
@@ -1502,7 +1495,7 @@ where
             Ok((None, Some(x1))) => LogResult::new_ok(half_parsed(x1, false)),
             // TEXT offsets found without errors, compare with HEADER
             Ok((Some(x0), Some(x1))) => {
-                let uncorr_txt = OriginalOffsets::new(x0, x1);
+                let uncorr_txt = OriginalOffsetsPair::new(x0, x1);
                 if ignore.is_set() {
                     // Ignore is set, return uncorrected offsets immediately
                     LogResult::new_ok(header_pair(ChoseHeaderReason::Ignored(Some(uncorr_txt))))
@@ -1722,14 +1715,8 @@ impl<I, S> Offsets<I, S> {
         Offsets::new(self.inner)
     }
 
-    /// Return the first and last byte with offset or `0,0` if empty.
-    #[cfg(feature = "python")]
-    pub(crate) fn slice_pair(&self) -> (RelativeOffset, RelativeOffset) {
-        if let InnerOffsets::NonEmpty(ne) = self.inner {
-            ne.slice_pair()
-        } else {
-            Default::default()
-        }
+    pub(crate) fn as_final(&self) -> FinalOffsetsPair {
+        FinalOffsetsPair::from_offsets(self)
     }
 
     /// Read bytes within this segment
@@ -1933,7 +1920,7 @@ impl<I: Copy> HeaderOffsets<I> {
         version: Version,
         reader: &HeaderReader,
         conf: &C,
-    ) -> ErrorsResult<(Self, OriginalOffsets), (), HeaderOffsetsError>
+    ) -> ErrorsResult<(Self, OriginalOffsetsPair), (), HeaderOffsetsError>
     where
         C: AsRef<ReadHeaderInnerConfig> + AsRef<ReadOffsetConfig>,
         I: HasRegion + Copy,
@@ -1964,7 +1951,7 @@ impl<I: Copy> HeaderOffsets<I> {
                 // TEXT segment is not squishable
                 let allow_squish = !is_text;
                 let squish = hconf.squish_offsets.is_set() && allow_squish;
-                let raw = OriginalOffsets::new(begin, end);
+                let raw = OriginalOffsetsPair::new(begin, end);
                 Self::try_new_squish(begin, end, squish, version, &seg_conf)
                     .map(|x| (x, raw))
                     .map_err(HeaderOffsetsError::from)
@@ -2189,7 +2176,7 @@ impl OtherOffsets20 {
         bs0: &NESlice<u8>,
         bs1: &NESlice<u8>,
         conf: &NewOffsetsConfig<OtherSegmentId, OffsetsFromHeader>,
-    ) -> ErrorsResult<(Self, OriginalOffsets), (), HeaderOffsetsError> {
+    ) -> ErrorsResult<(Self, OriginalOffsetsPair), (), HeaderOffsetsError> {
         let parse_one = |bs: &NESlice<u8>, is_begin| {
             UintSpacePad20::from_bytes(bs.as_ref()).map_err(|error| {
                 let src = NEStringOrBytes::from(bs.to_ne_vec());
@@ -2202,7 +2189,7 @@ impl OtherOffsets20 {
         begin_res
             .zip_commutative(end_res)
             .and_then_commutative(|(begin, end)| {
-                let raw = OriginalOffsets::new(begin, end);
+                let raw = OriginalOffsetsPair::new(begin, end);
                 Self::try_new(begin, end, conf)
                     .map(|x| (x, raw))
                     .map_err(HeaderOffsetsError::from)
@@ -2316,7 +2303,10 @@ impl OtherOffsets20 {
 
 #[derive(New, Default)]
 pub(crate) struct OtherOffsetOutput {
-    pub(crate) offsets: Option<(NEVec<(IndexedOtherOffsets, OriginalOffsets)>, OtherWidth)>,
+    pub(crate) offsets: Option<(
+        NEVec<(IndexedOtherOffsets, OriginalOffsetsPair)>,
+        OtherWidth,
+    )>,
     pub(crate) dark_bytes: Option<DarkBytes>,
 }
 
@@ -2325,7 +2315,7 @@ impl OtherOffsetOutput {
         self,
     ) -> (
         Option<OtherOffsetsAndWidth>,
-        Vec<OriginalOffsets>,
+        Vec<OriginalOffsetsPair>,
         Option<DarkBytes>,
     ) {
         let (final_, original) = if let Some((os, w)) = self.offsets {
@@ -2505,8 +2495,8 @@ mod serialize {
 #[cfg(feature = "python")]
 mod python {
     use super::{
-        FinalOffsets, HeaderOffsetsName, HeaderOrSuppOffsetsName, IndexedFinalOtherOffsets,
-        NamedOffsets, OriginalOffsets, SuppTextOffsetsName, TextOffsetsName,
+        FinalOffsetsPair, HeaderOffsetsName, HeaderOrSuppOffsetsName, IndexedFinalOtherOffsets,
+        NamedOffsets, OriginalOffsetsPair, SuppTextOffsetsName, TextOffsetsName,
     };
 
     use crate::types::byte_offsets::SegmentOffsetPair;
@@ -2521,7 +2511,7 @@ mod python {
     // offsets will be tuples like (int, int) where first number is starting
     // offset and second is byte after last in segment (NOT the final byte as in
     // FCS files)
-    impl<'a, 'py> FromPyObject<'a, 'py> for FinalOffsets {
+    impl<'a, 'py> FromPyObject<'a, 'py> for FinalOffsetsPair {
         type Error = PyErr;
         fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
             let (begin, end): (u64, u64) = obj.extract()?;
@@ -2536,7 +2526,7 @@ mod python {
         }
     }
 
-    impl<'py> IntoPyObject<'py> for FinalOffsets {
+    impl<'py> IntoPyObject<'py> for FinalOffsetsPair {
         type Target = PyTuple;
         type Output = Bound<'py, <(u64, u64) as IntoPyObject<'py>>::Target>;
         type Error = PyErr;
@@ -2551,7 +2541,7 @@ mod python {
     impl<'py> FromPyObject<'_, 'py> for IndexedFinalOtherOffsets {
         type Error = PyErr;
         fn extract(obj: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
-            let (index, seg): (usize, FinalOffsets) = obj.extract()?;
+            let (index, seg): (usize, FinalOffsetsPair) = obj.extract()?;
             Ok(Self::new(index, seg))
         }
     }
@@ -2569,7 +2559,7 @@ mod python {
     // uncorrected segments are just like segments, ie (int, int)
     //
     // differentiating them will be determined by context
-    impl<'py> FromPyObject<'_, 'py> for OriginalOffsets {
+    impl<'py> FromPyObject<'_, 'py> for OriginalOffsetsPair {
         type Error = PyErr;
         fn extract(obj: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
             let (begin, end): (i128, i128) = obj.extract()?;
@@ -2577,7 +2567,7 @@ mod python {
         }
     }
 
-    impl<'py> IntoPyObject<'py> for OriginalOffsets {
+    impl<'py> IntoPyObject<'py> for OriginalOffsetsPair {
         type Target = PyTuple;
         type Output = Bound<'py, <(i128, i128) as IntoPyObject<'py>>::Target>;
         type Error = PyErr;

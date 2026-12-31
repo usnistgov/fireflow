@@ -11,34 +11,6 @@ from polars import Series, DataFrame
 import pyreflow.typing as pft
 
 @final
-class Header:
-    def __new__(
-        cls,
-        dataset_offset: int,
-        version: pft.FCSVersion,
-        final_offsets: FinalHeaderOffsets,
-        original_offsets: OriginalHeaderOffsets,
-        overlaps: list[HeaderToHeaderOffsetsOverlap],
-        dark_bytes: pft.DarkBytes | None,
-        read_header_ns: int,
-    ) -> Self: ...
-    def __deepcopy__(self, memo: Any) -> Self: ...
-    @property
-    def dataset_offset(self) -> int: ...
-    @property
-    def version(self) -> pft.FCSVersion: ...
-    @property
-    def final_offsets(self) -> FinalHeaderOffsets: ...
-    @property
-    def original_offsets(self) -> OriginalHeaderOffsets: ...
-    @property
-    def overlaps(self) -> list[HeaderToHeaderOffsetsOverlap]: ...
-    @property
-    def dark_bytes(self) -> pft.DarkBytes | None: ...
-    @property
-    def read_header_ns(self) -> int: ...
-
-@final
 class BuildInfo:
     def __deepcopy__(self, memo: Any) -> Self: ...
     @property
@@ -1324,9 +1296,38 @@ class Temporal3_2:
     longname: str
 
 @final
+class FinalOffsets:
+    def __new__(
+        cls,
+        text: pft.FinalOffsetsPair,
+        data: pft.FinalOffsetsPair,
+        analysis: pft.FinalOffsetsPair,
+        others: pft.FinalOtherOffsets | None,
+    ) -> Self: ...
+    def __deepcopy__(self, memo: Any) -> Self: ...
+    @property
+    def text(self) -> pft.FinalOffsetsPair: ...
+    @property
+    def data(self) -> pft.FinalOffsetsPair: ...
+    @property
+    def analysis(self) -> pft.FinalOffsetsPair: ...
+    @property
+    def others(self) -> pft.FinalOtherOffsets | None: ...
+
+@final
+class HeaderOutput:
+    def __new__(cls, final_offsets: FinalOffsets, metadata: HeaderMetadata) -> Self: ...
+    def __deepcopy__(self, memo: Any) -> Self: ...
+    @property
+    def final_offsets(self) -> FinalOffsets: ...
+    @property
+    def metadata(self) -> HeaderMetadata: ...
+
+@final
 class StdTEXTOutput:
     def __new__(
         cls,
+        final_offsets: FinalOffsets,
         tot: int | None,
         dataset_offsets: DatasetOffsets,
         repair_diagnostics: RepairDiagnostics,
@@ -1336,6 +1337,8 @@ class StdTEXTOutput:
         pseudostandard: pft.PseudoStdKeywords,
     ) -> Self: ...
     def __deepcopy__(self, memo: Any) -> Self: ...
+    @property
+    def final_offsets(self) -> FinalOffsets: ...
     @property
     def tot(self) -> int | None: ...
     @property
@@ -1463,10 +1466,20 @@ class CoreDataset2_0:
     def from_kws(
         cls,
         path: Path,
-        header: HeaderAndSuppOffsets,
         std: pft.StdKeywords,
-        pnonstd: pft.PseudoNonStdKeywords,
-        nonstd: pft.NonStdKeywords,
+        original_data: pft.OriginalOffsetsPair,
+        original_analysis: pft.OriginalOffsetsPair,
+        ptext: pft.FinalOffsetsPair = (0, 0),
+        stext: pft.FinalOffsetsPair = (0, 0),
+        data: pft.FinalOffsetsPair = (0, 0),
+        analysis: pft.FinalOffsetsPair = (0, 0),
+        others: pft.FinalOtherOffsets | None = None,
+        nextdata: int | None = None,
+        dataset_offset: int = 0,
+        pnonstd: pft.PseudoNonStdKeywords = {},
+        nonstd: pft.NonStdKeywords = {},
+        scan: bool = False,
+        mmap: bool = False,
         dedup_measurement_names: bool = False,
         trim_intra_value_whitespace: bool = False,
         time_meas_pattern: str = "^(?i)TIME$",
@@ -1498,8 +1511,6 @@ class CoreDataset2_0:
         row_buffer_size: int = 28000,
         warnings_are_errors: bool = False,
         hide_warnings: bool = False,
-        scan: bool = False,
-        mmap: bool = False,
     ) -> tuple[CoreDataset2_0, NewStdDatasetFromKwsOutput]: ...
     def check_ranges(
         self,
@@ -1760,10 +1771,20 @@ class CoreDataset3_0:
     def from_kws(
         cls,
         path: Path,
-        header: HeaderAndSuppOffsets,
         std: pft.StdKeywords,
-        pnonstd: pft.PseudoNonStdKeywords,
-        nonstd: pft.NonStdKeywords,
+        original_data: pft.OriginalOffsetsPair,
+        original_analysis: pft.OriginalOffsetsPair,
+        ptext: pft.FinalOffsetsPair = (0, 0),
+        stext: pft.FinalOffsetsPair = (0, 0),
+        data: pft.FinalOffsetsPair = (0, 0),
+        analysis: pft.FinalOffsetsPair = (0, 0),
+        others: pft.FinalOtherOffsets | None = None,
+        nextdata: int | None = None,
+        dataset_offset: int = 0,
+        pnonstd: pft.PseudoNonStdKeywords = {},
+        nonstd: pft.NonStdKeywords = {},
+        scan: bool = False,
+        mmap: bool = False,
         allow_pseudoempty: bool = False,
         dataset_overflow_limit: int = 0,
         overlap_correction_limit: int = 0,
@@ -1808,8 +1829,6 @@ class CoreDataset3_0:
         row_buffer_size: int = 28000,
         warnings_are_errors: bool = False,
         hide_warnings: bool = False,
-        scan: bool = False,
-        mmap: bool = False,
     ) -> tuple[CoreDataset3_0, NewStdDatasetFromKwsOutput]: ...
     def check_ranges(
         self,
@@ -2092,10 +2111,20 @@ class CoreDataset3_1:
     def from_kws(
         cls,
         path: Path,
-        header: HeaderAndSuppOffsets,
         std: pft.StdKeywords,
-        pnonstd: pft.PseudoNonStdKeywords,
-        nonstd: pft.NonStdKeywords,
+        original_data: pft.OriginalOffsetsPair,
+        original_analysis: pft.OriginalOffsetsPair,
+        ptext: pft.FinalOffsetsPair = (0, 0),
+        stext: pft.FinalOffsetsPair = (0, 0),
+        data: pft.FinalOffsetsPair = (0, 0),
+        analysis: pft.FinalOffsetsPair = (0, 0),
+        others: pft.FinalOtherOffsets | None = None,
+        nextdata: int | None = None,
+        dataset_offset: int = 0,
+        pnonstd: pft.PseudoNonStdKeywords = {},
+        nonstd: pft.NonStdKeywords = {},
+        scan: bool = False,
+        mmap: bool = False,
         allow_pseudoempty: bool = False,
         dataset_overflow_limit: int = 0,
         overlap_correction_limit: int = 0,
@@ -2139,8 +2168,6 @@ class CoreDataset3_1:
         row_buffer_size: int = 28000,
         warnings_are_errors: bool = False,
         hide_warnings: bool = False,
-        scan: bool = False,
-        mmap: bool = False,
     ) -> tuple[CoreDataset3_1, NewStdDatasetFromKwsOutput]: ...
     def check_ranges(
         self,
@@ -2450,10 +2477,20 @@ class CoreDataset3_2:
     def from_kws(
         cls,
         path: Path,
-        header: HeaderAndSuppOffsets,
         std: pft.StdKeywords,
-        pnonstd: pft.PseudoNonStdKeywords,
-        nonstd: pft.NonStdKeywords,
+        original_data: pft.OriginalOffsetsPair,
+        original_analysis: pft.OriginalOffsetsPair,
+        ptext: pft.FinalOffsetsPair = (0, 0),
+        stext: pft.FinalOffsetsPair = (0, 0),
+        data: pft.FinalOffsetsPair = (0, 0),
+        analysis: pft.FinalOffsetsPair = (0, 0),
+        others: pft.FinalOtherOffsets | None = None,
+        nextdata: int | None = None,
+        dataset_offset: int = 0,
+        pnonstd: pft.PseudoNonStdKeywords = {},
+        nonstd: pft.NonStdKeywords = {},
+        scan: bool = False,
+        mmap: bool = False,
         allow_pseudoempty: bool = False,
         dataset_overflow_limit: int = 0,
         overlap_correction_limit: int = 0,
@@ -2498,8 +2535,6 @@ class CoreDataset3_2:
         row_buffer_size: int = 28000,
         warnings_are_errors: bool = False,
         hide_warnings: bool = False,
-        scan: bool = False,
-        mmap: bool = False,
     ) -> tuple[CoreDataset3_2, NewStdDatasetFromKwsOutput]: ...
     def check_ranges(
         self,
@@ -2680,17 +2715,11 @@ class CoreDataset3_2:
 class DatasetOffsets:
     def __new__(
         cls,
-        final_data_offsets: pft.FinalOffsets,
-        final_analysis_offsets: pft.FinalOffsets,
         data_origin: TEXTOffsetsOrigin,
         analysis_origin: TEXTOffsetsOrigin,
         data_analysis_overlap: int | None,
     ) -> Self: ...
     def __deepcopy__(self, memo: Any) -> Self: ...
-    @property
-    def final_data_offsets(self) -> pft.FinalOffsets: ...
-    @property
-    def final_analysis_offsets(self) -> pft.FinalOffsets: ...
     @property
     def data_origin(self) -> TEXTOffsetsOrigin: ...
     @property
@@ -2771,13 +2800,43 @@ class DatasetSummary:
 @final
 class FlatTEXTOutput:
     def __new__(
-        cls, keywords: ValidKeywords, flat_diagnostics: FlatTEXTDiagnostics
+        cls,
+        keywords: ValidKeywords,
+        flat_diagnostics: FlatTEXTDiagnostics,
+        final_offsets: FinalOffsets,
     ) -> Self: ...
     def __deepcopy__(self, memo: Any) -> Self: ...
     @property
     def keywords(self) -> ValidKeywords: ...
     @property
     def flat_diagnostics(self) -> FlatTEXTDiagnostics: ...
+    @property
+    def final_offsets(self) -> FinalOffsets: ...
+
+@final
+class HeaderMetadata:
+    def __new__(
+        cls,
+        dataset_offset: int,
+        version: pft.FCSVersion,
+        original_offsets: OriginalOffsets,
+        overlaps: list[HeaderToHeaderOffsetsOverlap],
+        dark_bytes: pft.DarkBytes | None,
+        read_header_ns: int,
+    ) -> Self: ...
+    def __deepcopy__(self, memo: Any) -> Self: ...
+    @property
+    def dataset_offset(self) -> int: ...
+    @property
+    def version(self) -> pft.FCSVersion: ...
+    @property
+    def original_offsets(self) -> OriginalOffsets: ...
+    @property
+    def overlaps(self) -> list[HeaderToHeaderOffsetsOverlap]: ...
+    @property
+    def dark_bytes(self) -> pft.DarkBytes | None: ...
+    @property
+    def read_header_ns(self) -> int: ...
 
 @final
 class MixedDataSchema(pft.BigLittleDataSchema):
@@ -2791,6 +2850,25 @@ class MixedDataSchema(pft.BigLittleDataSchema):
     def endian(self) -> pft.Endian: ...
     @property
     def byte_widths(self) -> list[int]: ...
+
+@final
+class OriginalOffsets:
+    def __new__(
+        cls,
+        text: pft.OriginalOffsetsPair,
+        data: pft.OriginalOffsetsPair,
+        analysis: pft.OriginalOffsetsPair,
+        others: list[pft.OriginalOffsetsPair],
+    ) -> Self: ...
+    def __deepcopy__(self, memo: Any) -> Self: ...
+    @property
+    def text(self) -> pft.OriginalOffsetsPair: ...
+    @property
+    def data(self) -> pft.OriginalOffsetsPair: ...
+    @property
+    def analysis(self) -> pft.OriginalOffsetsPair: ...
+    @property
+    def others(self) -> list[pft.OriginalOffsetsPair]: ...
 
 @final
 class GatedMeasurement:
@@ -2827,6 +2905,7 @@ class GatedMeasurement:
 class StdDatasetOutput:
     def __new__(
         cls,
+        final_offsets: FinalOffsets,
         dataset: StdDatasetFromKwsOutput,
         flat_diagnostics: FlatTEXTDiagnostics,
         version_scores: pft.KeywordVersionScores | None,
@@ -2834,6 +2913,8 @@ class StdDatasetOutput:
         pseudostandard: pft.PseudoStdKeywords,
     ) -> Self: ...
     def __deepcopy__(self, memo: Any) -> Self: ...
+    @property
+    def final_offsets(self) -> FinalOffsets: ...
     @property
     def dataset(self) -> StdDatasetFromKwsOutput: ...
     @property
@@ -2850,6 +2931,7 @@ class FlatDatasetOutput:
     def __new__(
         cls,
         keywords: ValidKeywords,
+        final_offsets: FinalOffsets,
         flat_diagnostics: FlatTEXTDiagnostics,
         dataset: FlatDatasetFromKwsOutput,
         version_scores: pft.KeywordVersionScores | None,
@@ -2858,6 +2940,8 @@ class FlatDatasetOutput:
     def __deepcopy__(self, memo: Any) -> Self: ...
     @property
     def keywords(self) -> ValidKeywords: ...
+    @property
+    def final_offsets(self) -> FinalOffsets: ...
     @property
     def flat_diagnostics(self) -> FlatTEXTDiagnostics: ...
     @property
@@ -2909,7 +2993,7 @@ class TEXTOffsetsOrigin:
     def __new__(
         cls,
         origin_type: pft.TEXTOffsetsOriginType,
-        original_offsets: pft.OriginalOffsets | None,
+        original_offsets: pft.OriginalOffsetsPair | None,
         overlaps: list[TextToHeaderOrSuppOffsetsOverlap],
         overflow: TextOffsetsOverflow | None,
         half_offsets: tuple[int, bool] | None,
@@ -2918,7 +3002,7 @@ class TEXTOffsetsOrigin:
     @property
     def origin_type(self) -> pft.TEXTOffsetsOriginType: ...
     @property
-    def original_offsets(self) -> pft.OriginalOffsets | None: ...
+    def original_offsets(self) -> pft.OriginalOffsetsPair | None: ...
     @property
     def overlaps(self) -> list[TextToHeaderOrSuppOffsetsOverlap]: ...
     @property
@@ -3031,25 +3115,6 @@ class DatasetDiagnostics:
     def scan_next_ns(self) -> int: ...
 
 @final
-class FinalHeaderOffsets:
-    def __new__(
-        cls,
-        text: pft.FinalOffsets,
-        data: pft.FinalOffsets,
-        analysis: pft.FinalOffsets,
-        others: pft.FinalOtherOffsets | None,
-    ) -> Self: ...
-    def __deepcopy__(self, memo: Any) -> Self: ...
-    @property
-    def text(self) -> pft.FinalOffsets: ...
-    @property
-    def data(self) -> pft.FinalOffsets: ...
-    @property
-    def analysis(self) -> pft.FinalOffsets: ...
-    @property
-    def others(self) -> pft.FinalOtherOffsets | None: ...
-
-@final
 class StdTEXTDiagnostics:
     def __new__(
         cls,
@@ -3129,7 +3194,9 @@ class StdTEXTDiagnostics:
 class FlatTEXTDiagnostics:
     def __new__(
         cls,
-        header_supp: HeaderAndSuppOffsets,
+        header_metadata: HeaderMetadata,
+        supp_text: SuppTEXTOffsetsOutput,
+        nextdata: int | None,
         primary_text_overflow: int,
         header_overflows: list[HeaderOffsetsOverflow],
         read_text_ns: int,
@@ -3138,7 +3205,11 @@ class FlatTEXTDiagnostics:
     ) -> Self: ...
     def __deepcopy__(self, memo: Any) -> Self: ...
     @property
-    def header_supp(self) -> HeaderAndSuppOffsets: ...
+    def header_metadata(self) -> HeaderMetadata: ...
+    @property
+    def supp_text(self) -> SuppTEXTOffsetsOutput: ...
+    @property
+    def nextdata(self) -> int | None: ...
     @property
     def primary_text_overflow(self) -> int: ...
     @property
@@ -3266,19 +3337,6 @@ class FixedAsciiDataSchema(pft.AsciiDataSchema):
     def char_widths(self) -> list[int]: ...
     @property
     def datatype(self) -> pft.Datatype: ...
-
-@final
-class HeaderAndSuppOffsets:
-    def __new__(
-        cls, header: Header, supp_text: SuppTEXTOffsetsOutput, nextdata: int | None
-    ) -> Self: ...
-    def __deepcopy__(self, memo: Any) -> Self: ...
-    @property
-    def header(self) -> Header: ...
-    @property
-    def supp_text(self) -> SuppTEXTOffsetsOutput: ...
-    @property
-    def nextdata(self) -> int | None: ...
 
 @final
 class OrderedF32DataSchema(pft.OrderedDataSchema):
@@ -3483,31 +3541,12 @@ class OrderedUintDataSchema(pft.OrderedDataSchema):
     def is_float(self) -> bool: ...
 
 @final
-class OriginalHeaderOffsets:
-    def __new__(
-        cls,
-        text: pft.OriginalOffsets,
-        data: pft.OriginalOffsets,
-        analysis: pft.OriginalOffsets,
-        others: list[pft.OriginalOffsets],
-    ) -> Self: ...
-    def __deepcopy__(self, memo: Any) -> Self: ...
-    @property
-    def text(self) -> pft.OriginalOffsets: ...
-    @property
-    def data(self) -> pft.OriginalOffsets: ...
-    @property
-    def analysis(self) -> pft.OriginalOffsets: ...
-    @property
-    def others(self) -> list[pft.OriginalOffsets]: ...
-
-@final
 class SuppTEXTOffsetsOutput:
     def __new__(
         cls,
         origin_type: pft.SuppTEXTOffsetsOriginType,
-        final_offsets: pft.FinalOffsets | None,
-        original_offsets: pft.OriginalOffsets | None,
+        final_offsets: pft.FinalOffsetsPair | None,
+        original_offsets: pft.OriginalOffsetsPair | None,
         other_index: int | None,
         overlaps: list[SuppToHeaderOffsetsOverlap],
         overflow: SuppOffsetsOverflow | None,
@@ -3517,9 +3556,9 @@ class SuppTEXTOffsetsOutput:
     @property
     def origin_type(self) -> pft.SuppTEXTOffsetsOriginType: ...
     @property
-    def final_offsets(self) -> pft.FinalOffsets | None: ...
+    def final_offsets(self) -> pft.FinalOffsetsPair | None: ...
     @property
-    def original_offsets(self) -> pft.OriginalOffsets | None: ...
+    def original_offsets(self) -> pft.OriginalOffsetsPair | None: ...
     @property
     def other_index(self) -> int | None: ...
     @property
@@ -3624,13 +3663,13 @@ class FlatDatasetFromKwsOutput:
 @final
 class NewStdDatasetFromKwsOutput:
     def __new__(
-        cls, dataset: StdDatasetFromKwsOutput, header: FinalHeaderOffsets
+        cls, dataset: StdDatasetFromKwsOutput, final_offsets: FinalOffsets
     ) -> Self: ...
     def __deepcopy__(self, memo: Any) -> Self: ...
     @property
     def dataset(self) -> StdDatasetFromKwsOutput: ...
     @property
-    def header(self) -> FinalHeaderOffsets: ...
+    def final_offsets(self) -> FinalOffsets: ...
 
 @final
 class SuppToHeaderOffsetsOverlap:
@@ -3667,13 +3706,13 @@ class TextToHeaderOffsetsOverlap:
 @final
 class NewFlatDatasetFromKwsOutput:
     def __new__(
-        cls, dataset: FlatDatasetFromKwsOutput, header: FinalHeaderOffsets
+        cls, dataset: FlatDatasetFromKwsOutput, final_offsets: FinalOffsets
     ) -> Self: ...
     def __deepcopy__(self, memo: Any) -> Self: ...
     @property
     def dataset(self) -> FlatDatasetFromKwsOutput: ...
     @property
-    def header(self) -> FinalHeaderOffsets: ...
+    def final_offsets(self) -> FinalOffsets: ...
 
 @final
 class HeaderToHeaderOffsetsOverlap:
@@ -3793,7 +3832,7 @@ def fcs_read_header(
     dataset_overflow_limit: int = 0,
     overlap_correction_limit: int = 0,
     dataset_offset: int = 0,
-) -> Header: ...
+) -> HeaderOutput: ...
 
 #
 def fcs_read_std_text(
@@ -4386,8 +4425,19 @@ def fcs_scan_dataset_boundaries(
 #
 def fcs_read_flat_dataset_with_keywords(
     path: Path,
-    header: HeaderAndSuppOffsets,
     std: pft.StdKeywords,
+    version: pft.FCSVersion,
+    original_data: pft.OriginalOffsetsPair,
+    original_analysis: pft.OriginalOffsetsPair,
+    ptext: pft.FinalOffsetsPair = (0, 0),
+    stext: pft.FinalOffsetsPair = (0, 0),
+    data: pft.FinalOffsetsPair = (0, 0),
+    analysis: pft.FinalOffsetsPair = (0, 0),
+    others: pft.FinalOtherOffsets | None = None,
+    nextdata: int | None = None,
+    dataset_offset: int = 0,
+    scan: bool = False,
+    mmap: bool = False,
     allow_pseudoempty: bool = False,
     dataset_overflow_limit: int = 0,
     overlap_correction_limit: int = 0,
@@ -4414,8 +4464,6 @@ def fcs_read_flat_dataset_with_keywords(
     row_buffer_size: int = 28000,
     warnings_are_errors: bool = False,
     hide_warnings: bool = False,
-    scan: bool = False,
-    mmap: bool = False,
 ) -> NewFlatDatasetFromKwsOutput: ...
 
 class PyreflowError(Exception): ...
@@ -4525,16 +4573,16 @@ __all__ = [
     "DatasetOffsets",
     "DatasetSummary",
     "DelimAsciiDataSchema",
-    "FinalHeaderOffsets",
+    "FinalOffsets",
     "FixedAsciiDataSchema",
     "FlatDatasetFromKwsOutput",
     "FlatDatasetOutput",
     "FlatTEXTDiagnostics",
     "FlatTEXTOutput",
     "GatedMeasurement",
-    "Header",
-    "HeaderAndSuppOffsets",
+    "HeaderMetadata",
     "HeaderOffsetsOverflow",
+    "HeaderOutput",
     "HeaderToHeaderOffsetsOverlap",
     "IntraSegmentDarkBytes",
     "KeywordVersionScore",
@@ -4548,7 +4596,7 @@ __all__ = [
     "OrderedF32DataSchema",
     "OrderedF64DataSchema",
     "OrderedUintDataSchema",
-    "OriginalHeaderOffsets",
+    "OriginalOffsets",
     "RepairDiagnostics",
     "SingleUintDataSchema",
     "SplitTEXTDiagnostics",

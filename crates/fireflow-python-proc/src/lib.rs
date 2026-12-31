@@ -110,7 +110,7 @@ pub fn def_fcs_read_header(input: TokenStream) -> TokenStream {
         .args(header_args)
         .args(offset_args)
         .arg(DocArg::new_dataset_offset_param(true))
-        .returns(DocReturn::new(PyClass::new_py(["api"], "Header")).exc([exc]));
+        .returns(DocReturn::new(PyClass::new_py(["api"], "HeaderOutput")).exc([exc]));
 
     let stub = doc.impl_function_stub("fcs_read_header");
 
@@ -609,8 +609,17 @@ pub fn def_fcs_read_flat_dataset_with_keywords(input: TokenStream) -> TokenStrea
     let conf_path = config_path("ReadFlatDatasetFromKeywordsConfig");
 
     let path_arg = DocArg::new_path_param(true);
-    let header_arg = DocArg::new_header_and_supp_param();
     let std_arg = DocArg::new_std_keywords_param();
+    let version_arg = DocArg::new_version_param();
+    let original_data = DocArg::new_original_offset_data_analysis_param(true);
+    let original_analysis = DocArg::new_original_offset_data_analysis_param(false);
+    let ptext = DocArg::new_final_offset_pair_param("ptext", AnySegment::PrimaryTEXT);
+    let stext = DocArg::new_final_offset_pair_param("stext", AnySegment::SuppTEXT);
+    let data = DocArg::new_final_offset_pair_param("data", AnySegment::Data);
+    let analysis = DocArg::new_final_offset_pair_param("analysis", AnySegment::Analysis);
+    let other = DocArg::new_other_offset_pairs_param(true);
+    let nextdata = DocArg::new_nextdata_param(true);
+    let dataset_begin = DocArg::new_dataset_offset_param(true);
     let scan_next_dataset_arg = DocArg::new_scan_param();
     let mmap_arg = DocArg::new_mmap_param();
 
@@ -635,14 +644,23 @@ pub fn def_fcs_read_flat_dataset_with_keywords(input: TokenStream) -> TokenStrea
 
     let doc = DocString::new_fun("Read dataset from FCS file from keywords in flat mode.")
         .arg(path_arg)
-        .arg(header_arg)
         .arg(std_arg)
+        .arg(version_arg)
+        .arg(original_data)
+        .arg(original_analysis)
+        .arg(ptext)
+        .arg(stext)
+        .arg(data)
+        .arg(analysis)
+        .arg(other)
+        .arg(nextdata)
+        .arg(dataset_begin)
+        .arg(scan_next_dataset_arg)
+        .arg(mmap_arg)
         .args(offset_args)
         .args(layout_args)
         .args(data_args)
         .args(shared_args)
-        .arg(scan_next_dataset_arg)
-        .arg(mmap_arg)
         .returns(DocReturn::new(PyClass::new_py(["api"], "NewFlatDatasetFromKwsOutput")).exc(xs));
 
     let fun_args = doc.fun_args();
@@ -657,13 +675,22 @@ pub fn def_fcs_read_flat_dataset_with_keywords(input: TokenStream) -> TokenStrea
         pub fn fcs_read_flat_dataset_with_keywords(#fun_args) -> #ret_path {
             let offset = #offset_conf { #(#offset_recs),* };
             let layout = #layout_conf { #(#layout_recs),* };
-            let data = #data_conf { #(#data_recs),* };
+            let data_ = #data_conf { #(#data_recs),* };
             let shared = #shared_conf { #(#shared_recs),* };
-            let conf = #conf_path { offset, layout, data, shared };
+            let conf = #conf_path { offset, layout, data: data_, shared };
             let ret = #fun_path(
                 &path,
-                header.into(),
                 &std,
+                version,
+                original_data,
+                original_analysis,
+                ptext,
+                stext,
+                data,
+                analysis,
+                others,
+                nextdata,
+                dataset_offset,
                 scan,
                 mmap,
                 &conf
@@ -948,7 +975,50 @@ pub fn impl_config_defaults_newcore(input: TokenStream) -> TokenStream {
 }
 
 #[proc_macro]
-pub fn impl_py_header(input: TokenStream) -> TokenStream {
+pub fn impl_py_header_output(input: TokenStream) -> TokenStream {
+    let path = parse_macro_input!(input as Path);
+    let name = path.segments.last().unwrap().ident.clone();
+
+    let final_offsets = DocArg::new_final_offsets_ivar();
+
+    let header_metadata = DocArgROIvar::new_ivar_ro(
+        "metadata",
+        PyClass::new_py(["api"], "HeaderMetadata"),
+        format!("Metadata from parsing {HEADER}."),
+        |_, _| quote!(self.0.metadata.clone().into()),
+    );
+
+    let args = [final_offsets, header_metadata];
+
+    let summary = format!("The {HEADER} segment metadata from an FCS dataset.");
+    let doc = DocString::new_class(summary).args(args);
+    let inner_args = doc.idents_into();
+
+    let new = |fun_args| {
+        quote! {
+            fn new(#fun_args) -> Self {
+                #path::new(#inner_args).into()
+            }
+
+            // /// Dump this class as a dictionary.
+            // #[getter]
+            // fn dict(&self, py: Python<'_>) -> PyResult<Py<pyo3::types::PyDict>> {
+            //     let mut ret = pyo3::types::PyDict::new(py);
+            //     ret.set_item("dataset_offset", self.dataset_offset())?;
+            //     ret.set_item("version", self.version())?;
+            //     ret.set_item("final_offsets", self.final_offsets().dict(py)?)?;
+            //     ret.set_item("original_offsets", self.original_offsets().dict(py)?)?;
+            //     ret.set_item("overlaps", self.overlaps())?;
+            //     ret.set_item("dark_bytes", self.dark_bytes())?;
+            //     Ok(ret.into())
+            // }
+        }
+    };
+    doc.into_impl_class(name, &path, new, None).1.into()
+}
+
+#[proc_macro]
+pub fn impl_py_header_metadata(input: TokenStream) -> TokenStream {
     let path = parse_macro_input!(input as Path);
     let name = path.segments.last().unwrap().ident.clone();
 
@@ -957,16 +1027,9 @@ pub fn impl_py_header(input: TokenStream) -> TokenStream {
 
     let version = DocArgROIvar::new_version_ivar();
 
-    let final_offsets = DocArgROIvar::new_ivar_ro(
-        "final_offsets",
-        PyClass::new_py(["api"], "FinalHeaderOffsets"),
-        format!("The offsets from {HEADER} after corrections were applied."),
-        |_, _| quote!(self.0.final_offsets.clone().into()),
-    );
-
     let original_offsets = DocArgROIvar::new_ivar_ro(
         "original_offsets",
-        PyClass::new_py(["api"], "OriginalHeaderOffsets"),
+        PyClass::new_py(["api"], "OriginalOffsets"),
         format!("The original offset pairs from {HEADER} as written in the file."),
         |_, _| quote!(self.0.original_offsets.clone().into()),
     );
@@ -995,14 +1058,16 @@ pub fn impl_py_header(input: TokenStream) -> TokenStream {
     let args = [
         dataset_offset,
         version,
-        final_offsets,
         original_offsets,
         overlaps,
         dark,
         ns,
     ];
 
-    let doc = DocString::new_class(format!("The {HEADER} segment from an FCS dataset.")).args(args);
+    let doc = DocString::new_class(format!(
+        "The {HEADER} segment metadata from an FCS dataset."
+    ))
+    .args(args);
 
     let new = |fun_args| {
         quote! {
@@ -1010,7 +1075,6 @@ pub fn impl_py_header(input: TokenStream) -> TokenStream {
                 #path::new(
                     dataset_offset,
                     version.into(),
-                    final_offsets.into(),
                     original_offsets.into(),
                     overlaps.into_iter().map(Into::into).collect(),
                     dark_bytes,
@@ -1072,33 +1136,28 @@ pub fn impl_py_valid_keywords(input: TokenStream) -> TokenStream {
 }
 
 #[proc_macro]
-pub fn impl_py_header_offsets(input: TokenStream) -> TokenStream {
+pub fn impl_py_final_offsets(input: TokenStream) -> TokenStream {
     let path = parse_macro_input!(input as Path);
     let bare_path = path_strip_args(path.clone());
     let name = path.segments.last().unwrap().ident.clone();
 
-    let text = DocArg::new_text_offsets_param().into_ro(|_, _| quote!(self.0.text()));
-    let data = DocArg::new_data_offsets_param("data", SegmentSrc::Header)
-        .into_ro(|_, _| quote!(self.0.data()));
-    let analysis = DocArg::new_analysis_offsets_param("analysis", SegmentSrc::Header, false)
-        .into_ro(|_, _| quote!(self.0.analysis()));
+    let text = DocArg::new_text_offsets_param().into_ro(|_, _| quote!(self.0.text));
+    let data = DocArg::new_data_offsets_param("data").into_ro(|_, _| quote!(self.0.data));
+    let analysis = DocArg::new_analysis_offsets_param("analysis", false)
+        .into_ro(|_, _| quote!(self.0.analysis));
 
-    let other = DocArg::new_other_offset_pairs_param().into_ro(|_, _| quote!(self.0.py_other()));
+    let other =
+        DocArg::new_other_offset_pairs_param(false).into_ro(|_, _| quote!(self.0.other.clone()));
 
     let args = [text, data, analysis, other];
 
-    let doc = DocString::new_class(format!("The offsets from {HEADER}.")).args(args);
+    let doc = DocString::new_class(format!("The final offsets from {HEADER}.")).args(args);
+    let inner_args = doc.idents();
 
     let new = |fun_args| {
         quote! {
-            fn new(#fun_args) -> PyResult<Self> {
-                let x = #bare_path::try_new(
-                    text,
-                    data,
-                    analysis,
-                    others,
-                )?;
-                Ok(x.0.into())
+            fn new(#fun_args) -> Self {
+                #bare_path::new(#inner_args).into()
             }
 
             // /// Dump this class as a dictionary.
@@ -1117,7 +1176,7 @@ pub fn impl_py_header_offsets(input: TokenStream) -> TokenStream {
 }
 
 #[proc_macro]
-pub fn impl_py_original_header_offsets(input: TokenStream) -> TokenStream {
+pub fn impl_py_original_offsets(input: TokenStream) -> TokenStream {
     let path = parse_macro_input!(input as Path);
     let bare_path = path_strip_args(path.clone());
     let name = path.segments.last().unwrap().ident.clone();
@@ -1173,14 +1232,17 @@ pub fn impl_py_flat_text_output(input: TokenStream) -> TokenStream {
     let flat = DocArg::new_flat_diagnostics_param()
         .into_ro(|_, _| quote!(self.0.flat_diagnostics.clone().into()));
 
-    let args = [kws, flat];
+    let final_offsets = DocArg::new_final_offsets_ivar();
+
+    let args = [kws, flat, final_offsets];
 
     let doc = DocString::new_class(format!("Parsed {HEADER} and {TEXT}.")).args(args);
+    let inner_args = doc.idents_into();
 
     let new = |fun_args| {
         quote! {
             fn new(#fun_args) -> Self {
-                #path::new(keywords.into(), flat_diagnostics.into()).into()
+                #path::new(#inner_args).into()
             }
 
             // /// Dump this class as a dictionary.
@@ -1204,6 +1266,8 @@ pub fn impl_py_flat_dataset_output(input: TokenStream) -> TokenStream {
     let kws = DocArg::new_valid_keywords_param("keywords")
         .into_ro(|_, _| quote!(self.0.keywords.clone().into()));
 
+    let final_offsets = DocArg::new_final_offsets_ivar();
+
     let flat_diagnostics = DocArg::new_ivar_ro(
         "flat_diagnostics",
         PyClass::new_py(["api"], "FlatTEXTDiagnostics"),
@@ -1218,7 +1282,14 @@ pub fn impl_py_flat_dataset_output(input: TokenStream) -> TokenStream {
     let repair = DocArg::new_repair_diagnostics_param()
         .into_ro(|_, _| quote!(self.0.repair_diagnostics.clone().into()));
 
-    let args = [kws, flat_diagnostics, dataset, scores, repair];
+    let args = [
+        kws,
+        final_offsets,
+        flat_diagnostics,
+        dataset,
+        scores,
+        repair,
+    ];
 
     let doc = DocString::new_class("Dataset from FCS file parsed with flat mode.").args(args);
 
@@ -1227,6 +1298,7 @@ pub fn impl_py_flat_dataset_output(input: TokenStream) -> TokenStream {
             fn new(#fun_args) -> Self {
                 #path::new(
                     keywords.into(),
+                    final_offsets.into(),
                     flat_diagnostics.into(),
                     dataset.into(),
                     version_scores.map(|(a, b, c, d)| (a.into(), b.into(), c.into(), d.into())),
@@ -1309,23 +1381,17 @@ pub fn impl_py_new_flat_dataset_with_kws_output(input: TokenStream) -> TokenStre
 
     let dataset = DocArgROIvar::new_dataset_ivar(false);
 
-    let header = DocArgROIvar::new_ivar_ro(
-        "header",
-        PyClass::new_py(["api"], "FinalHeaderOffsets"),
-        format!("(Possibly modified) offsets used to parse {HEADER}."),
-        |_, _| quote!(self.0.header.clone().into()),
-    );
+    let final_offsets = DocArgROIvar::new_final_offsets_ivar();
 
-    let args = [dataset, header];
-    let doc = DocString::new_class(format!(
-        "Output of using keywords to crate new standardized {TEXT} and {DATA}."
-    ))
-    .args(args);
+    let args = [dataset, final_offsets];
+    let summary = format!("Output of using keywords to crate new standardized {TEXT} and {DATA}.");
+    let doc = DocString::new_class(summary).args(args);
+    let inner_args = doc.idents_into();
 
     let new = |fun_args| {
         quote! {
             fn new(#fun_args) -> Self {
-                #path::new(dataset.into(), header.into()).into()
+                #path::new(#inner_args).into()
             }
 
             // /// Dump this class as a dictionary.
@@ -1376,7 +1442,7 @@ pub fn impl_py_supp_text_offsets_origin(input: TokenStream) -> TokenStream {
 
     let final_offsets = DocArg::new_param(
         FINAL_OFFSETS,
-        PyOpt::new1(PyAlias::new_supp_text_offsets()),
+        PyOpt::new1(PyAlias::new_final_offsets_pair()),
         format!("The final offsets used to read supplemental {TEXT}."),
     )
     .into_ro(|_, _| quote!(self.0.py_final_offsets()));
@@ -2684,11 +2750,6 @@ pub fn impl_py_dataset_offsets(input: TokenStream) -> TokenStream {
         .into_ro(|n, _| quote!(self.0.#n.clone().into()))
     };
 
-    let data = DocArg::new_data_offsets_param("final_data_offsets", SegmentSrc::Any)
-        .into_ro(|_, _| quote!(self.0.final_data));
-    let analysis =
-        DocArg::new_analysis_offsets_param("final_analysis_offsets", SegmentSrc::Any, false)
-            .into_ro(|_, _| quote!(self.0.final_analysis));
     let data_origin = make_origin("data_origin", AnySegment::Data);
     let analysis_origin = make_origin("analysis_origin", AnySegment::Analysis);
 
@@ -2699,10 +2760,12 @@ pub fn impl_py_dataset_offsets(input: TokenStream) -> TokenStream {
     )
     .into_ro(|_, _| quote!(self.0.data_analysis_overlap));
 
-    let args = [data, analysis, data_origin, analysis_origin, overlap];
+    let args = [data_origin, analysis_origin, overlap];
 
-    let doc =
-        DocString::new_class(format!("Segments used to parse {DATA} and {ANALYSIS}")).args(args);
+    let doc = DocString::new_class(format!(
+        "Metadata from parsing {DATA} and {ANALYSIS} from {TEXT}"
+    ))
+    .args(args);
     let inner_args = doc.idents_into();
 
     let new = |fun_args| {
@@ -2732,6 +2795,8 @@ pub fn impl_py_std_text_output(input: TokenStream) -> TokenStream {
     let path = parse_macro_input!(input as Path);
     let name = path.segments.last().unwrap().ident.clone();
 
+    let final_offsets = DocArg::new_final_offsets_ivar();
+
     let tot = DocArgROIvar::new_ivar_ro(
         "tot",
         PyOpt::new1(PyInt::new_int(RsInt::Usize).rstype(keyword_path("Tot"))),
@@ -2756,7 +2821,16 @@ pub fn impl_py_std_text_output(input: TokenStream) -> TokenStream {
     let pseudo = DocArg::new_pstd_keywords_param("pseudostandard")
         .into_ro(|_, _| quote!(self.0.pseudostandard.clone().into()));
 
-    let args = [tot, dataset_offsets, repair, std, flat, scores, pseudo];
+    let args = [
+        final_offsets,
+        tot,
+        dataset_offsets,
+        repair,
+        std,
+        flat,
+        scores,
+        pseudo,
+    ];
     let doc =
         DocString::new_class(format!("Miscellaneous data when standardizing {TEXT}.")).args(args);
 
@@ -2764,6 +2838,7 @@ pub fn impl_py_std_text_output(input: TokenStream) -> TokenStream {
         quote! {
             fn new(#fun_args) -> Self {
                 #path::new(
+                    final_offsets.into(),
                     tot,
                     dataset_offsets.into(),
                     std_diagnostics.into(),
@@ -2800,6 +2875,8 @@ pub fn impl_py_std_dataset_output(input: TokenStream) -> TokenStream {
     let path = parse_macro_input!(input as Path);
     let name = path.segments.last().unwrap().ident.clone();
 
+    let final_offsets = DocArg::new_final_offsets_ivar();
+
     let dataset = DocArgROIvar::new_dataset_ivar(true);
 
     let flat = DocArg::new_flat_diagnostics_param()
@@ -2813,7 +2890,7 @@ pub fn impl_py_std_dataset_output(input: TokenStream) -> TokenStream {
     let pseudo = DocArg::new_pstd_keywords_param("pseudostandard")
         .into_ro(|_, _| quote!(self.0.pseudostandard.clone().into()));
 
-    let args = [dataset, flat, scores, repair, pseudo];
+    let args = [final_offsets, dataset, flat, scores, repair, pseudo];
 
     let doc =
         DocString::new_class(format!("Miscellaneous data when standardizing {TEXT}.")).args(args);
@@ -2822,6 +2899,7 @@ pub fn impl_py_std_dataset_output(input: TokenStream) -> TokenStream {
         quote! {
             fn new(#fun_args) -> Self {
                 #path::new(
+                    final_offsets.into(),
                     dataset.into(),
                     flat_diagnostics.into(),
                     version_scores.map(|(a, b, c, d)| (a.into(), b.into(), c.into(), d.into())),
@@ -2897,23 +2975,17 @@ pub fn impl_py_new_std_dataset_with_kws_output(input: TokenStream) -> TokenStrea
 
     let dataset = DocArgROIvar::new_dataset_ivar(true);
 
-    let header = DocArgROIvar::new_ivar_ro(
-        "header",
-        PyClass::new_py(["api"], "FinalHeaderOffsets"),
-        format!("(Possibly modified) offsets used to parse {HEADER}."),
-        |_, _| quote!(self.0.header.clone().into()),
-    );
+    let final_offsets = DocArgROIvar::new_final_offsets_ivar();
 
-    let args = [dataset, header];
-    let doc = DocString::new_class(format!(
-        "Output of using keywords to crate new standardized {TEXT} and {DATA}."
-    ))
-    .args(args);
+    let args = [dataset, final_offsets];
+    let summary = format!("Output of using keywords to crate new standardized {TEXT} and {DATA}.");
+    let doc = DocString::new_class(summary).args(args);
+    let inner_args = doc.idents_into();
 
     let new = |fun_args| {
         quote! {
             fn new(#fun_args) -> Self {
-                #path::new(dataset.into(), header.into()).into()
+                #path::new(#inner_args).into()
             }
 
             // /// Dump this class as a dictionary.
@@ -2930,11 +3002,16 @@ pub fn impl_py_new_std_dataset_with_kws_output(input: TokenStream) -> TokenStrea
 }
 
 #[proc_macro]
-pub fn impl_py_header_supp(input: TokenStream) -> TokenStream {
+pub fn impl_py_flat_text_diagnostics(input: TokenStream) -> TokenStream {
     let path = parse_macro_input!(input as Path);
     let name = path.segments.last().unwrap().ident.clone();
 
-    let header = DocArg::new_header_param().into_ro(|_, _| quote!(self.0.header.clone().into()));
+    let header_metadata = DocArgROIvar::new_ivar_ro(
+        "header_metadata",
+        PyClass::new_py(["api"], "HeaderMetadata"),
+        format!("Metadata from parsing {HEADER}."),
+        |_, _| quote!(self.0.header_metadata.clone().into()),
+    );
 
     let supp = DocArg::new_param(
         "supp_text",
@@ -2943,51 +3020,7 @@ pub fn impl_py_header_supp(input: TokenStream) -> TokenStream {
     )
     .into_ro(|_, _| quote!(self.0.supp_text.clone().into()));
 
-    let rstype = keyword_path("Nextdata");
-    let nextdata = DocArgROIvar::new_ivar_ro(
-        "nextdata",
-        PyOpt::new1(PyInt::from(RsInt::U64).rstype(rstype)),
-        format!("The value of {NEXTDATA}."),
-        |_, _| quote!(self.0.nextdata),
-    );
-
-    let args = [header, supp, nextdata];
-
-    let doc =
-        DocString::new_class(format!("{HEADER} data and supplemental {TEXT} offsets.")).args(args);
-    let inner_args = doc.idents_into();
-
-    let new = |fun_args| {
-        quote! {
-            fn new(#fun_args) -> Self {
-                #path::new(#inner_args).into()
-            }
-
-            // /// Dump this class as a dictionary.
-            // #[getter]
-            // fn dict(&self, py: Python<'_>) -> PyResult<Py<pyo3::types::PyDict>> {
-            //     let mut ret = pyo3::types::PyDict::new(py);
-            //     ret.set_item("header", self.header().dict(py)?)?;
-            //     ret.set_item("supp_text", self.supp_text())?;
-            //     ret.set_item("nextdata", self.nextdata())?;
-            //     Ok(ret.into())
-            // }
-        }
-    };
-    doc.into_impl_class(name, &path, new, None).1.into()
-}
-
-#[proc_macro]
-pub fn impl_py_flat_text_diagnostics(input: TokenStream) -> TokenStream {
-    let path = parse_macro_input!(input as Path);
-    let name = path.segments.last().unwrap().ident.clone();
-
-    let header_supp = DocArgROIvar::new_ivar_ro(
-        "header_supp",
-        PyClass::new_py(["api"], "HeaderAndSuppOffsets"),
-        format!("{HEADER} data and supplemental {TEXT} offsets."),
-        |_, _| quote!(self.0.header_supp.clone().into()),
-    );
+    let nextdata = DocArg::new_nextdata_param(false).into_ro(|_, _| quote!(self.0.nextdata));
 
     let primary_text_overflow = DocArg::new_param(
         "primary_text_overflow",
@@ -3034,7 +3067,9 @@ pub fn impl_py_flat_text_diagnostics(input: TokenStream) -> TokenStream {
     );
 
     let args = [
-        header_supp,
+        header_metadata,
+        supp,
+        nextdata,
         primary_text_overflow,
         header_overflows,
         ns,
@@ -3048,7 +3083,9 @@ pub fn impl_py_flat_text_diagnostics(input: TokenStream) -> TokenStream {
         quote! {
             fn new(#fun_args) -> Self {
                 #path::new(
-                    header_supp.into(),
+                    header_metadata.into(),
+                    supp_text.into(),
+                    nextdata,
                     primary_text_overflow,
                     header_overflows.into_iter().map(Into::into).collect(),
                     read_text_ns,
@@ -5189,18 +5226,28 @@ pub fn impl_coredataset_from_kws(input: TokenStream) -> TokenStream {
         .collect();
 
     let path_param = DocArg::new_path_param(true);
-    let header_param = DocArg::new_header_and_supp_param();
     let std_param = DocArg::new_param("std", PyAlias::new_std_keywords(), "Standard keywords.");
+    let original_data = DocArg::new_original_offset_data_analysis_param(true);
+    let original_analysis = DocArg::new_original_offset_data_analysis_param(false);
+    let ptext = DocArg::new_final_offset_pair_param("ptext", AnySegment::PrimaryTEXT);
+    let stext = DocArg::new_final_offset_pair_param("stext", AnySegment::SuppTEXT);
+    let data = DocArg::new_final_offset_pair_param("data", AnySegment::Data);
+    let analysis = DocArg::new_final_offset_pair_param("analysis", AnySegment::Analysis);
+    let other = DocArg::new_other_offset_pairs_param(true);
+    let nextdata = DocArg::new_nextdata_param(true);
+    let dataset_begin = DocArg::new_dataset_offset_param(true);
     let pnonstd_param = DocArg::new_param(
         "pnonstd",
         PyAlias::new_pnonstd_keywords(),
         "Pseudo-non-Standard keywords.",
-    );
+    )
+    .def_auto();
     let nonstd_param = DocArg::new_param(
         "nonstd",
         PyAlias::new_nonstd_keywords(),
         "Non-Standard keywords.",
-    );
+    )
+    .def_auto();
     let scan_param = DocArg::new_scan_param();
     let mmap_param = DocArg::new_mmap_param();
 
@@ -5216,13 +5263,21 @@ pub fn impl_coredataset_from_kws(input: TokenStream) -> TokenStream {
 
     let doc = DocString::new_fun("Make new instance from keywords.")
         .arg(path_param)
-        .arg(header_param)
         .arg(std_param)
+        .arg(original_data)
+        .arg(original_analysis)
+        .arg(ptext)
+        .arg(stext)
+        .arg(data)
+        .arg(analysis)
+        .arg(other)
+        .arg(nextdata)
+        .arg(dataset_begin)
         .arg(pnonstd_param)
         .arg(nonstd_param)
-        .args(config_args)
         .arg(scan_param)
         .arg(mmap_param)
+        .args(config_args)
         .returns(
             DocReturn::new(
                 [
@@ -5263,7 +5318,7 @@ pub fn impl_coredataset_from_kws(input: TokenStream) -> TokenStream {
                     ..#layout_conf::default()
                 };
                 #[allow(clippy::needless_update)]
-                let data = #data_conf {
+                let data_ = #data_conf {
                     #(#data_recs,)*
                     ..#data_conf::default()
                 };
@@ -5272,13 +5327,21 @@ pub fn impl_coredataset_from_kws(input: TokenStream) -> TokenStream {
                     #(#shared_recs,)*
                     ..#shared_conf::default()
                 };
-                let conf = #core_conf { offset, standard, layout, data, shared };
+                let conf = #core_conf { offset, standard, layout, data: data_, shared };
                 let (core, uncore) = #path::new_from_keywords(
                     &path,
-                    header.into(),
                     &std,
                     pnonstd,
                     nonstd,
+                    original_data,
+                    original_analysis,
+                    ptext,
+                    stext,
+                    data,
+                    analysis,
+                    others,
+                    nextdata,
+                    dataset_offset,
                     scan,
                     mmap,
                     &conf
@@ -6983,13 +7046,6 @@ struct NoSelf;
 
 /// Represents a method which has a self arg
 struct SelfArg;
-
-/// The origin of a segment
-#[derive(Clone, Copy)]
-enum SegmentSrc {
-    Header,
-    Any,
-}
 
 /// Any python argument documentation type
 #[derive(Clone, From, Display)]
@@ -9195,39 +9251,17 @@ impl PyAlias {
         Self::new_py("SuppTEXTNamedOffsets").rstype(path)
     }
 
+    fn new_final_offsets_pair() -> Self {
+        let path = parse_quote!(fireflow_core::segment::read::FinalOffsetsPair);
+        let pt = PyTuple::new1(RsInt::U64).add(RsInt::U64);
+        Self::new_py("FinalOffsetsPair")
+            .rstype(path)
+            .set_default(pt)
+    }
+
     fn new_original_offsets() -> Self {
-        let path = parse_quote!(fireflow_core::segment::read::OriginalOffsets);
-        Self::new_py("OriginalOffsets").rstype(path)
-    }
-
-    fn new_offset_pair(n: &str) -> Self {
-        let t = format_ident!("{n}");
-        let path = parse_quote!(fireflow_core::segment::read::#t);
-        Self::new_py("FinalOffsets").rstype(path)
-    }
-
-    fn new_text_segment() -> Self {
-        Self::new_offset_pair("PrimaryTextOffsets")
-    }
-
-    fn new_supp_text_offsets() -> Self {
-        Self::new_offset_pair("SupplementalTextOffsets")
-    }
-
-    fn new_data_offsets(src: SegmentSrc) -> Self {
-        let id = match src {
-            SegmentSrc::Header => "HeaderDataOffsets",
-            SegmentSrc::Any => "AnyDataOffsets",
-        };
-        Self::new_offset_pair(id)
-    }
-
-    fn new_analysis_offsets(src: SegmentSrc) -> Self {
-        let id = match src {
-            SegmentSrc::Header => "HeaderAnalysisOffsets",
-            SegmentSrc::Any => "AnyAnalysisOffsets",
-        };
-        Self::new_offset_pair(id)
+        let path = parse_quote!(fireflow_core::segment::read::OriginalOffsetsPair);
+        Self::new_py("OriginalOffsetsPair").rstype(path)
     }
 
     fn new_dark_bytes() -> Self {
@@ -9809,9 +9843,7 @@ impl DocArgROIvar {
     }
 
     fn new_version_ivar() -> Self {
-        let p = PyAlias::new_version();
-        let d = "The FCS version.";
-        Self::new_ivar_ro("version", p, d, |_, _| quote!(self.0.version))
+        DocArg::new_version_param().into_ro(|_, _| quote!(self.0.version))
     }
 
     fn new_endian_param() -> Self {
@@ -9921,6 +9953,16 @@ impl DocArgROIvar {
         .def_auto()
     }
 
+    fn new_final_offsets_ivar() -> Self {
+        let d = "Offsets used to parse segments after corrections have been applied.";
+        Self::new_ivar_ro(
+            "final_offsets",
+            PyClass::new_py(["api"], "FinalOffsets"),
+            d,
+            |_, _| quote!(self.0.final_offsets.clone().into()),
+        )
+    }
+
     fn property_stub(&self) -> Vec<String> {
         property_stub_str(&self.pytype, &self.argname)
     }
@@ -9934,6 +9976,31 @@ impl DocArgParam {
     ) -> Self {
         let pt = pytype.into();
         Self::new(argname.to_string(), pt, desc.to_string(), None, NoMethods)
+    }
+
+    fn new_version_param() -> Self {
+        let p = PyAlias::new_version();
+        let d = "The FCS version.";
+        Self::new_param("version", p, d)
+    }
+
+    fn new_final_offset_pair_param(name: &str, which: AnySegment) -> Self {
+        let d = format!(
+            "Offsets used to parse the {} segment after corrections have been applied.",
+            which.name()
+        );
+        Self::new_param(name, PyAlias::new_final_offsets_pair(), d).def_auto()
+    }
+
+    fn new_original_offset_data_analysis_param(is_data: bool) -> Self {
+        let p = PyAlias::new_original_offsets();
+        let (name, which) = if is_data {
+            ("original_data", DATA)
+        } else {
+            ("original_analysis", ANALYSIS)
+        };
+        let d = format!("Original offsets for the {which} segment");
+        Self::new_param(name, p, d)
     }
 
     fn new_kw_param(kw: Kw, desc: Option<&str>, def: bool) -> Self {
@@ -10055,17 +10122,6 @@ impl DocArgParam {
         Self::new_param("path", pt, format!("Path to be {s}."))
     }
 
-    fn new_header_param() -> Self {
-        let d = format!("The {HEADER} from parsed file");
-        Self::new_param("header", PyClass::new_py(["api"], "Header"), d)
-    }
-
-    fn new_header_and_supp_param() -> Self {
-        let d = format!("The {HEADER} and supplemental {TEXT} offsets from parsed file");
-        let p = PyClass::new_py(["api"], "HeaderAndSuppOffsets");
-        Self::new_param("header", p, d)
-    }
-
     fn new_std_keywords_param() -> Self {
         Self::new_param("std", PyAlias::new_std_keywords(), "Standard keywords.")
     }
@@ -10166,26 +10222,36 @@ impl DocArgParam {
 
     fn new_text_offsets_param() -> Self {
         let desc = format!("The primary {TEXT} offsets from {HEADER}.");
-        Self::new_param("text", PyAlias::new_text_segment(), desc)
+        Self::new_param("text", PyAlias::new_final_offsets_pair(), desc)
     }
 
-    fn new_data_offsets_param(name: &str, src: SegmentSrc) -> Self {
-        let desc = format!("The {DATA} offsets from {src}.");
-        Self::new_param(name, PyAlias::new_data_offsets(src), desc)
+    fn new_data_offsets_param(name: &str) -> Self {
+        let desc = format!("The {DATA} offsets.");
+        Self::new_param(name, PyAlias::new_final_offsets_pair(), desc)
     }
 
-    fn new_analysis_offsets_param(name: &str, src: SegmentSrc, default: bool) -> Self {
-        let desc = format!("The {ANALYSIS} offsets from {src}.");
-        let p = PyAlias::new_analysis_offsets(src);
+    fn new_analysis_offsets_param(name: &str, default: bool) -> Self {
+        let desc = format!("The {ANALYSIS} offsets.");
+        let p = PyAlias::new_final_offsets_pair();
         Self::new_param(name, p, desc).def_auto_if(default)
     }
 
-    fn new_other_offset_pairs_param() -> Self {
-        let rstype = parse_quote!(fireflow_core::header::final_offsets::PyFinalOtherOffsets);
+    fn new_other_offset_pairs_param(default: bool) -> Self {
+        let rstype = parse_quote!(fireflow_core::segment::read::FinalOtherOffsets);
         let inner = PyAlias::new_py("FinalOtherOffsets");
         let pt = PyOpt::new1(inner).rstype(rstype);
         let d = format!("The {OTHER} offsets from {HEADER}.");
-        Self::new_param("others", pt, d)
+        Self::new_param("others", pt, d).def_auto_if(default)
+    }
+
+    fn new_nextdata_param(default: bool) -> Self {
+        let rstype = keyword_path("Nextdata");
+        Self::new_param(
+            "nextdata",
+            PyOpt::new1(PyInt::from(RsInt::U64).rstype(rstype)),
+            format!("The value of {NEXTDATA}."),
+        )
+        .def_auto_if(default)
     }
 
     fn new_textdelim_param() -> Self {
@@ -12128,16 +12194,6 @@ impl_display_pytype!(PyDecimal, "~decimal.Decimal");
 impl_display_pytype!(PyDate, "~datetime.date");
 impl_display_pytype!(PyTime, "~datetime.time");
 impl_display_pytype!(PyDatetime, "~datetime.datetime");
-
-impl fmt::Display for SegmentSrc {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
-        let s = match self {
-            Self::Header => HEADER,
-            Self::Any => formatcp!("{HEADER} or {TEXT}"),
-        };
-        f.write_str(s)
-    }
-}
 
 fn fmt_docstring_nonparam(s: &str) -> String {
     if s.starts_with('*') {

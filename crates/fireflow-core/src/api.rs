@@ -23,7 +23,7 @@ use crate::header::final_offsets::{
 };
 use crate::header::{
     GuessVersionError, HeaderError, HeaderMetadata, KeywordVersionScores,
-    OriginalDatasetHeaderOffsets, OriginalHeaderOffsets, ParsedHeaderOutput,
+    OriginalDatasetHeaderOffsets, OriginalOffsets, ParsedHeaderOutput,
 };
 use crate::io::{
     AnyReader, FlatTEXTOutputInner, scan_dataset_boundaries_buffered, scan_dataset_boundaries_mmap,
@@ -35,10 +35,10 @@ use crate::logging::{
 };
 use crate::macros::def_summary;
 use crate::segment::read::{
-    AnyRegion, FinalHeaderOffsets, FinalOffsets, FinalOtherOffsets, GuessOtherWidthError,
+    AnyRegion, FinalOffsets, FinalOffsetsPair, FinalOtherOffsets, GuessOtherWidthError,
     HalfParsedOffset, HeaderOffsetsOverflow, IsOffsetPair as _, KeyedOptSegment as _,
     KeyedReqSegment as _, NonEmptyOffsets, OptOffsetsError, OptPairResult, OptSegmentKeyError,
-    OriginalOffsets, PairResult, ReqOffsetsError, ReqSegmentKeyError, SuppOffsetsOverflow,
+    OriginalOffsetsPair, PairResult, ReqOffsetsError, ReqSegmentKeyError, SuppOffsetsOverflow,
     SuppToHeaderOffsetsOverlap, SupplementalTextOffsets,
 };
 use crate::std_index::index::{RawStdKeyIndex, StdLookupTx};
@@ -215,13 +215,13 @@ pub fn fcs_read_flat_dataset_with_keywords(
     path: &PathBuf,
     std: &StdKeywords,
     version: Version,
-    original_data: OriginalOffsets,
-    original_analysis: OriginalOffsets,
-    ptext: FinalOffsets,
-    stext: FinalOffsets,
-    data: FinalOffsets,
-    analysis: FinalOffsets,
-    other: Option<FinalOtherOffsets>,
+    original_data: OriginalOffsetsPair,
+    original_analysis: OriginalOffsetsPair,
+    ptext: FinalOffsetsPair,
+    stext: FinalOffsetsPair,
+    data: FinalOffsetsPair,
+    analysis: FinalOffsetsPair,
+    other: FinalOtherOffsets,
     nextdata: Option<Nextdata>,
     dataset_begin: DatasetOffset,
     scan_next_dataset: bool,
@@ -441,7 +441,7 @@ pub struct BuildInfo {
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct HeaderOutput {
     /// The final offsets after corrections have been applied.
-    pub final_offsets: FinalHeaderOffsets,
+    pub final_offsets: FinalOffsets,
 
     /// Miscellaneous data from parsing TEXT
     pub metadata: HeaderMetadata,
@@ -458,20 +458,20 @@ pub struct FlatTEXTOutput {
     pub flat_diagnostics: FlatTEXTDiagnostics,
 
     /// Final offsets from HEADER after corrections have been applied.
-    pub final_offsets: FinalHeaderOffsets,
+    pub final_offsets: FinalOffsets,
 }
 
 /// Output of parsing the TEXT segment and standardizing keywords.
 #[derive(Clone, PartialEq, New)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct StdTEXTOutput {
+    /// Final offsets after corrections have been applied.
+    pub final_offsets: FinalOffsets,
+
     /// TEXT value for $TOT
     ///
     /// This should always be Some for 3.0+ and might be None for 2.0.
     pub tot: Option<Tot>,
-
-    /// Final offsets after corrections have been applied.
-    pub final_offsets: FinalHeaderOffsets,
 
     /// Offsets for DATA and ANALYSIS.
     pub dataset_offsets: DatasetOffsets,
@@ -499,7 +499,7 @@ pub struct FlatDatasetOutput {
     pub keywords: ValidKeywords,
 
     /// Final offsets from HEADER after corrections have been applied.
-    pub final_offsets: FinalHeaderOffsets,
+    pub final_offsets: FinalOffsets,
 
     /// Output from parsing HEADER+TEXT
     pub flat_diagnostics: FlatTEXTDiagnostics,
@@ -519,7 +519,7 @@ pub struct FlatDatasetOutput {
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct StdDatasetOutput {
     /// (Possibly modified) offsets used to parse HEADER.
-    pub final_offsets: FinalHeaderOffsets,
+    pub final_offsets: FinalOffsets,
 
     /// Standardized data from one FCS dataset
     pub dataset: StdDatasetFromKwsOutput,
@@ -544,7 +544,7 @@ pub struct NewFlatDatasetFromKwsOutput {
     pub dataset: FlatDatasetFromKwsOutput,
 
     /// (Possibly modified) offsets used to parse HEADER.
-    pub final_offsets: FinalHeaderOffsets,
+    pub final_offsets: FinalOffsets,
 }
 
 /// Output when making flat TEXT+DATA
@@ -573,7 +573,7 @@ pub struct FlatDatasetFromKwsOutput {
 #[derive(New, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct FlatTEXTDiagnostics {
-    /// HEADER as parsed from dataset in file.
+    /// Metadata from parsing HEADER.
     pub header_metadata: HeaderMetadata,
 
     /// Supplemental TEXT offsets and their reason for exclusion if not present.
@@ -618,7 +618,7 @@ pub enum SuppTEXTOffsetsOutput {
     /// This can only happen in FCS 3.2.
     HalfParsed(HalfParsedOffset),
     /// Offsets required but were numerically malformed.
-    Malformed(OriginalOffsets),
+    Malformed(OriginalOffsetsPair),
     /// Offsets present but perfectly duplicated primary TEXT and thus were ignored.
     DuplicatesPrimaryTEXT,
     /// Offsets present but perfectly duplicated ANALYSIS and thus were ignored.
@@ -630,7 +630,7 @@ pub enum SuppTEXTOffsetsOutput {
     DuplicatesOther(usize),
     // TODO if only one offset was parsed this will be none
     /// Offsets present but ignored by user configuration.
-    Ignored(Option<OriginalOffsets>),
+    Ignored(Option<OriginalOffsetsPair>),
     /// Offsets present and valid but converted to OTHER by user configuration.
     Other(ConvertedSuppTEXTOffsets),
     /// Offsets present and valid.
@@ -642,9 +642,9 @@ pub enum SuppTEXTOffsetsOutput {
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct ConvertedSuppTEXTOffsets {
     /// The final offsets used to read supplemental TEXT.
-    final_: SupplementalTextOffsets,
+    final_: FinalOffsetsPair,
     /// The original offsets as written in the file.
-    original: OriginalOffsets,
+    original: OriginalOffsetsPair,
     /// The index of the new OTHER offsets created from this.
     new_other: usize,
     /// Overlaps between supp TEXT and other offsets in HEADER.
@@ -658,9 +658,9 @@ pub struct ConvertedSuppTEXTOffsets {
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct ValidSuppTEXTOffsets {
     /// The final offsets used to read supplemental TEXT.
-    final_: SupplementalTextOffsets,
+    final_: FinalOffsetsPair,
     /// The original offsets as written in the file.
-    original: OriginalOffsets,
+    original: OriginalOffsetsPair,
     /// The index of the OTHER offsets that exactly replicates this if applicable.
     duplicated_other: Option<usize>,
     /// Overlaps between supp TEXT and other offsets in HEADER.
@@ -950,7 +950,7 @@ impl AsRef<str> for TruncatedNEString {
     }
 }
 
-/// Warning when parsing [`Header`]
+/// Warning when parsing HEADER.
 #[derive(From, Display, Error, Debug, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum ReadHeaderError {
@@ -1075,7 +1075,7 @@ pub enum STextOffsetsWarning {
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 pub struct DuplicateSTextError {
-    offsets: OriginalOffsets,
+    offsets: OriginalOffsetsPair,
     location: AnyRegion,
     keep_supp: bool,
 }
@@ -1666,8 +1666,8 @@ impl FlatTEXTOutput {
                     .map_errors(ParseFlatTEXTError::from)
                     .group()
                     .map_error(IOErrorGroup::Pure)
-                    .and_then_commutative(|(supp_out, supp_final)| {
-                        let ne_stext = supp_out.as_offset_pair().and_then(|p| p.as_nonempty());
+                    .and_then_commutative(|(supp_out, supp_offsets)| {
+                        let ne_stext = supp_offsets.stext().as_nonempty();
                         if let Some(ne) = ne_stext {
                             let c = conf.as_ref();
                             SplitTEXTDiagnostics::read_supp(
@@ -1689,7 +1689,7 @@ impl FlatTEXTOutput {
                                     supp_diag
                                         .concat_nonunique(out, c.allow_nonunique)
                                         .map_ok_value(|inner| {
-                                            (inner, supp_out, supp_final, Some(supp_diag))
+                                            (inner, supp_out, supp_offsets, Some(supp_diag))
                                         })
                                         .map_warnings_and_errors(ParseKeywordsIssue::from)
                                         .map_commutative_warnings(ParseFlatTEXTWarning::from)
@@ -1699,7 +1699,7 @@ impl FlatTEXTOutput {
                                 },
                             )
                         } else {
-                            LogResult::new_ok((prim_idx, supp_out, supp_final, None))
+                            LogResult::new_ok((prim_idx, supp_out, supp_offsets, None))
                         }
                     })
                     .map_ok_value(|(idx, supp_out, supp_final, sdiag)| {
@@ -1784,8 +1784,8 @@ impl FlatTEXTOutput {
         )
         .map_ok_value(|out| {
             let std_out = StdTEXTOutput::new(
-                out.offsets.tot,
                 out.offsets.corrected_offsets.as_header_final(),
+                out.offsets.tot,
                 out.offsets.dataset_offsets,
                 out.std_diag,
                 self.flat_diagnostics,
@@ -2578,19 +2578,11 @@ impl SplitTEXTDiagnostics {
 }
 
 impl SuppTEXTOffsetsOutput {
-    pub(crate) fn as_offset_pair(&self) -> Option<SupplementalTextOffsets> {
-        if let Self::Valid(valid) = self {
-            Some(valid.final_)
-        } else {
-            None
-        }
-    }
-
     fn lookup<C>(
         index: &StdKeywords,
         version: Version,
         corr_offsets: CorrectedNextdataHeaderOffsets,
-        original_offsets: &OriginalHeaderOffsets,
+        original_offsets: &OriginalOffsets,
         conf: &C,
     ) -> WarningsAndErrorsResult<
         (Self, CorrectedTEXTOffsets),
@@ -2605,8 +2597,8 @@ impl SuppTEXTOffsetsOutput {
             Empty,
             Missing,
             HalfParsed(HalfParsedOffset),
-            Malformed(OriginalOffsets),
-            Valid(SupplementalTextOffsets, OriginalOffsets),
+            Malformed(OriginalOffsetsPair),
+            Valid(SupplementalTextOffsets, OriginalOffsetsPair),
         }
 
         fn get_req<T>(index: &StdKeywords) -> Result<i128, ReqKeyErrorInner_<ParseIntError, T, ()>>
@@ -2788,7 +2780,7 @@ impl SuppTEXTOffsetsOutput {
                     };
                     final_no_supp_ok!(out)
                 }
-                OffsetResult::Valid(final_supp, orig_supp) => {
+                OffsetResult::Valid(corr_supp, orig_supp) => {
                     // Return value when supp offsets are valid but ignored.
                     macro_rules! valid_ignored_ok {
                         () => {
@@ -2804,6 +2796,8 @@ impl SuppTEXTOffsetsOutput {
                     macro_rules! duplicated {
                         ($loc:ident, $ret:expr) => {
                             if process_supp_text.is_ignore() {
+                                valid_ignored_ok!()
+                            } else {
                                 let flag = hconf.allow_duplicated_supp_text;
                                 let e = DuplicateSTextError::new(orig_supp, AnyRegion::$loc, false);
                                 SwitchableErrorsResult::new_switchable3($ret, (), e, flag)
@@ -2811,8 +2805,6 @@ impl SuppTEXTOffsetsOutput {
                                     .switchable_into_commutative()
                                     .map_commutative_warnings(STextOffsetsWarning::from)
                                     .map_ok_value(|ret| (ret, final_no_supp!()))
-                            } else {
-                                valid_ignored_ok!()
                             }
                         };
                     }
@@ -2820,15 +2812,16 @@ impl SuppTEXTOffsetsOutput {
                     let uncorr_ptxt = original_offsets.text;
                     let uncorr_anal = original_offsets.analysis;
                     let uncorr_others = &original_offsets.other[..];
+                    let final_supp = corr_supp.as_final();
 
-                    if final_supp.is_empty() {
+                    if corr_supp.is_empty() {
                         // supp TEXT is empty, return as-is
                         let valid =
                             ValidSuppTEXTOffsets::new(final_supp, orig_supp, None, vec![], None);
                         if process_supp_text.is_ignore() {
-                            final_no_supp_ok!(Self::Valid(valid))
-                        } else {
                             valid_ignored_ok!()
+                        } else {
+                            final_no_supp_ok!(Self::Valid(valid))
                         }
                     } else if uncorr_ptxt == orig_supp {
                         // Primary and supp are identical, keep primary
@@ -2865,7 +2858,7 @@ impl SuppTEXTOffsetsOutput {
                                     .map_commutative_warnings(STextOffsetsWarning::from)
                                     .and_then_commutative(|()| {
                                         corr_offsets
-                                            .add_supp_replace_other(final_supp, i, conf)
+                                            .add_supp_replace_other(corr_supp, i, conf)
                                             .map_errors(STextOffsetsError::from)
                                             .nowarn_into_warn()
                                     })
@@ -2889,7 +2882,7 @@ impl SuppTEXTOffsetsOutput {
                         match process_supp_text {
                             ProcessSuppText::Ignore => valid_ignored_ok!(),
                             ProcessSuppText::Other => corr_offsets
-                                .add_supp_as_other(final_supp, conf)
+                                .add_supp_as_other(corr_supp, conf)
                                 .map_ok_value(|(out, other_index)| {
                                     let converted = ConvertedSuppTEXTOffsets::new(
                                         final_supp,
@@ -2903,7 +2896,7 @@ impl SuppTEXTOffsetsOutput {
                                 .map_errors(STextOffsetsError::from)
                                 .nowarn_into_warn(),
                             ProcessSuppText::AsIs => corr_offsets
-                                .add_supp(final_supp, conf)
+                                .add_supp(corr_supp, conf)
                                 .map_ok_value(|out| {
                                     let valid = ValidSuppTEXTOffsets::new(
                                         final_supp,
@@ -2939,8 +2932,8 @@ impl SuppTEXTOffsetsOutput {
     #[cfg(feature = "python")]
     pub fn py_try_new(
         level: py::SuppTEXTOffsetOriginType,
-        seg: Option<SupplementalTextOffsets>,
-        uncorr: Option<OriginalOffsets>,
+        offsets: Option<FinalOffsetsPair>,
+        uncorr: Option<OriginalOffsetsPair>,
         other_index: Option<usize>,
         overlaps: Vec<SuppToHeaderOffsetsOverlap>,
         overflow: Option<SuppOffsetsOverflow>,
@@ -2948,7 +2941,7 @@ impl SuppTEXTOffsetsOutput {
     ) -> PyResult<Self> {
         match (
             level,
-            seg,
+            offsets,
             uncorr,
             other_index,
             &overlaps[..],
@@ -3056,7 +3049,7 @@ impl SuppTEXTOffsetsOutput {
     /// Project the original offsets if they exist
     #[cfg(feature = "python")]
     #[must_use]
-    pub fn py_original_offsets(&self) -> Option<OriginalOffsets> {
+    pub fn py_original_offsets(&self) -> Option<OriginalOffsetsPair> {
         match self {
             Self::Empty
             | Self::Unparsed
@@ -3072,19 +3065,14 @@ impl SuppTEXTOffsetsOutput {
     }
 
     /// The final offsets if they exist.
-    pub(crate) fn final_offsets(&self) -> Option<SupplementalTextOffsets> {
+    #[cfg(feature = "python")]
+    #[must_use]
+    pub fn py_final_offsets(&self) -> Option<FinalOffsetsPair> {
         match self {
             Self::Other(x) => Some(x.final_),
             Self::Valid(x) => Some(x.final_),
             _ => None,
         }
-    }
-
-    /// The final offsets if they exist.
-    #[cfg(feature = "python")]
-    #[must_use]
-    pub fn py_final_offsets(&self) -> Option<SupplementalTextOffsets> {
-        self.final_offsets()
     }
 
     /// The OTHER index that duplicates these offsets if applicable.

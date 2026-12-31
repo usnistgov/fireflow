@@ -145,7 +145,7 @@ pub fn fcs_read_flat_text(
     let start_time = Instant::now();
     let fr = io_to_log!(AnyReader::open(path, mmap));
     fr.read_flat_text(dataset_offset, start_time, conf)
-        .deanonymize()
+        .map_ok_value(|(ret, _, _)| ret)
 }
 
 /// Read HEADER and standardized TEXT at a given position from an FCS file.
@@ -1645,30 +1645,8 @@ impl FlatDatasetFromKwsOutput {
 }
 
 impl FlatTEXTOutput {
-    pub(crate) fn read<C>(// mut reader: DatasetReader,
-        // conf: &C,
-    ) -> WarningsAndErrorResult<
-        FlatTEXTOutput,
-        (),
-        HeaderOrFlatTEXTWarning,
-        IOErrorGroup<HeaderOrFlatTextError, ()>,
-    >
-    where
-        C: AsRef<ReadFlatTEXTInnerConfig> + AsRef<ReadHeaderInnerConfig> + AsRef<ReadOffsetConfig>,
-    {
-        unimplemented!()
-        // ParsedHeaderOutput::read(&mut reader, conf)
-        //     .map_commutative_warnings(HeaderOrFlatTEXTWarning::from)
-        //     .map_pure_errors(HeaderOrFlatTextError::from)
-        //     .and_then_commutative(|out| {
-        //         Self::read_from_header(reader, out.metadata, out.offsets, out.read_end, conf)
-        //             .map_commutative_warnings(HeaderOrFlatTEXTWarning::from)
-        //             .map_pure_errors(HeaderOrFlatTextError::from)
-        //     })
-    }
-
     /// Read flat TEXT from file handle.
-    pub(crate) fn read_with_offsets<C>(
+    pub(crate) fn read<C>(
         mut reader: DatasetReader,
         conf: &C,
     ) -> WarningsAndErrorResult<

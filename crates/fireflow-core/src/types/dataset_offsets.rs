@@ -22,7 +22,13 @@ pub(crate) struct NaiveDatasetOffsets(DatasetOffsetPair);
 /// The begin/end offsets of an FCS dataset after considering $NEXTDATA.
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub(crate) struct DatasetOffsetsFromNextdata {
+    /// The offsets of the dataset.
     offsets: DatasetOffsetPair,
+    /// `true` if $NEXTDATA was used for the ending offset.
+    ///
+    /// `false` if ending offset is derived from file length. This case also
+    /// implies that we have no next dataset, at least based on the evidence
+    /// given here.
     from_nextdata: bool,
 }
 
@@ -65,6 +71,11 @@ impl NaiveDatasetOffsets {
 }
 
 impl DatasetOffsetsFromNextdata {
+    /// Convert naive offsets to $NEXTDATA-aware offsets.
+    ///
+    /// The ending offset of the naive pair is based on file length. If
+    /// $NEXTDATA exists and is non-zero, update the ending to that of $NEXTDATA
+    /// and flag accordingly.
     pub(crate) fn try_new(
         offsets: NaiveDatasetOffsets,
         nextdata: Option<Nextdata>,

@@ -739,6 +739,20 @@ impl CorrectedNextdataHeaderOffsets {
 }
 
 impl CorrectedTEXTOffsets {
+    pub(crate) fn max_nondataset_offset(&self) -> AbsoluteOffset {
+        let text_end = self.ptext.abs_end();
+        let supp_end = self.stext.as_nonempty().map(|o| o.abs_end());
+        let analysis_end = self.analysis.as_nonempty().map(|o| o.abs_end());
+        let data_end = self.data.as_nonempty().map(|o| o.abs_end());
+        let other_max = self
+            .iter_others()
+            .filter_map(|o| o.offsets.as_nonempty())
+            .map(|o| o.abs_end())
+            .chain([supp_end, analysis_end, data_end].into_iter().flatten())
+            .max();
+        other_max.map_or(text_end, |o| o.max(text_end))
+    }
+
     pub(crate) fn into_dataset(self) -> CorrectedDatasetOffsets {
         CorrectedOffsets_::new(
             self.ptext,
@@ -915,17 +929,6 @@ impl CorrectedTEXTOffsets {
 }
 
 impl CorrectedDatasetOffsets {
-    pub(crate) fn next_dataset_abs_offset(&self) -> Option<AbsoluteOffset> {
-        unimplemented!()
-        // let n = u64::from(self.nextdata?);
-        // (n > 0).then_some(
-        //     self.header
-        //         .dataset_offset
-        //         .checked_add_relative(RelativeOffset(n))
-        //         .expect("$NEXTDATA + dataset offset should be within file length"),
-        // )
-    }
-
     pub(crate) fn max_offset(&self) -> AbsoluteOffset {
         let text_end = self.ptext.abs_end();
         let supp_end = self.stext.as_nonempty().map(|o| o.abs_end());
@@ -1234,6 +1237,14 @@ impl<S, O>
             }
         }
         LogResult::new_deferred_maybe(overlap, error)
+    }
+}
+
+impl<P, S, D, A> CorrectedOffsets_<P, S, D, A, DatasetOffsetsFromNextdata> {
+    /// Return offset of next dataset if $NEXTDATA says one exists.
+    pub(crate) fn next_dataset_offset(&self) -> Option<AbsoluteOffset> {
+        let dso = self.dataset_offsets();
+        dso.from_nextdata().then_some(dso.offsets().end())
     }
 }
 

@@ -341,26 +341,27 @@ impl<I, S> NewOffsetsConfig<I, S> {
 /// A segment offset pair which is guaranteed to be non-empty.
 #[derive(New)]
 #[derive_where(Debug)]
-pub(crate) struct NonEmptyOffsets<I, S> {
+// TODO make me private
+pub struct NonEmptyOffsets<I, S> {
     inner: AbsoluteNEOffsetPair,
     _id: PhantomData<I>,
     _src: PhantomData<S>,
 }
 
-pub(crate) type NonEmptyTEXTOffsets<I> = NonEmptyOffsets<I, OffsetsFromTEXT>;
+// pub(crate) type NonEmptyTEXTOffsets<I> = NonEmptyOffsets<I, OffsetsFromTEXT>;
 
-pub(crate) type PrimaryNonEmptyTextOffsets =
-    NonEmptyOffsets<PrimaryTextSegmentId, OffsetsFromHeader>;
+// TODO make me private
+pub type PrimaryNonEmptyTextOffsets = NonEmptyOffsets<PrimaryTextSegmentId, OffsetsFromHeader>;
 
 pub(crate) type AnyNonEmptyDataOffsets = NonEmptyOffsets<DataSegmentId, OffsetsFromAnywhere>;
 
-pub(crate) type NonEmptyTEXTOffsetsMut<'a, I> = NonEmptyOffsetsMut<'a, I, OffsetsFromTEXT>;
+// pub(crate) type NonEmptyTEXTOffsetsMut<'a, I> = NonEmptyOffsetsMut<'a, I, OffsetsFromTEXT>;
 
 pub(crate) type AnyNonEmptyDataOffsetsMut<'a> =
     NonEmptyOffsetsMut<'a, DataSegmentId, OffsetsFromAnywhere>;
 
-pub(crate) type NonEmptySupplementalTEXTOffsetsMut<'a> =
-    NonEmptyOffsetsMut<'a, SupplementalTextSegmentId, OffsetsFromTEXT>;
+// pub(crate) type NonEmptySupplementalTEXTOffsetsMut<'a> =
+//     NonEmptyOffsetsMut<'a, SupplementalTextSegmentId, OffsetsFromTEXT>;
 
 /// Inner wrapper for [`Offsets`]
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

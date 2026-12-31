@@ -11,9 +11,9 @@ use crate::logging::{
     IOErrorGroup, IOGroupResult, LogResult, ResultExt as _, WarningsAndIOGroupResult, io_to_log,
 };
 use crate::segment::read::{
-    FinalHeaderOffsets, GuessOtherWidthError, HeaderAnalysisOffsets, HeaderDataOffsets,
-    HeaderOffsets, HeaderOffsetsError, HeaderOffsetsName, HeaderToHeaderOffsetsOverlap,
-    OriginalOffsets, OtherOffsetOutput, OtherOffsets20, PrimaryTextOffsets,
+    GuessOtherWidthError, HeaderAnalysisOffsets, HeaderDataOffsets, HeaderOffsets,
+    HeaderOffsetsError, HeaderOffsetsName, HeaderToHeaderOffsetsOverlap, OriginalOffsets,
+    OtherOffsetOutput, OtherOffsets20, PrimaryTextOffsets,
 };
 use crate::segment::write::{
     HeaderAnalysisOffsetsToWrite, HeaderDataOffsetsToWrite, OffsetsToWrite, OtherOffsetsToWrite,
@@ -86,7 +86,10 @@ impl OriginalHeaderOffsets {
 }
 
 /// The uncorrected segments from the HEADER (DATA and ANALYSIS only).
-pub(crate) struct OriginalDatasetHeaderOffsets {
+// TODO make me private
+#[derive(New)]
+#[new(visibility = "pub(crate)")]
+pub struct OriginalDatasetHeaderOffsets {
     pub(crate) data: OriginalOffsets,
     pub(crate) analysis: OriginalOffsets,
 }

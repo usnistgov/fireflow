@@ -157,7 +157,7 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
                 res.offsets,
                 res.overflow,
                 dataset_nbytes,
-                dataset_offsets.from_nextdata(),
+                dataset_offsets.nextdata_exists(),
             );
             if res.truncated {
                 Ok(Some(o))

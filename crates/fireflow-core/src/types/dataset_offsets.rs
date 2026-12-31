@@ -5,23 +5,19 @@ use crate::types::read_state::{DatasetLen, DatasetOffset};
 use derive_new::New;
 use fireflow_types::offset::{AbsoluteOffset, FileNBytes, NBytes};
 
-use derive_more::{Display, From};
 use thiserror::Error;
 
 #[cfg(feature = "python")]
-use {
-    fireflow_core_proc::{AllIntoPyErr, DisplayAsPyErr},
-    fireflow_types::python as py,
-};
+use {fireflow_core_proc::DisplayAsPyErr, fireflow_types::python as py};
 
 // TODO moveme to own module
 /// The begin/end offsets of an FCS dataset based on file length.
 #[derive(PartialEq, Clone, Copy, Debug)]
-pub(crate) struct NaiveDatasetOffsets(DatasetOffsetPair);
+pub struct NaiveDatasetOffsets(DatasetOffsetPair);
 
 /// The begin/end offsets of an FCS dataset after considering $NEXTDATA.
 #[derive(PartialEq, Clone, Copy, Debug)]
-pub(crate) struct DatasetOffsetsFromNextdata {
+pub struct DatasetOffsetsFromNextdata {
     /// The offsets of the dataset.
     offsets: DatasetOffsetPair,
     /// `true` if $NEXTDATA was used for the ending offset.
@@ -55,9 +51,9 @@ impl NaiveDatasetOffsets {
         self.0.begin()
     }
 
-    pub(crate) fn end(&self) -> AbsoluteOffset {
-        self.0.end()
-    }
+    // pub(crate) fn end(&self) -> AbsoluteOffset {
+    //     self.0.end()
+    // }
 
     pub(crate) fn nbytes(&self) -> NBytes {
         self.0.nbytes()
@@ -108,7 +104,7 @@ impl DatasetOffsetsFromNextdata {
         &self.offsets
     }
 
-    pub(crate) fn from_nextdata(&self) -> bool {
+    pub(crate) fn nextdata_exists(&self) -> bool {
         self.from_nextdata
     }
 }

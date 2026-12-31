@@ -54,13 +54,13 @@ use crate::meas::{
     VersionMeasSet, impl_ref_specific_ro, impl_ref_specific_rw,
 };
 use crate::segment::read::{
-    AnyAnalysisOffsets, AnyDataOffsets, FinalHeaderOffsets, HalfParsedOffset, HeaderOrTextOffsets,
-    IndexedOtherOffsets, IsAbsoluteOffsetPair as _, IsOffsetPair as _,
-    KeyedOptSegmentWithDefault as _, KeyedReqSegmentWithDefault as _, OffsetPairsOverlapError,
-    OffsetsMismatchError, OptOffsetsWithDefaultWarning, OriginalOffsets,
-    PrimaryNonEmptyTextOffsets, ReqOffsetsWithDefaultError, ReqOffsetsWithDefaultWarning,
-    SupplementalTextOffsets, TextOffsetsName, TextOffsetsOverflow,
-    TextToHeaderOrSuppOffsetsOverlap,
+    AnyAnalysisOffsets, AnyDataOffsets, FinalHeaderOffsets, FinalOffsets, HalfParsedOffset,
+    HeaderAnalysisOffsets, HeaderDataOffsets, HeaderOrTextOffsets, IndexedOtherOffsets,
+    IsAbsoluteOffsetPair as _, IsOffsetPair as _, KeyedOptSegmentWithDefault as _,
+    KeyedReqSegmentWithDefault as _, OffsetPairsOverlapError, OffsetsMismatchError,
+    OptOffsetsWithDefaultWarning, OriginalOffsets, PrimaryNonEmptyTextOffsets,
+    ReqOffsetsWithDefaultError, ReqOffsetsWithDefaultWarning, SupplementalTextOffsets,
+    TextOffsetsName, TextOffsetsOverflow, TextToHeaderOrSuppOffsetsOverlap,
 };
 use crate::std_index::index::{
     DroppedStdKeywords, ExtraStdKeywordError, ExtraStdKeywords, StdLookupTx,
@@ -114,17 +114,18 @@ use crate::types::ascii_uint::{HeaderString, UintSpacePad8, UintSpacePad20};
 use crate::types::compensation::Compensation;
 use crate::types::csvflags::{CSVFlags, LookupCSVFlagsError};
 use crate::types::data::{AnyPrimitiveSeries, PrimitiveDataFrame};
-use crate::types::dataset_offsets::DatasetOffsetsFromNextdata;
-use crate::types::read_state::{CRC_LEN, CRCError, DatasetOffset, DatasetReader, WriteFCSDigest};
+use crate::types::read_state::{
+    CRC_LEN, CRCError, DatasetOffset, DatasetOffsetError, DatasetReader, WriteFCSDigest,
+};
 use crate::types::shortname::Shortname;
 use crate::types::string_or_bytes::StringOrBytes;
 
 use fireflow_types::config::{
     AllowLoss, AllowNonStdTimeName, AppendFlag, AppendableFlag, ComputeWriteCRC, ConfigFlag as _,
-    IncludeReqOrOpt, IncludeRootOrMeas, OverBitmaskAction, OverRangeAction, OverlapCorrectionLimit,
-    ProcessOptionalFailure, ReadDataKeywordsConfig, ReadDatasetConfig, ReadFlatTEXTInnerConfig,
-    ReadOffsetConfig, ReadSharedConfig, TIME_MEAS_NAME_STD, TemporalHasOpticalKeyError,
-    TriErrorFlag as _, WriteDatasetInnerConfig, WriteMultiConfig, WriteTEXTInnerConfig,
+    IncludeReqOrOpt, IncludeRootOrMeas, OverBitmaskAction, OverRangeAction, ProcessOptionalFailure,
+    ReadDataKeywordsConfig, ReadDatasetConfig, ReadFlatTEXTInnerConfig, ReadOffsetConfig,
+    ReadSharedConfig, TIME_MEAS_NAME_STD, TemporalHasOpticalKeyError, TriErrorFlag as _,
+    WriteDatasetInnerConfig, WriteMultiConfig, WriteTEXTInnerConfig,
 };
 use fireflow_types::datepattern::DatePattern;
 use fireflow_types::identity::PartialZero;
@@ -149,7 +150,6 @@ use chrono::{DateTime, FixedOffset, NaiveDate, NaiveTime};
 use derive_more::{AsMut, AsRef, Display, From};
 use derive_new::New;
 use hashbrown::{HashMap, hash_map::Entry};
-use itertools::Itertools as _;
 use thiserror::Error;
 
 use std::borrow::Cow;
@@ -814,15 +814,15 @@ pub struct OthersReader {
     pub offsets: Vec<IndexedOtherOffsets>,
 }
 
-/// Output of using keywords to crate new standardized TEXT+DATA
-#[derive(Clone, New, PartialEq)]
-pub struct NewStdDatasetFromKwsOutput {
-    /// Standardized data from one FCS dataset
-    pub dataset: StdDatasetFromKwsOutput,
+// /// Output of using keywords to crate new standardized TEXT+DATA
+// #[derive(Clone, New, PartialEq)]
+// pub struct NewStdDatasetFromKwsOutput {
+//     /// Standardized data from one FCS dataset
+//     pub dataset: StdDatasetFromKwsOutput,
 
-    /// (Possibly modified) offsets used to parse HEADER.
-    pub header: FinalHeaderOffsets,
-}
+//     /// (Possibly modified) offsets used to parse HEADER.
+//     pub header: FinalHeaderOffsets,
+// }
 
 /// Output when making standardized TEXT+DATA
 #[derive(Clone, New, PartialEq)]
@@ -1053,15 +1053,6 @@ pub enum TableDelim {
 #[error("must be tab, comma, or record separator")]
 #[cfg(feature = "serde")]
 pub struct ParseTableDelimError;
-
-/// Final offsets in one dataset.
-pub(crate) struct AllFinalOffsets {
-    pub(crate) ptext: PrimaryNonEmptyTextOffsets,
-    pub(crate) stext: SupplementalTextOffsets,
-    pub(crate) data: AnyDataOffsets,
-    pub(crate) analysis: AnyAnalysisOffsets,
-    pub(crate) other: Vec<IndexedOtherOffsets>,
-}
 
 /// Internal configuration options used when writing HEADER+TEXT
 pub(crate) struct WriteHeaderAndTextConfig<'a> {
@@ -1401,6 +1392,7 @@ pub enum StdTEXTFromTxWithOffsetsWarning {
 #[derive(From, Display, Debug, Error, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum NewStdDatasetFromKeywordsError {
+    Reader(DatasetOffsetError),
     Inner(StdDatasetFromTxError),
     Warn(NewStdDatasetFromKeywordsWarning),
 }
@@ -6484,16 +6476,24 @@ impl<V: VersionSet> VersionedCoreTEXT<V> {
 }
 
 impl<V: VersionSet> VersionedCoreDataset<V> {
-    pub fn new_from_keywords<C>(// p: &PathBuf,
-        // mut hns: HeaderAndSuppOffsets,
-        // std: &StdKeywords,
-        // pnonstd: PseudoNonStdKeywords,
-        // nonstd: NonStdKeywords,
-        // scan_next_dataset: bool,
-        // mmap: bool,
-        // conf: &C,
+    pub fn new_from_keywords<C>(
+        p: &PathBuf,
+        std: &StdKeywords,
+        pnonstd: PseudoNonStdKeywords,
+        nonstd: NonStdKeywords,
+        original_data: OriginalOffsets,
+        original_analysis: OriginalOffsets,
+        ptext: FinalOffsets,
+        stext: FinalOffsets,
+        data: FinalOffsets,
+        analysis: FinalOffsets,
+        nextdata: Option<Nextdata>,
+        dataset_begin: DatasetOffset,
+        scan_next_dataset: bool,
+        mmap: bool,
+        conf: &C,
     ) -> WarningsAndIOGroupResult<
-        (Self, NewStdDatasetFromKwsOutput),
+        (Self, StdDatasetFromKwsOutput),
         NewStdDatasetFromKeywordsWarning,
         NewStdDatasetFromKeywordsError,
         StdDatasetWithKwsSummary,
@@ -6510,43 +6510,47 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
             + AsRef<ReadDatasetConfig>
             + AsRef<ReadSharedConfig>,
     {
-        unimplemented!()
-        // let start_time = Instant::now();
-        // let mut pstd = HashMap::new();
+        let start_time = Instant::now();
+        let mut pstd = HashMap::new();
 
-        // #[allow(
-        //     clippy::result_large_err,
-        //     reason = "top level function, shouldn't be used often, large call stack won't matter much"
-        // )]
-        // // TODO consolidate
-        // let fr = io_to_log!(AnyReader::open(p, mmap));
-        // let dataset_len = hns.nextdata.map(|nd| NBytes(u64::from(nd)));
-        // DatasetReader::try_new(fr, hns.header.dataset_offset, dataset_len, start_time)
-        //     .map_err(NewStdDatasetFromKeywordsError::from)
-        //     .map_err(IOErrorGroup::new_pure_one)
-        //     .into_log()
-        //     .and_then_commutative(|mut reader| {
-        //         let tx = std.as_transaction();
-        //         Self::new_from_transaction(
-        //             &mut reader,
-        //             tx,
-        //             &mut pstd,
-        //             pnonstd,
-        //             nonstd,
-        //             &mut hns,
-        //             scan_next_dataset,
-        //             start_time,
-        //             &conf,
-        //         )
-        //         .map_commutative_warnings(NewStdDatasetFromKeywordsWarning::from)
-        //         .map_pure_errors(NewStdDatasetFromKeywordsError::from)
-        //     })
-        //     .map_ok_value(|(ret, dataset)| {
-        //         let out = NewStdDatasetFromKwsOutput::new(dataset, hns.header.final_offsets);
-        //         (ret, out)
-        //     })
-        //     .warnings_to_pure_errors(*conf.as_ref(), NewStdDatasetFromKeywordsError::from)
-        //     .deanonymize()
+        #[allow(
+            clippy::result_large_err,
+            reason = "top level function, shouldn't be used often, large call stack won't matter much"
+        )]
+        // TODO consolidate
+        let fr = io_to_log!(AnyReader::open(p, mmap));
+        let original = OriginalDatasetHeaderOffsets::new(original_data, original_analysis);
+        let corr_offsets = CorrectedTEXTOffsets::try_from_final(
+            ptext,
+            stext,
+            data,
+            analysis,
+            nextdata,
+            dataset_begin,
+        );
+        DatasetReader::try_new(fr, dataset_begin, start_time)
+            .map_err(NewStdDatasetFromKeywordsError::from)
+            .map_err(IOErrorGroup::new_pure_one)
+            .into_log()
+            .and_then_commutative(|mut reader| {
+                let tx = std.as_transaction();
+                Self::new_from_transaction(
+                    &mut reader,
+                    tx,
+                    &mut pstd,
+                    pnonstd,
+                    nonstd,
+                    corr_offsets,
+                    &original,
+                    scan_next_dataset,
+                    start_time,
+                    &conf,
+                )
+                .map_commutative_warnings(NewStdDatasetFromKeywordsWarning::from)
+                .map_pure_errors(NewStdDatasetFromKeywordsError::from)
+            })
+            .warnings_to_pure_errors(*conf.as_ref(), NewStdDatasetFromKeywordsError::from)
+            .deanonymize()
     }
 
     pub(crate) fn new_from_transaction<C>(
@@ -7719,7 +7723,7 @@ impl DatasetDiagnostics {
         } else {
             let coord = corr_offsets
                 .dataset_offsets()
-                .from_nextdata()
+                .nextdata_exists()
                 .then_some(corr_offsets.dataset_offsets().offsets().end());
             (coord, read_intra_dark_end)
         };

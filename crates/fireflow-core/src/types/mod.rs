@@ -1,6 +1,5 @@
 //! Encapsulated types which are internally validated for correctness
 
-pub(crate) mod dataset_offsets;
 pub mod ascii_range;
 pub mod ascii_uint;
 pub mod bitmask;
@@ -9,6 +8,7 @@ pub mod byte_offsets;
 pub mod compensation;
 pub mod csvflags;
 pub mod data;
+pub mod dataset_offsets;
 pub mod finite_float;
 pub(crate) mod overlap_matrix;
 pub mod read_state;

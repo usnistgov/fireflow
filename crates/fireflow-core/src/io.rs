@@ -1,10 +1,10 @@
 use crate::api::{
-    FlatDatasetFromKwsOutput, FlatDatasetOutput, FlatDatasetSummary, FlatTEXTDiagnostics,
-    FlatTEXTOutput, FlatTEXTSummary, HeaderOrFlatTEXTWarning, HeaderOrFlatTextError,
-    MultiFlatDatasetError, MultiFlatDatasetWarning, MultiStdDatasetError, MultiStdDatasetWarning,
-    MultiStdTEXTError, MultiStdTEXTWarning, ReadFlatDatasetError, ReadFlatDatasetWarning,
-    StdDatasetError, StdDatasetOutput, StdDatasetSummary, StdDatasetWarning, StdTEXTError,
-    StdTEXTOutput, StdTEXTSummary, StdTEXTWarning, ValidKeywords,
+    FlatDatasetFromKwsOutput, FlatDatasetOutput, FlatDatasetSummary, FlatTEXTOutput,
+    FlatTEXTSummary, HeaderOrFlatTEXTWarning, HeaderOrFlatTextError, MultiFlatDatasetError,
+    MultiFlatDatasetWarning, MultiStdDatasetError, MultiStdDatasetWarning, MultiStdTEXTError,
+    MultiStdTEXTWarning, ReadFlatDatasetError, ReadFlatDatasetWarning, StdDatasetError,
+    StdDatasetOutput, StdDatasetSummary, StdDatasetWarning, StdTEXTError, StdTEXTOutput,
+    StdTEXTSummary, StdTEXTWarning, ValidKeywords,
 };
 use crate::config::{
     EvaledReadRepairKeywordsConfig, ReadFlatDatasetConfig, ReadFlatTEXTConfig,
@@ -133,7 +133,7 @@ impl AnyReader {
         start_time: Instant,
         conf: &ReadFlatDatasetConfig,
     ) -> WarningsAndIOGroupResult<
-        (FlatDatasetOutput, Self),
+        (FlatDatasetOutput, Self, CorrectedDatasetOffsets),
         ReadFlatDatasetWarning,
         ReadFlatDatasetError,
         FlatDatasetSummary,
@@ -208,10 +208,10 @@ impl AnyReader {
                         )
                         .map_commutative_warnings(ReadFlatDatasetWarning::from)
                         .map_pure_errors(ReadFlatDatasetError::from)
-                        .map_ok_value(|x| (x, scores))
+                        .map_ok_value(|(dataset, corr_offsets)| (dataset, corr_offsets, scores))
                     })
                     .zip_io_group_commutative(repair_res)
-                    .map_ok_value(|((dataset, scores), repair_diag)| {
+                    .map_ok_value(|((dataset, corr_offsets, scores), repair_diag)| {
                         let final_std = ltx.commit();
                         // Rebuild final keywords object since we may have
                         // repaired them to read DATA
@@ -225,7 +225,7 @@ impl AnyReader {
                             scores,
                             repair_diag,
                         );
-                        (ret, reader.into_reader())
+                        (ret, reader.into_reader(), corr_offsets)
                     })
             })
             .warnings_to_pure_errors(conf.shared, ReadFlatDatasetError::from)
@@ -406,7 +406,7 @@ impl AnyReader {
             start_time,
             conf,
             FlatDatasetSummary,
-            Self::read_flat_dataset,
+            |s, o, n, t, c| Self::read_flat_dataset(s, o, n, t, c).map_ok_value(|(x, y, _)| (x, y)),
             |ret| ret.dataset.dataset_diagnostics.next_dataset_offset,
         )
     }

@@ -15,3 +15,4 @@ pub mod read_state;
 pub mod shortname;
 pub mod string_or_bytes;
 pub(crate) mod unique_vec;
+pub mod vecmap;

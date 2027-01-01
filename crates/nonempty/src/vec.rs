@@ -50,6 +50,12 @@ pub struct Iter<'a, T: 'a> {
     pub(crate) iter: slice::Iter<'a, T>,
 }
 
+/// A mutable non-empty iterator over the values of an [`NEVec`].
+#[must_use = "non-empty iterators are lazy and do nothing unless consumed"]
+pub struct IterMut<'a, T: 'a> {
+    pub(crate) iter: slice::IterMut<'a, T>,
+}
+
 /// An owned non-empty iterator over values from an [`NEVec`].
 #[derive(Clone)]
 #[must_use = "non-empty iterators are lazy and do nothing unless consumed"]
@@ -730,6 +736,24 @@ impl<'a, T> IntoIterator for Iter<'a, T> {
     type Item = &'a T;
 
     type IntoIter = slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for IterMut<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.iter.fmt(f)
+    }
+}
+
+impl<T> NonEmptyIterator for IterMut<'_, T> {}
+
+impl<'a, T> IntoIterator for IterMut<'a, T> {
+    type Item = &'a mut T;
+
+    type IntoIter = slice::IterMut<'a, T>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter

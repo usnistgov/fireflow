@@ -30,6 +30,7 @@ use crate::text::keywords::{
 };
 use crate::types::ascii_uint::{HeaderString, Uint8DigitOverflowError, UintZeroPad20};
 use crate::types::read_state::{CRC_LEN, DatasetOffset, HeaderReader, WriteFCSDigest};
+use crate::types::vecmap::VecMap;
 
 use final_offsets::CorrectedHeaderOffsets;
 use fireflow_types::config::{
@@ -73,8 +74,10 @@ pub struct OriginalOffsets {
     pub text: OriginalOffsetsPair,
     pub data: OriginalOffsetsPair,
     pub analysis: OriginalOffsetsPair,
-    pub other: Vec<OriginalOffsetsPair>,
+    pub other: OriginalOthers,
 }
+
+pub type OriginalOthers = VecMap<usize, OriginalOffsetsPair>;
 
 impl OriginalOffsets {
     pub(crate) fn as_dataset(&self) -> OriginalDatasetHeaderOffsets {
@@ -536,7 +539,7 @@ impl<T> HeaderKeywordsToWrite<T> {
     /// Create HEADER+TEXT+OTHER offsets for FCS 2.0
     pub(crate) fn new_2_0<'a>(
         kws: impl IntoIterator<Item = AnyKeyword<'a>>,
-        conf: &WriteHeaderAndTextConfig<'_>,
+        conf: &WriteHeaderAndTextConfig,
     ) -> Result<Self, WriteTEXTHeaderError>
     where
         T: Copy + HeaderString + Into<u64> + PartialZero,
@@ -597,7 +600,7 @@ impl<T> HeaderKeywordsToWrite<T> {
     pub(crate) fn new_3_0<'a>(
         req: impl IntoIterator<Item = ReqKeyword<'a>>,
         opt: impl IntoIterator<Item = OptKeyword<'a>>,
-        conf: &WriteHeaderAndTextConfig<'_>,
+        conf: &WriteHeaderAndTextConfig,
     ) -> Result<Self, WriteTEXTHeaderError>
     where
         T: Copy + HeaderString + Into<u64> + PartialZero,

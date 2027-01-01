@@ -2858,7 +2858,7 @@ class OriginalOffsets:
         text: pft.OriginalOffsetsPair,
         data: pft.OriginalOffsetsPair,
         analysis: pft.OriginalOffsetsPair,
-        others: list[pft.OriginalOffsetsPair],
+        others: pft.OriginalOthers,
     ) -> Self: ...
     def __deepcopy__(self, memo: Any) -> Self: ...
     @property
@@ -2868,7 +2868,7 @@ class OriginalOffsets:
     @property
     def analysis(self) -> pft.OriginalOffsetsPair: ...
     @property
-    def others(self) -> list[pft.OriginalOffsetsPair]: ...
+    def others(self) -> pft.OriginalOthers: ...
 
 @final
 class GatedMeasurement:

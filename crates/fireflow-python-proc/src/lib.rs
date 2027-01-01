@@ -1190,7 +1190,7 @@ pub fn impl_py_original_offsets(input: TokenStream) -> TokenStream {
 
     let other = DocArg::new_param(
         "others",
-        PyList::new1(PyAlias::new_original_offsets()),
+        PyAlias::new_indexed_original_other_segments(),
         format!("The uncorrected {OTHER} segments from {HEADER}."),
     )
     .into_ro(|_, _| quote!(self.0.other.clone()));
@@ -9262,6 +9262,13 @@ impl PyAlias {
     fn new_original_offsets() -> Self {
         let path = parse_quote!(fireflow_core::segment::read::OriginalOffsetsPair);
         Self::new_py("OriginalOffsetsPair").rstype(path)
+    }
+
+    fn new_indexed_original_other_segments() -> Self {
+        let path = parse_quote!(fireflow_core::header::OriginalOthers);
+        Self::new_py("OriginalOthers")
+            .rstype(path)
+            .set_default(PyList::new_dummy())
     }
 
     fn new_dark_bytes() -> Self {

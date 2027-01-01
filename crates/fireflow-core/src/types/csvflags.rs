@@ -3,6 +3,7 @@ use crate::std_index::index::StdLookupTx;
 use crate::text::keyword_enum::{Keyword0FromValue as _, OptRootKeyword, SplitKeyword};
 use crate::text::keywords::{CSMode, CSVFlag};
 use crate::text::lookup::{OptKeyError, OptValue as _};
+use crate::types::vecmap::VecMap;
 
 use fireflow_types::config::ReadDataKeywordsConfig;
 
@@ -24,7 +25,7 @@ pub struct CSVFlags {
     // This is internally validated such that each index is less than csmode.
     // The alternative is storing a Vec<Option<CSVFlag>> which requires
     // potentially lots of memory of zero flags and large $CSMODE.
-    flags: Vec<(usize, CSVFlag)>,
+    flags: VecMap<usize, CSVFlag>,
 }
 
 /// Error when parsing $CSMODE or $CSVnFlag
@@ -59,14 +60,13 @@ impl CSVFlags {
             .filter_map(|k| (usize::from(k.index) < n).then_some(k.index))
             .sorted()
             .collect();
-        let flags = flag_indices
-            .into_iter()
-            .filter_map(|i| {
-                let (f, fe) = CSVFlag::remove_or_drop_meas_opt(kws, i, conf);
-                es.extend(fe.map(LookupCSVFlagsError::from));
-                f.map(|x| (i.into(), x))
-            })
-            .collect();
+        let flags_iter = flag_indices.into_iter().filter_map(|i| {
+            let (f, fe) = CSVFlag::remove_or_drop_meas_opt(kws, i, conf);
+            es.extend(fe.map(LookupCSVFlagsError::from));
+            f.map(|x| (i.into(), x))
+        });
+        let flags = VecMap::try_from_iter(flags_iter)
+            .expect("indices should be unique since they were generated sequentially above");
         let ret = Self {
             csmode: CSMode(n),
             flags,
@@ -77,6 +77,7 @@ impl CSVFlags {
     pub(crate) fn opt_keywords(&self) -> impl Iterator<Item = OptRootKeyword<'_>> {
         let csmode = (self.csmode.0 > 0).then_some(OptRootKeyword::from_value(self.csmode));
         self.flags
+            .inner()
             .iter()
             .map(|(i, k)| SplitKeyword::from_value1(*k, (*i).into()))
             .map(OptRootKeyword::from)
@@ -88,10 +89,12 @@ impl CSVFlags {
         csmode: CSMode,
         flags_iter: impl IntoIterator<Item = (usize, CSVFlag)>,
     ) -> Option<Self> {
-        let flags: Vec<_> = flags_iter.into_iter().collect();
-        let all_lt_mode = flags.iter().all(|(i, _)| *i < csmode.0);
-        let all_unique = flags.iter().map(|(i, _)| i).all_unique();
-        (all_lt_mode && all_unique).then_some(Self { csmode, flags })
+        let flags = VecMap::try_from_iter(flags_iter)?;
+        flags
+            .inner()
+            .iter()
+            .all(|(i, _)| *i < csmode.0)
+            .then_some(Self { csmode, flags })
     }
 }
 
@@ -124,7 +127,7 @@ mod python {
         type Error = PyErr;
 
         fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
-            (self.csmode, self.flags).into_pyobject(py)
+            (self.csmode, self.flags.into_vec()).into_pyobject(py)
         }
     }
 }

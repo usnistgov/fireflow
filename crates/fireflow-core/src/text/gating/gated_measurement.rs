@@ -203,7 +203,7 @@ impl GatedMeasurement {
     }
 
     pub(super) fn set_failure_flag(
-        self,
+        &self,
         i: GateIndex,
         kws: &mut StdLookupTx,
         flag: ProcessOptionalFailure,

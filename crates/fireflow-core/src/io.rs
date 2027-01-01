@@ -72,11 +72,11 @@ impl AnyReader {
 
     pub(crate) fn read_others(&mut self, osr: &OthersReader) -> io::Result<Others> {
         let mut others = vec![];
-        for s in &osr.offsets {
-            let buf = s.offsets.read_contents(self)?;
+        for (_, o) in osr.offsets.inner() {
+            let buf = o.read_contents(self)?;
             others.push(Other(StringOrBytes::from(buf.into_owned())));
         }
-        Ok(Others(others))
+        Ok(others)
     }
 
     pub(crate) fn read_flat_text(

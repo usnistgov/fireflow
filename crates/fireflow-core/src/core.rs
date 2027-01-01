@@ -56,9 +56,9 @@ use crate::meas::{
     VersionMeasSet, impl_ref_specific_ro, impl_ref_specific_rw,
 };
 use crate::segment::read::{
-    FinalOffsets, FinalOffsetsPair, FinalOtherOffsets, HalfParsedOffset, IndexedOtherOffsets,
+    FinalOffsets, FinalOffsetsPair, FinalOtherOffsets, HalfParsedOffset,
     KeyedOptSegmentWithDefault as _, KeyedReqSegmentWithDefault as _, OffsetPairsOverlapError,
-    OffsetsMismatchError, OptOffsetsWithDefaultWarning, OriginalOffsetsPair,
+    OffsetsMismatchError, OptOffsetsWithDefaultWarning, OriginalOffsetsPair, OtherOffsets20,
     ReqOffsetsWithDefaultError, ReqOffsetsWithDefaultWarning, TextOffsetsName, TextOffsetsOverflow,
     TextToHeaderOrSuppOffsetsOverlap,
 };
@@ -119,6 +119,7 @@ use crate::types::read_state::{
 };
 use crate::types::shortname::Shortname;
 use crate::types::string_or_bytes::StringOrBytes;
+use crate::types::vecmap::VecMap;
 
 use fireflow_types::config::{
     AllowLoss, AllowNonStdTimeName, AppendFlag, AppendableFlag, ComputeWriteCRC, ConfigFlag as _,
@@ -285,9 +286,7 @@ pub struct Analysis(pub StringOrBytes);
 pub struct Other(pub StringOrBytes);
 
 /// All OTHER segments
-#[derive(Clone, Default, From, PartialEq)]
-#[cfg_attr(feature = "python", derive(IntoPyObject, FromInnerPyObject))]
-pub struct Others(pub Vec<Other>);
+pub type Others = Vec<Other>;
 
 /// Root of the metadata hierarchy.
 ///
@@ -811,7 +810,7 @@ pub(crate) type VersionedCoreDataset<V> =
 /// Reader for OTHER segments
 #[derive(New, Default)]
 pub struct OthersReader {
-    pub offsets: Vec<IndexedOtherOffsets>,
+    pub offsets: VecMap<usize, OtherOffsets20>,
 }
 
 /// Output of using keywords to crate new standardized TEXT+DATA
@@ -4275,7 +4274,7 @@ where
     fn h_write_text_inner<W: Write, T>(
         &self,
         h: &mut BufWriter<W>,
-        conf: &WriteHeaderAndTextConfig<'_>,
+        conf: &WriteHeaderAndTextConfig,
         digest: &mut WriteFCSDigest,
     ) -> Result<Nextdata, ImpureError<WriteTEXTHeaderError>>
     where
@@ -5530,7 +5529,7 @@ where
 
     fn header_and_flat_keywords<T>(
         &self,
-        conf: &WriteHeaderAndTextConfig<'_>,
+        conf: &WriteHeaderAndTextConfig,
     ) -> Result<HeaderKeywordsToWrite<T>, WriteTEXTHeaderError>
     where
         L: LayoutKeywords + LayoutOptMeasKeywords,
@@ -6669,7 +6668,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         let delim = conf.text.delim;
         let tot = Tot(df.nrows());
         let analysis_len = NBytes(self.analysis.0.len().to_u64());
-        let other_segs = &self.others.0[..];
+        let other_segs = &self.others[..];
         let mut digest = WriteFCSDigest::new(conf.text.compute_crc, V::as_version());
 
         // Don't write file if time measurement is misnamed unless we allow it.

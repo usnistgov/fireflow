@@ -446,7 +446,7 @@ impl<I> AppliedGatesPre3_2<I> {
             .flat_map(|r| r.indices())
             .copied()
             .flat_map(GateIndex::try_from)
-            .filter(|&i| usize::from(i) >= gated_measurements.gate().0)
+            .filter(|i| !gated_measurements.contains(*i))
             .try_into_nonempty_iter()
         {
             Err(GateMeasurementLinkError(xs.collect()))

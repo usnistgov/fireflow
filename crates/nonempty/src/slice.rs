@@ -1,4 +1,4 @@
-use crate::vec::Iter;
+use crate::vec::{Iter, IterMut};
 use crate::{HasNELen, IntoNonEmptyIterator, NEString, NEVec, NonEmptyIterator};
 
 use bytemuck::TransparentWrapper;
@@ -44,11 +44,28 @@ impl<'a, T> IntoIterator for &'a NESlice<T> {
     }
 }
 
+impl<'a, T> IntoIterator for &'a mut NESlice<T> {
+    type Item = &'a mut T;
+    type IntoIter = slice::IterMut<'a, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
+    }
+}
+
 impl<'a, T> IntoNonEmptyIterator for &'a NESlice<T> {
     type IntoNEIter = Iter<'a, T>;
     fn into_nonempty_iter(self) -> Self::IntoNEIter {
         Iter {
             iter: self.0.iter(),
+        }
+    }
+}
+
+impl<'a, T> IntoNonEmptyIterator for &'a mut NESlice<T> {
+    type IntoNEIter = IterMut<'a, T>;
+    fn into_nonempty_iter(self) -> Self::IntoNEIter {
+        IterMut {
+            iter: self.0.iter_mut(),
         }
     }
 }
@@ -173,7 +190,15 @@ impl<T> NESlice<T> {
         self.0.iter()
     }
 
+    pub fn iter_mut(&mut self) -> slice::IterMut<'_, T> {
+        self.0[..].iter_mut()
+    }
+
     pub fn nonempty_iter(&self) -> Iter<'_, T> {
+        self.into_nonempty_iter()
+    }
+
+    pub fn nonempty_iter_mut(&mut self) -> IterMut<'_, T> {
         self.into_nonempty_iter()
     }
 

@@ -29,6 +29,7 @@ use crate::types::ascii_uint::{ParseFixedUintError, UintSpacePad20, ascii_str_fr
 use crate::types::byte_offsets::SegmentOffsetPair;
 use crate::types::read_state::{DatasetOffset, HeaderReader};
 use crate::types::string_or_bytes::NEStringOrBytes;
+use crate::types::vecmap::{NEVecMap, VecMap};
 
 use fireflow_types::config::{
     AllowPseudoempty, ConfigFlag, GenericTriFlag, IgnoreTEXTAnalysisOffsets, IgnoreTEXTDataOffsets,
@@ -2111,14 +2112,20 @@ impl OtherOffsets20 {
                         let all_are = |c| buf0.iter().chain(buf1.iter()).all(|&x| x == c);
                         (!(all_are(b'\0') || all_are(b' ') || all_are(b'0'))).then(|| {
                             Self::parse_other(buf0, buf1, &seg_conf)
-                                .map_ok_value(|(s, d)| (IndexedOtherOffsets::new(i, s), d))
+                                .map_ok_value(|(parsed, original)| (i, (parsed, original)))
                         })
                     })
                     .sequence_commutative()
                     .nowarn_into_warn()
-                    .map_ok_value(|xs| (width, xs))
+                    .map_ok_value(|indexed_pairs| {
+                        let mapped = VecMap::try_from_iter(indexed_pairs).expect(
+                            "indices should be unique since they were \
+                             generated from enumerate above",
+                        );
+                        (width, mapped)
+                    })
             })
-            .map_ok_value(|(width, xs)| {
+            .map_ok_value(|(width, indexed_pairs)| {
                 // Once we parse all the offset pairs we can, also return the
                 // unparsed dark bytes for diagnostics. The dark bytes will be
                 // all bytes after the last OTHER offset pair up to the first
@@ -2128,14 +2135,15 @@ impl OtherOffsets20 {
                 // would be weird, but nothing is stopping this from happening).
                 // Therefore, we need to update this minimum with the OTHER
                 // offsets we just parsed.
-                if let Some(ne) = NEVec::try_from_vec(xs) {
-                    let next_seg_start = ne
+                if let Some(ne) = NEVecMap::try_from_vecmap(indexed_pairs) {
+                    let nes = ne.inner();
+                    let next_seg_start = nes
                         .iter()
-                        .filter_map(|(x, _)| x.offsets.as_nonempty())
+                        .filter_map(|(_, (offsets, _))| offsets.as_nonempty())
                         .map(|n| n.begin())
                         .min()
                         .map_or(first_seg_begin, |x| x.min(first_seg_begin));
-                    let last_index = ne.last().0.index;
+                    let last_index = nes.last().0;
                     let dark_start = last_index
                         .checked_add(1)
                         .and_then(|x| x.checked_mul(2))
@@ -2301,12 +2309,11 @@ impl OtherOffsets20 {
     }
 }
 
+type MappedOtherOffsetsAndOriginals = NEVecMap<usize, (OtherOffsets20, OriginalOffsetsPair)>;
+
 #[derive(New, Default)]
 pub(crate) struct OtherOffsetOutput {
-    pub(crate) offsets: Option<(
-        NEVec<(IndexedOtherOffsets, OriginalOffsetsPair)>,
-        OtherWidth,
-    )>,
+    pub(crate) offsets: Option<(MappedOtherOffsetsAndOriginals, OtherWidth)>,
     pub(crate) dark_bytes: Option<DarkBytes>,
 }
 
@@ -2315,18 +2322,23 @@ impl OtherOffsetOutput {
         self,
     ) -> (
         Option<OtherOffsetsAndWidth>,
-        Vec<OriginalOffsetsPair>,
+        VecMap<usize, OriginalOffsetsPair>,
         Option<DarkBytes>,
     ) {
-        let (final_, original) = if let Some((os, w)) = self.offsets {
-            let (final_, orig): (NEVec<_>, NEVec<_>) = os.into_nonempty_iter().unzip();
-            let ret = OtherOffsetsAndWidth {
-                offsets: final_,
-                width: w,
-            };
-            (Some(ret), Vec::from(orig))
+        let (final_, original) = if let Some((pairs, width)) = self.offsets {
+            let (fnl, ori): (NEVec<_>, NEVec<_>) = pairs
+                .into_ne_vec()
+                .into_nonempty_iter()
+                .map(|(i, (f, o))| ((i, f), (i, o)))
+                .unzip();
+            let msg = "all indices should be unique since this was created \
+                       from a non-empty mapped vector";
+            let offsets = NEVecMap::try_from_ne_iter(fnl).expect(msg);
+            let original = VecMap::try_from_iter(ori).expect(msg);
+            let ret = OtherOffsetsAndWidth { offsets, width };
+            (Some(ret), original)
         } else {
-            (None, vec![])
+            (None, VecMap::default())
         };
         (final_, original, self.dark_bytes)
     }

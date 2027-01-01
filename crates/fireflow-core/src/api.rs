@@ -1484,7 +1484,7 @@ impl FlatDatasetOutput {
             .std
             .get(&RootKey::Datatype.to_std0())
             .and_then(|s| s.as_str().parse().ok());
-        let others_len = ds.others.0.iter().map(|x| NBytes(x.0.len().to_u64())).sum();
+        let others_len = ds.others.iter().map(|x| NBytes(x.0.len().to_u64())).sum();
         DatasetSummary {
             version: hdr.version,
             text_len: txt.nbytes(),
@@ -1492,7 +1492,7 @@ impl FlatDatasetOutput {
             analysis_len: offsets.analysis.nbytes(),
             n_events: ds.data.nrows(),
             n_measurements: ds.data.ncols(),
-            n_other: ds.others.0.len(),
+            n_other: ds.others.len(),
             others_len,
             datatype,
             dataset_offset: hdr.dataset_offset,
@@ -2811,7 +2811,7 @@ impl SuppTEXTOffsetsOutput {
 
                     let uncorr_ptxt = original_offsets.text;
                     let uncorr_anal = original_offsets.analysis;
-                    let uncorr_others = &original_offsets.other[..];
+                    let uncorr_others = original_offsets.other.inner();
                     let final_supp = corr_supp.as_final();
 
                     if corr_supp.is_empty() {
@@ -2829,7 +2829,10 @@ impl SuppTEXTOffsetsOutput {
                     } else if uncorr_anal == orig_supp {
                         // Supp and ANALYSIS are the same, keep latter
                         duplicated!(Analysis, Self::DuplicatesAnalysis)
-                    } else if let Some(i) = uncorr_others.iter().position(|s| s == &orig_supp) {
+                    } else if let Some(i) = uncorr_others
+                        .iter()
+                        .find_map(|(i, s)| (s == &orig_supp).then_some(*i))
+                    {
                         // Supp and one OTHER offset are the same. Choose what
                         // to do based on if supp is regarded as-is or as an
                         // OTHER segment.

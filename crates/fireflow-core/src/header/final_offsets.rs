@@ -12,7 +12,7 @@ use crate::segment::read::{
     DatasetOverflowError, FinalOffsets, FinalOffsetsPair, FinalOtherOffsets, HasOneName, HasRegion,
     HasSource, HeaderAnalysisOffsets, HeaderDataOffsets, HeaderOffsetPairOverlapOverlapError,
     HeaderOffsetsName, HeaderOffsetsOverflow, HeaderOrSuppOffsetsName, HeaderOrTextOffsets,
-    HeaderToHeaderOffsetsOverlap, InHeaderError, IndexedFinalOtherOffsets, IndexedOtherOffsets,
+    HeaderToHeaderOffsetsOverlap, InHeaderError, IndexedFinalOtherOffsets,
     IsAbsoluteOffsetPair as _, IsDataOrAnalysis, IsOffsetPair, NonEmptyOffsetsMut,
     OffsetPairsOverlapError, Offsets, OffsetsOverflow, OffsetsOverlap, OtherOffsets20,
     OverflowResult, OverlapResult, PrimaryNonEmptyTextOffsets, PrimaryTextOffsets,
@@ -25,6 +25,7 @@ use crate::types::dataset_offsets::{
     DatasetNextdataEOFError, DatasetOffsetEOFError, DatasetOffsetsFromNextdata, NaiveDatasetOffsets,
 };
 use crate::types::read_state::{DatasetOffset, DatasetReader};
+use crate::types::vecmap::NEVecMap;
 
 use fireflow_types::config::{DatasetOverflowLimit, OverlapCorrectionLimit, ReadOffsetConfig};
 use fireflow_types::num::Usize64Ext as _;
@@ -35,7 +36,7 @@ use fireflow_types::other_width::OtherWidth;
 use fireflow_types::segment::{
     AnalysisSegmentId, DataSegmentId, OffsetsFromHeader, OtherSegmentId, PrimaryTextSegmentId,
 };
-use nonempty::{DisplayableNE as _, IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _, nev};
+use nonempty::{DisplayableNE as _, IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use type_families::{BifunctorOnce, FunctorOnce as _};
 
 use derive_more::{Display, From};
@@ -53,29 +54,33 @@ use {
     std::fmt,
 };
 
-// TODO should this be sealed off?
 pub(crate) struct OtherOffsetsAndWidth {
-    pub(crate) offsets: NEVec<IndexedOtherOffsets>,
+    pub(crate) offsets: NEVecMap<usize, OtherOffsets20>,
     pub(crate) width: OtherWidth,
 }
 
 impl OtherOffsetsAndWidth {
     fn new0(offsets: OtherOffsets20) -> Self {
-        let seg = IndexedOtherOffsets::new(0, offsets);
         Self {
-            offsets: nev![seg],
+            offsets: NEVecMap::new(0, offsets),
             width: OtherWidth::default(),
         }
     }
 
     fn push_unchecked(&mut self, offsets: OtherOffsets20) -> usize {
-        let i = self.offsets.len().get();
-        self.offsets.push(IndexedOtherOffsets::new(i, offsets));
-        i
+        self.offsets.push_next(offsets)
+    }
+
+    fn set_unchecked(&mut self, i: usize, offsets: OtherOffsets20) {
+        let x = self
+            .offsets
+            .get_mut(&i)
+            .expect("caller should check that index exists");
+        *x = offsets;
     }
 
     fn nbytes(&self) -> NBytes {
-        let n = self.offsets.len().get().to_u64();
+        let n = self.offsets.inner().len().get().to_u64();
         let bs = u64::from(u8::from(self.width))
             .checked_mul(n)
             .and_then(|x| x.checked_mul(2))
@@ -86,20 +91,14 @@ impl OtherOffsetsAndWidth {
         NBytes(bs)
     }
 
-    fn iter(&self) -> impl Iterator<Item = &IndexedOtherOffsets> {
-        self.offsets.iter()
-    }
-
-    fn iter_mut(&mut self) -> impl Iterator<Item = (usize, &mut OtherOffsets20)> {
-        self.offsets.iter_mut().map(|i| (i.index, &mut i.offsets))
-    }
-
     fn as_final(&self) -> (NEVec<IndexedFinalOtherOffsets>, OtherWidth) {
-        let xs = (&self.offsets)
+        let xs = self
+            .offsets
+            .inner()
             .into_nonempty_iter()
-            .map(|i| {
-                let o = FinalOffsetsPair::from_offsets(&i.offsets);
-                IndexedFinalOtherOffsets::new(i.index, o)
+            .map(|(i, o)| {
+                let f = FinalOffsetsPair::from_offsets(o);
+                IndexedFinalOtherOffsets::new(*i, f)
             })
             .collect();
         (xs, self.width)
@@ -453,9 +452,7 @@ impl CorrectedHeaderOffsets {
         let t = self.contains_offsets(&self.ptext, ());
         let d = self.contains_offsets(&self.data, ());
         let a = self.contains_offsets(&self.analysis, ());
-        let os = self
-            .iter_others()
-            .map(|o| self.contains_offsets(&o.offsets, o.index));
+        let os = self.iter_others().map(|(i, o)| self.contains_offsets(o, i));
         [t, d, a].into_iter().chain(os).flatten()
     }
 
@@ -508,10 +505,10 @@ impl CorrectedHeaderOffsets {
         ];
         self.other
             .iter_mut()
-            .flat_map(OtherOffsetsAndWidth::iter_mut)
+            .flat_map(|other| other.offsets.iter_ne_mut())
             .filter_map(|(i, x)| {
                 x.as_nonempty_mut()
-                    .map(|y| AnyNonPrimaryTextHeaderOffsetsMut::Other(y, i))
+                    .map(|y| AnyNonPrimaryTextHeaderOffsetsMut::Other(y, *i))
                     .map(AnyHeaderOffsetsMut::NonText)
             })
             .chain(req.into_iter().flatten())
@@ -643,12 +640,12 @@ impl CorrectedNextdataHeaderOffsets {
         C: AsRef<ReadOffsetConfig>,
     {
         if let Some(ow) = self.other.as_mut() {
-            ow.offsets[other_index].offsets = Offsets::default();
+            ow.set_unchecked(other_index, Offsets::default());
         }
         self.supp_errors(&mut stext, conf)
             .map_ok_value(|(overflow, overlaps)| {
                 if let Some(ow) = self.other.as_mut() {
-                    ow.offsets[other_index].offsets = stext.to_other();
+                    ow.set_unchecked(other_index, stext.to_other());
                 }
                 CorrectedTEXTOutput::new(self.without_supp(), overflow, overlaps)
             })
@@ -821,7 +818,7 @@ impl CorrectedTEXTOffsets {
         let data_end = self.data.as_nonempty().map(|o| o.abs_end());
         let other_max = self
             .iter_others()
-            .filter_map(|o| o.offsets.as_nonempty())
+            .filter_map(|(_, o)| o.as_nonempty())
             .map(|o| o.abs_end())
             .chain([supp_end, analysis_end, data_end].into_iter().flatten())
             .max();
@@ -1011,7 +1008,7 @@ impl CorrectedDatasetOffsets {
         let data_end = self.data.as_nonempty().map(|o| o.abs_end());
         let other_max = self
             .iter_others()
-            .filter_map(|o| o.offsets.as_nonempty())
+            .filter_map(|(_, o)| o.as_nonempty())
             .map(|o| o.abs_end())
             .chain([supp_end, analysis_end, data_end].into_iter().flatten())
             .max();
@@ -1036,7 +1033,7 @@ impl CorrectedDatasetOffsets {
         );
         let other = self
             .iter_others()
-            .filter_map(|o| go!(o.offsets, FlankingSegmentName::Other(o.index)));
+            .filter_map(|(i, o)| go!(o, FlankingSegmentName::Other(i)));
         let mut ret = vec![];
         let pairs = [
             go!(self.data, FlankingSegmentName::Data),
@@ -1085,10 +1082,10 @@ impl<P, S, O> CorrectedOffsets_<P, S, HeaderDataOffsets, HeaderAnalysisOffsets, 
         ];
         self.other
             .iter_mut()
-            .flat_map(OtherOffsetsAndWidth::iter_mut)
+            .flat_map(|other| other.offsets.iter_ne_mut())
             .filter_map(|(i, o)| {
                 o.as_nonempty_mut()
-                    .map(|y| AnyNonPrimaryTextHeaderOffsetsMut::Other(y, i))
+                    .map(|y| AnyNonPrimaryTextHeaderOffsetsMut::Other(y, *i))
             })
             .chain(req.into_iter().flatten())
             .sorted_by_key(IsOffsetPair::slice_pair)
@@ -1309,11 +1306,17 @@ impl<P, S, D, A, O> CorrectedOffsets_<P, S, D, A, O> {
 
     /// Return reader for OTHER segments.
     pub(crate) fn others_reader(&self) -> OthersReader {
-        OthersReader::new(self.iter_others().copied().collect())
+        OthersReader::new(
+            self.other
+                .as_ref()
+                .map_or_default(|o| o.offsets.clone().into_vecmap()),
+        )
     }
 
-    fn iter_others(&self) -> impl Iterator<Item = &IndexedOtherOffsets> {
-        self.other.iter().flat_map(OtherOffsetsAndWidth::iter)
+    fn iter_others(&self) -> impl Iterator<Item = (usize, &OtherOffsets20)> {
+        self.other
+            .iter()
+            .flat_map(|other| other.offsets.inner().iter().map(|(i, o)| (*i, o)))
     }
 }
 

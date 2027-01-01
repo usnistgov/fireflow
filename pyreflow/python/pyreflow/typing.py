@@ -1091,6 +1091,13 @@ used to parse the offsets.
 type OriginalOffsetsPair = tuple[int, int]
 """An offset pair as literally written in an FCS file."""
 
+type OriginalOthers = list[tuple[int, OriginalOffsetsPair]]
+"""Original values of OTHER offset pairs.
+
+The first element corresponds to the index (starting at 0) of the offset pair.
+Only valid offset pairs are included.
+"""
+
 type CRCOutput = bytes | str | tuple[int, int] | None
 """The result of parsing the CRC word at the end of a dataset.
 

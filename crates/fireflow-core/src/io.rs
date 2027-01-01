@@ -12,7 +12,7 @@ use crate::config::{
 };
 use crate::core::{Analysis, AnyCoreDataset, AnyCoreTEXT, Other, Others, OthersReader};
 use crate::header::autodetect_version;
-use crate::header::final_offsets::{CorrectedDatasetOffsets, CorrectedTEXTOffsets};
+use crate::header::{CorrectedDatasetOffsets, CorrectedTEXTOffsets};
 use crate::logging::{
     IOAnonErrorGroup, IOErrorGroup, IOResult, ImpureError, LogResult, ResultExt as _,
     WarningsAndIOGroupResult, io_to_log, split_log,

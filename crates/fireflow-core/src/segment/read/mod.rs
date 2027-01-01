@@ -9,7 +9,7 @@ pub use self::mut_pair::NonEmptyOffsetsMut;
 
 use crate::core::{DarkBytes, MismatchedTEXTOffsetOrigin, TEXTOffsetsOrigin};
 use crate::fixed_vec::OneOrTwo;
-use crate::header::final_offsets::{
+use crate::header::{
     CorrectedTEXTOffsets, HEADER_LEN, OtherOffsetsAndWidth,
     TextToHeaderOrSuppOffsetsValidationError,
 };
@@ -309,16 +309,6 @@ pub struct OffsetsFromAnywhere;
 pub struct IndexedFinalOtherOffsets {
     pub index: usize,
     pub offsets: FinalOffsetsPair,
-}
-
-/// A [`Offsets`] pertains to OTHER with its index in the HEADER.
-#[derive(Debug, Clone, Copy, PartialEq, New)]
-#[cfg_attr(feature = "serde", derive(Serialize))]
-pub struct IndexedOtherOffsets {
-    pub index: usize,
-    // TODO this should be non-empty since we filter out empty offsets and index
-    // the ones we keep
-    pub offsets: OtherOffsets20,
 }
 
 /// Configuration for making a new [`Offsets`]

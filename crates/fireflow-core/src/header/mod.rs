@@ -1,19 +1,26 @@
 //! Reading and writing the HEADER segment
 
-pub mod final_offsets;
+mod corr_offsets;
 pub mod primary;
+
+pub use self::corr_offsets::{
+    CheckNextdataError, CorrectedDatasetOffsets, CorrectedHeaderOffsets,
+    CorrectedNextdataHeaderOffsets, CorrectedTEXTOffsets, HeaderOffsetsValidationError,
+    NewCorrectedTEXTOffsetsError, NonEmptyTEXTError, TextToHeaderOrSuppOffsetsValidationError,
+    TruncateSuppTEXTOffsetsError,
+};
 
 use crate::api::StdKeywords;
 use crate::convert::InstantExt as _;
 use crate::core::{DarkBytes, Other, WriteHeaderAndTextConfig};
-use crate::header::final_offsets::{HEADER_LEN, HeaderOffsetsValidationError};
 use crate::logging::{
     IOErrorGroup, IOGroupResult, LogResult, ResultExt as _, WarningsAndIOGroupResult, io_to_log,
 };
 use crate::segment::read::{
-    GuessOtherWidthError, HeaderAnalysisOffsets, HeaderDataOffsets, HeaderOffsets,
-    HeaderOffsetsError, HeaderOffsetsName, HeaderToHeaderOffsetsOverlap, OriginalOffsetsPair,
-    OtherOffsetOutput, OtherOffsets20, PrimaryTextOffsets,
+    FinalOffsetsPair, GuessOtherWidthError, HeaderAnalysisOffsets, HeaderDataOffsets,
+    HeaderOffsets, HeaderOffsetsError, HeaderOffsetsName, HeaderToHeaderOffsetsOverlap,
+    IndexedFinalOtherOffsets, OriginalOffsetsPair, OtherOffsetOutput, OtherOffsets20,
+    PrimaryTextOffsets,
 };
 use crate::segment::write::{
     HeaderAnalysisOffsetsToWrite, HeaderDataOffsetsToWrite, OffsetsToWrite, OtherOffsetsToWrite,
@@ -30,9 +37,8 @@ use crate::text::keywords::{
 };
 use crate::types::ascii_uint::{HeaderString, Uint8DigitOverflowError, UintZeroPad20};
 use crate::types::read_state::{CRC_LEN, DatasetOffset, HeaderReader, WriteFCSDigest};
-use crate::types::vecmap::VecMap;
+use crate::types::vecmap::{NEVecMap, VecMap};
 
-use final_offsets::CorrectedHeaderOffsets;
 use fireflow_types::config::{
     AppendableFlag, ConfigFlag as _, EnumStrIter as _, ReadHeaderInnerConfig, ReadOffsetConfig,
     SelectVersionStrategy, VersionOverride,
@@ -42,8 +48,11 @@ use fireflow_types::keys::raw_std::{RootKey, ToStd as _};
 use fireflow_types::keywords::{Version, VersionFormatError};
 use fireflow_types::num::{IntExt as _, Usize64Ext as _};
 use fireflow_types::offset::{AbsoluteOffset, AddNBytes as _, NBytes, RelativeOffset};
+use fireflow_types::other_width::OtherWidth;
 use fireflow_types::textdelim::{DelimCollisionError, HasDelim as _};
-use nonempty::{IntoIteratorExt as _, NEString, NEVec, NonEmptyIterator as _};
+use nonempty::{
+    IntoIteratorExt as _, IntoNonEmptyIterator as _, NEString, NEVec, NonEmptyIterator as _,
+};
 
 use derive_more::{Display, From};
 use derive_new::New;
@@ -107,40 +116,6 @@ pub type KeywordVersionScores = (
     KeywordVersionScore,
 );
 
-/// The segments to be written in the HEADER.
-#[derive(Clone, New)]
-pub(crate) struct WriteHeaderSegments<T> {
-    pub(crate) text: PrimaryTextOffsetsToWrite,
-    pub(crate) data: HeaderDataOffsetsToWrite,
-    pub(crate) analysis: HeaderAnalysisOffsetsToWrite,
-    pub(crate) other: Vec<OtherOffsetsToWrite<T>>,
-}
-
-impl<T> WriteHeaderSegments<T> {
-    pub(crate) fn h_write<W: io::Write>(
-        &self,
-        h: &mut BufWriter<W>,
-        version: Version,
-        digest: &mut WriteFCSDigest,
-    ) -> io::Result<()>
-    where
-        T: PartialZero + fmt::Display + Copy,
-    {
-        // 6+4+16+16+16 bytes
-        let mut buf = String::new();
-        write!(
-            buf,
-            "{version}    {}{}{}",
-            self.text, self.data, self.analysis
-        )
-        .unwrap();
-        for o in &self.other {
-            write!(buf, "{o}").unwrap();
-        }
-        digest.update_and_write(h, buf.as_bytes())
-    }
-}
-
 /// Output from parsing the FCS header.
 ///
 /// Includes version and the three main segments (TEXT, DATA, ANALYSIS) plus
@@ -180,8 +155,193 @@ pub struct ParsedHeaderOutput {
     pub(crate) read_end: Instant,
 }
 
+/// Error when parsing HEADER segment
+#[derive(From, Display, Debug, Error, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
+pub enum HeaderError {
+    Primary(InPrimaryHeaderError<HeaderOffsetsName>),
+    Segment(HeaderOffsetsError),
+    Version(VersionError),
+    Validation(HeaderOffsetsValidationError),
+    Space(HeaderSpacesFormatError),
+    NoBytes(HeaderNoBytesError),
+}
+
+/// Error when version is not follow by proper number of spaces in HEADER
+#[derive(Debug, Error, PartialEq, Clone)]
+#[error("version must be followed by 4 spaces")]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
+pub struct HeaderSpacesFormatError;
+
+/// Error when HEADER could not be read because the byte stream was exhausted.
+#[derive(Debug, Error, PartialEq, Clone)]
+#[error("need {HEADER_LEN} bytes to read HEADER, got {0}")]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
+pub struct HeaderNoBytesError(NBytes);
+
+/// Error when validating segments in HEADER
+#[derive(From, Display, Debug, Error, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
+pub enum VersionError {
+    Format(VersionFormatError),
+    NonUtf8(VersionNonUtf8Error),
+}
+
+/// Error when parsing FCS version
+#[derive(Debug, Error, PartialEq, Clone)]
+#[error("invalid bytes found when parsing version: {}", self.0.iter().join(","))]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
+pub struct VersionNonUtf8Error(Vec<u8>);
+
+/// Error when trying to guess FCS version from keywords
+#[derive(Debug, Error, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
+pub enum GuessVersionError {
+    // TODO should also say a bit more on why this is the case
+    #[error("no FCS versions could be guessed from keywords")]
+    AllInvalid,
+    #[error("$PAR could not be found and thus FCS version could not be detected")]
+    NoPar,
+}
+
+/// Error when writing HEADER or TEXT.
+#[derive(From, Display, Debug, Error, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
+pub enum WriteTEXTHeaderError {
+    Overflow(Uint8DigitOverflowError),
+    DelimError(DelimCollisionError),
+    Never(!),
+}
+
 type OtherSegmentLenResult<T> =
     Result<(Vec<OtherOffsetsToWrite<T>>, RelativeOffset), <u64 as TryInto<T>>::Error>;
+
+pub(crate) struct OtherOffsetsAndWidth {
+    pub(crate) offsets: NEVecMap<usize, OtherOffsets20>,
+    pub(crate) width: OtherWidth,
+}
+
+/// The segments to be written in the HEADER.
+#[derive(Clone, New)]
+pub(crate) struct WriteHeaderSegments<T> {
+    pub(crate) text: PrimaryTextOffsetsToWrite,
+    pub(crate) data: HeaderDataOffsetsToWrite,
+    pub(crate) analysis: HeaderAnalysisOffsetsToWrite,
+    pub(crate) other: Vec<OtherOffsetsToWrite<T>>,
+}
+
+#[derive(New)]
+struct ReqHeader {
+    version: Version,
+    text: (PrimaryTextOffsets, OriginalOffsetsPair),
+    data: (HeaderDataOffsets, OriginalOffsetsPair),
+    analysis: (HeaderAnalysisOffsets, OriginalOffsetsPair),
+}
+
+#[derive(New)]
+pub(crate) struct HeaderKeywordsToWrite<T> {
+    pub(crate) header: WriteHeaderSegments<T>,
+    pub(crate) text: TEXTToWrite,
+    pub(crate) nextdata: Nextdata,
+}
+
+/// Different configurations in which TEXT may be written.
+///
+/// `Combined` is meant for 2.0 only. The other two are meant for 3.0+ where
+/// we need to make two strings for required and optional keywords but may
+/// need to write them as one contiguous bytestream if STEXT is not required
+/// (which is basically always). The alternative is to combined these strings
+/// but this potentially costs lots of memory.
+pub(crate) enum TEXTToWrite {
+    /// Primary TEXT only (2.0)
+    Combined2_0(NEString),
+    /// Primary TEXT only but with two buffers for required and optional (3.0+).
+    ///
+    /// Both buffers are assumed to start with a delimiter.
+    Combined(NEString, NEString),
+    /// Primary and supplemental TEXT with required and optional (3.0+)
+    ///
+    /// Both buffers are assumed to start with a delimiter.
+    Split(NEString, NEString),
+}
+
+#[allow(clippy::as_conversions, reason = "const not stable yet")]
+type HeaderBuf = [u8; HEADER_LEN as usize];
+
+impl<T> WriteHeaderSegments<T> {
+    pub(crate) fn h_write<W: io::Write>(
+        &self,
+        h: &mut BufWriter<W>,
+        version: Version,
+        digest: &mut WriteFCSDigest,
+    ) -> io::Result<()>
+    where
+        T: PartialZero + fmt::Display + Copy,
+    {
+        // 6+4+16+16+16 bytes
+        let mut buf = String::new();
+        write!(
+            buf,
+            "{version}    {}{}{}",
+            self.text, self.data, self.analysis
+        )
+        .unwrap();
+        for o in &self.other {
+            write!(buf, "{o}").unwrap();
+        }
+        digest.update_and_write(h, buf.as_bytes())
+    }
+}
+
+impl OtherOffsetsAndWidth {
+    fn new(i: usize, offsets: OtherOffsets20) -> Self {
+        Self {
+            offsets: NEVecMap::new(i, offsets),
+            width: OtherWidth::default(),
+        }
+    }
+
+    fn push_unchecked(&mut self, offsets: OtherOffsets20) -> usize {
+        self.offsets.push_next(offsets)
+    }
+
+    fn set_unchecked(&mut self, i: usize, offsets: OtherOffsets20) {
+        let x = self
+            .offsets
+            .get_mut(&i)
+            .expect("caller should check that index exists");
+        *x = offsets;
+    }
+
+    fn nbytes(&self) -> NBytes {
+        let n = self.offsets.inner().len().get().to_u64();
+        let bs = u64::from(u8::from(self.width))
+            .checked_mul(n)
+            .and_then(|x| x.checked_mul(2))
+            .expect(
+                "this will never exceed u64::MAX since it should reflect \
+                 what is written in the file which is indexed by a u64",
+            );
+        NBytes(bs)
+    }
+
+    fn as_final(&self) -> (NEVec<IndexedFinalOtherOffsets>, OtherWidth) {
+        let xs = self
+            .offsets
+            .inner()
+            .into_nonempty_iter()
+            .map(|(i, o)| {
+                let f = FinalOffsetsPair::from_offsets(o);
+                IndexedFinalOtherOffsets::new(*i, f)
+            })
+            .collect();
+        (xs, self.width)
+    }
+}
 
 impl ParsedHeaderOutput {
     pub fn read<C>(
@@ -238,14 +398,6 @@ impl ParsedHeaderOutput {
                     })
             })
     }
-}
-
-#[derive(New)]
-struct ReqHeader {
-    version: Version,
-    text: (PrimaryTextOffsets, OriginalOffsetsPair),
-    data: (HeaderDataOffsets, OriginalOffsetsPair),
-    analysis: (HeaderAnalysisOffsets, OriginalOffsetsPair),
 }
 
 impl ReqHeader {
@@ -412,95 +564,6 @@ pub(crate) fn autodetect_version(
             }
         }
     }
-}
-
-/// Error when parsing HEADER segment
-#[derive(From, Display, Debug, Error, PartialEq, Clone)]
-#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
-pub enum HeaderError {
-    Primary(InPrimaryHeaderError<HeaderOffsetsName>),
-    Segment(HeaderOffsetsError),
-    Version(VersionError),
-    Validation(HeaderOffsetsValidationError),
-    Space(HeaderSpacesFormatError),
-    NoBytes(HeaderNoBytesError),
-}
-
-/// Error when version is not follow by proper number of spaces in HEADER
-#[derive(Debug, Error, PartialEq, Clone)]
-#[error("version must be followed by 4 spaces")]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
-#[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
-pub struct HeaderSpacesFormatError;
-
-/// Error when HEADER could not be read because the byte stream was exhausted.
-#[derive(Debug, Error, PartialEq, Clone)]
-#[error("need {HEADER_LEN} bytes to read HEADER, got {0}")]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
-#[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
-pub struct HeaderNoBytesError(NBytes);
-
-/// Error when validating segments in HEADER
-#[derive(From, Display, Debug, Error, PartialEq, Clone)]
-#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
-pub enum VersionError {
-    Format(VersionFormatError),
-    NonUtf8(VersionNonUtf8Error),
-}
-
-/// Error when parsing FCS version
-#[derive(Debug, Error, PartialEq, Clone)]
-#[error("invalid bytes found when parsing version: {}", self.0.iter().join(","))]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
-#[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
-pub struct VersionNonUtf8Error(Vec<u8>);
-
-/// Error when trying to guess FCS version from keywords
-#[derive(Debug, Error, PartialEq, Clone)]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
-#[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
-pub enum GuessVersionError {
-    // TODO should also say a bit more on why this is the case
-    #[error("no FCS versions could be guessed from keywords")]
-    AllInvalid,
-    #[error("$PAR could not be found and thus FCS version could not be detected")]
-    NoPar,
-}
-
-/// Error when writing HEADER or TEXT.
-#[derive(From, Display, Debug, Error, PartialEq, Clone)]
-#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
-pub enum WriteTEXTHeaderError {
-    Overflow(Uint8DigitOverflowError),
-    DelimError(DelimCollisionError),
-    Never(!),
-}
-
-#[derive(New)]
-pub(crate) struct HeaderKeywordsToWrite<T> {
-    pub(crate) header: WriteHeaderSegments<T>,
-    pub(crate) text: TEXTToWrite,
-    pub(crate) nextdata: Nextdata,
-}
-
-/// Different configurations in which TEXT may be written.
-///
-/// `Combined` is meant for 2.0 only. The other two are meant for 3.0+ where
-/// we need to make two strings for required and optional keywords but may
-/// need to write them as one contiguous bytestream if STEXT is not required
-/// (which is basically always). The alternative is to combined these strings
-/// but this potentially costs lots of memory.
-pub(crate) enum TEXTToWrite {
-    /// Primary TEXT only (2.0)
-    Combined2_0(NEString),
-    /// Primary TEXT only but with two buffers for required and optional (3.0+).
-    ///
-    /// Both buffers are assumed to start with a delimiter.
-    Combined(NEString, NEString),
-    /// Primary and supplemental TEXT with required and optional (3.0+)
-    ///
-    /// Both buffers are assumed to start with a delimiter.
-    Split(NEString, NEString),
 }
 
 impl TEXTToWrite {
@@ -801,8 +864,36 @@ impl<T> HeaderKeywordsToWrite<T> {
     }
 }
 
-#[allow(clippy::as_conversions, reason = "const not stable yet")]
-type HeaderBuf = [u8; HEADER_LEN as usize];
+fn fil_to_kw(f: &NEString) -> OptKeyword<'_> {
+    let a = NEStringKeyword::new(DollarKey::default(), f.as_ne_str());
+    let b = StdOrNonStdOptRootKeyword::Std(OptRootKeyword::Fil(a));
+    OptKeyword::Root(b)
+}
+
+/// Return byte length for encoding offset keywords.
+///
+/// Math: begin_text_bytes + end_text_bytes + 4 (4 delimiters) + i
+///       offset_value_length * 2 (two offset values for each keyword)
+const fn offset_keywords_len(k0: RootKey, k1: RootKey) -> NBytes {
+    std_key_len(k0)
+        .add_yolo(std_key_len(k1))
+        .add_yolo(OFFSET_VAL_LEN.mul_yolo(2))
+        .add_yolo(NBytes(4))
+}
+
+/// Compute the length of a standard key in bytes.
+///
+/// Assume key does not have '$' on the front, so add 1 to its text length.
+#[allow(
+    clippy::as_conversions,
+    reason = "from/into not stable yet in const functions"
+)]
+const fn std_key_len(s: RootKey) -> NBytes {
+    NBytes(s.as_ne_str().len().get().checked_add(1).unwrap() as u64)
+}
+
+/// The length of the HEADER without OTHER segments.
+pub(crate) const HEADER_LEN: u8 = 58;
 
 /// Length of $(BEGIN/END)(STEXT/ANALYSIS/DATA) and $NEXTDATA offset length.
 ///
@@ -838,31 +929,3 @@ const OFFSETS_LEN_3_0: NBytes = DATA_LEN
     .add_yolo(ANALYSIS_LEN)
     .add_yolo(STEXT_LEN)
     .add_yolo(NEXTDATA_LEN);
-
-fn fil_to_kw(f: &NEString) -> OptKeyword<'_> {
-    let a = NEStringKeyword::new(DollarKey::default(), f.as_ne_str());
-    let b = StdOrNonStdOptRootKeyword::Std(OptRootKeyword::Fil(a));
-    OptKeyword::Root(b)
-}
-
-/// Return byte length for encoding offset keywords.
-///
-/// Math: begin_text_bytes + end_text_bytes + 4 (4 delimiters) + i
-///       offset_value_length * 2 (two offset values for each keyword)
-const fn offset_keywords_len(k0: RootKey, k1: RootKey) -> NBytes {
-    std_key_len(k0)
-        .add_yolo(std_key_len(k1))
-        .add_yolo(OFFSET_VAL_LEN.mul_yolo(2))
-        .add_yolo(NBytes(4))
-}
-
-/// Compute the length of a standard key in bytes.
-///
-/// Assume key does not have '$' on the front, so add 1 to its text length.
-#[allow(
-    clippy::as_conversions,
-    reason = "from/into not stable yet in const functions"
-)]
-const fn std_key_len(s: RootKey) -> NBytes {
-    NBytes(s.as_ne_str().len().get().checked_add(1).unwrap() as u64)
-}

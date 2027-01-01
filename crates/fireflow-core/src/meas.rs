@@ -13,7 +13,7 @@ use crate::data::{
     ScaleDatatypeMismatchErrors, VersionedDataFrame, VersionedDataSchema, WithPrimitiveDataFrame,
 };
 use crate::fixed_vec::OneOrTwo;
-use crate::header::final_offsets::CorrectedDatasetOffsets;
+use crate::header::CorrectedDatasetOffsets;
 use crate::io::AnyReader;
 use crate::logging::{
     DeferredError, DeferredSwitchableErrors, ErrorGroup, ErrorsResult, LogResult, OptionExt as _,

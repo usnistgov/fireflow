@@ -21,11 +21,9 @@ use crate::data::{
     RangeAndSeries, ReadCheckedDataframeError, ReadCheckedDataframeWarning,
     VersionedDataFrame as _, VersionedDataSchema, WithPrimitiveDataFrame,
 };
-use crate::header::final_offsets::{
-    CorrectedDatasetOffsets, CorrectedTEXTOffsets, NewCorrectedTEXTOffsetsError,
-};
 use crate::header::{
-    GuessVersionError, HeaderKeywordsToWrite, KeywordVersionScores, OriginalDatasetHeaderOffsets,
+    CorrectedDatasetOffsets, CorrectedTEXTOffsets, GuessVersionError, HeaderKeywordsToWrite,
+    KeywordVersionScores, NewCorrectedTEXTOffsetsError, OriginalDatasetHeaderOffsets,
     WriteTEXTHeaderError, autodetect_version,
 };
 use crate::io::AnyReader;

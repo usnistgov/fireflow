@@ -16,7 +16,7 @@ use crate::core::{
 };
 use crate::data::{DataSchemaDiagnostics, EventOverRangeError};
 use crate::fixed_vec::OneOrTwo;
-use crate::header::final_offsets::{
+use crate::header::{
     CheckNextdataError, CorrectedDatasetOffsets, CorrectedHeaderOffsets,
     CorrectedNextdataHeaderOffsets, CorrectedTEXTOffsets, NewCorrectedTEXTOffsetsError,
     NonEmptyTEXTError, TruncateSuppTEXTOffsetsError,

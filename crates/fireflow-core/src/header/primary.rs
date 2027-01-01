@@ -1,4 +1,5 @@
-use crate::header::final_offsets::HEADER_LEN;
+use super::HEADER_LEN;
+
 use crate::logging::ErrorsResult;
 use crate::segment::read::{
     AreNamedOffsets, HasRegion, HasSource, HeaderAnalysisOffsets, HeaderDataOffsets,

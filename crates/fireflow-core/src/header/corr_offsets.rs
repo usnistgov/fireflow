@@ -1,23 +1,30 @@
+//! Internally-validated collections of offsets for parsing a dataset.
+//!
+//! This is complicated because FCS files have redundancy in the offsets that
+//! can be included, and we also cannot trust that the offsets from a file are
+//! correct in many cases. They also must be read in a particular order.
+//!
+//! The validations we need are:
+//! 1. Offsets do not overlap each other or HEADER.
+//! 2. Offsets do not run past the end of the file or dataset (if known).
+
 use super::primary::{InPrimaryHeaderError, PrimaryHeaderOffsets};
+use super::{HEADER_LEN, OtherOffsetsAndWidth};
 
 use crate::core::{
     DarkBytes, DatasetOffsets, FlankingSegmentName, IntraSegmentDarkBytes, OthersReader,
 };
-use crate::logging::{
-    DeferredError, DeferredErrors, ErrorGroup, ErrorsResult, LogResult, ResultExt as _,
-};
-use crate::macros::def_summary;
+use crate::logging::{DeferredError, DeferredErrors, ErrorsResult, LogResult, ResultExt as _};
 use crate::segment::read::{
     AnyAnalysisOffsets, AnyDataOffsets, AnyNonEmptyDataOffsetsMut, AnyRegion, AreNamedOffsets,
     DatasetOverflowError, FinalOffsets, FinalOffsetsPair, FinalOtherOffsets, HasOneName, HasRegion,
     HasSource, HeaderAnalysisOffsets, HeaderDataOffsets, HeaderOffsetPairOverlapOverlapError,
     HeaderOffsetsName, HeaderOffsetsOverflow, HeaderOrSuppOffsetsName, HeaderOrTextOffsets,
-    HeaderToHeaderOffsetsOverlap, InHeaderError, IndexedFinalOtherOffsets,
-    IsAbsoluteOffsetPair as _, IsDataOrAnalysis, IsOffsetPair, NonEmptyOffsetsMut,
-    OffsetPairsOverlapError, Offsets, OffsetsOverflow, OffsetsOverlap, OtherOffsets20,
-    OverflowResult, OverlapResult, PrimaryNonEmptyTextOffsets, PrimaryTextOffsets,
-    SuppTextOffsetsName, SuppToHeaderOffsetsOverlap, SupplementalTextOffsets, TEXTOffsets,
-    TextOffsetsName, TextToHeaderOffsetsOverlap, TextToHeaderOrSuppOffsetsOverlap,
+    HeaderToHeaderOffsetsOverlap, InHeaderError, IsAbsoluteOffsetPair as _, IsDataOrAnalysis,
+    IsOffsetPair, NonEmptyOffsetsMut, OffsetPairsOverlapError, Offsets, OffsetsOverflow,
+    OffsetsOverlap, OtherOffsets20, OverflowResult, OverlapResult, PrimaryNonEmptyTextOffsets,
+    PrimaryTextOffsets, SuppTextOffsetsName, SuppToHeaderOffsetsOverlap, SupplementalTextOffsets,
+    TEXTOffsets, TextOffsetsName, TextToHeaderOffsetsOverlap, TextToHeaderOrSuppOffsetsOverlap,
 };
 use crate::text::keywords::Nextdata;
 use crate::types::byte_offsets::SegmentOffsetPair;
@@ -25,18 +32,15 @@ use crate::types::dataset_offsets::{
     DatasetNextdataEOFError, DatasetOffsetEOFError, DatasetOffsetsFromNextdata, NaiveDatasetOffsets,
 };
 use crate::types::read_state::{DatasetOffset, DatasetReader};
-use crate::types::vecmap::NEVecMap;
 
 use fireflow_types::config::{DatasetOverflowLimit, OverlapCorrectionLimit, ReadOffsetConfig};
-use fireflow_types::num::Usize64Ext as _;
 use fireflow_types::offset::{
     AbsoluteOffset, FileNBytes, NBytes, NonZeroNBytes, RelativeOffset, SubNBytes as _,
 };
-use fireflow_types::other_width::OtherWidth;
 use fireflow_types::segment::{
     AnalysisSegmentId, DataSegmentId, OffsetsFromHeader, OtherSegmentId, PrimaryTextSegmentId,
 };
-use nonempty::{DisplayableNE as _, IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
+use nonempty::DisplayableNE as _;
 use type_families::{BifunctorOnce, FunctorOnce as _};
 
 use derive_more::{Display, From};
@@ -53,57 +57,6 @@ use {
     fireflow_types::python as py,
     std::fmt,
 };
-
-pub(crate) struct OtherOffsetsAndWidth {
-    pub(crate) offsets: NEVecMap<usize, OtherOffsets20>,
-    pub(crate) width: OtherWidth,
-}
-
-impl OtherOffsetsAndWidth {
-    fn new0(offsets: OtherOffsets20) -> Self {
-        Self {
-            offsets: NEVecMap::new(0, offsets),
-            width: OtherWidth::default(),
-        }
-    }
-
-    fn push_unchecked(&mut self, offsets: OtherOffsets20) -> usize {
-        self.offsets.push_next(offsets)
-    }
-
-    fn set_unchecked(&mut self, i: usize, offsets: OtherOffsets20) {
-        let x = self
-            .offsets
-            .get_mut(&i)
-            .expect("caller should check that index exists");
-        *x = offsets;
-    }
-
-    fn nbytes(&self) -> NBytes {
-        let n = self.offsets.inner().len().get().to_u64();
-        let bs = u64::from(u8::from(self.width))
-            .checked_mul(n)
-            .and_then(|x| x.checked_mul(2))
-            .expect(
-                "this will never exceed u64::MAX since it should reflect \
-                 what is written in the file which is indexed by a u64",
-            );
-        NBytes(bs)
-    }
-
-    fn as_final(&self) -> (NEVec<IndexedFinalOtherOffsets>, OtherWidth) {
-        let xs = self
-            .offsets
-            .inner()
-            .into_nonempty_iter()
-            .map(|(i, o)| {
-                let f = FinalOffsetsPair::from_offsets(o);
-                IndexedFinalOtherOffsets::new(*i, f)
-            })
-            .collect();
-        (xs, self.width)
-    }
-}
 
 /// All offsets for one FCS dataset that can be used to read data from file.
 ///
@@ -329,6 +282,28 @@ pub struct FinalOffsetsError {
     location: AnyRegion,
 }
 
+/// Error when validating offsets in HEADER
+#[derive(From, Display, Debug, Error, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
+#[cfg_attr(feature = "python", bound(N0: fmt::Display))]
+#[cfg_attr(feature = "python", bound(N1: fmt::Display))]
+pub enum OffsetsValidationError<N0, N1> {
+    Overlap(OffsetPairsOverlapError<N0, N1>),
+    InHeader(InHeaderError<N0>),
+}
+
+pub type HeaderOffsetsValidationError =
+    OffsetsValidationError<HeaderOffsetsName, HeaderOffsetsName>;
+
+pub type SuppToHeaderOffsetsValidationError =
+    OffsetsValidationError<SuppTextOffsetsName, HeaderOffsetsName>;
+
+pub type TextToHeaderOrSuppOffsetsValidationError =
+    OffsetsValidationError<TextOffsetsName, HeaderOrSuppOffsetsName>;
+
+pub type TextToHeaderOffsetsValidationError =
+    OffsetsValidationError<TextOffsetsName, HeaderOffsetsName>;
+
 #[derive(New)]
 pub(crate) struct CorrectedNextdataHeaderOutput {
     pub(crate) offsets: CorrectedNextdataHeaderOffsets,
@@ -341,6 +316,24 @@ pub(crate) struct CorrectedTEXTOutput {
     pub(crate) offsets: CorrectedTEXTOffsets,
     pub(crate) overflow: Option<OffsetsOverflow<SuppTextOffsetsName>>,
     pub(crate) overlaps: Vec<SuppToHeaderOffsetsOverlap>,
+}
+
+/// Any mutable reference to offsets from HEADER.
+#[derive(Debug)]
+enum AnyHeaderOffsetsMut<'a> {
+    Text(NonEmptyOffsetsMut<'a, PrimaryTextSegmentId, OffsetsFromHeader>),
+    NonText(AnyNonPrimaryTextHeaderOffsetsMut<'a>),
+}
+
+/// Any mutable reference to offsets from HEADER (no primary TEXT).
+#[derive(Debug)]
+enum AnyNonPrimaryTextHeaderOffsetsMut<'a> {
+    Data(NonEmptyOffsetsMut<'a, DataSegmentId, OffsetsFromHeader>),
+    Analysis(NonEmptyOffsetsMut<'a, AnalysisSegmentId, OffsetsFromHeader>),
+    Other(
+        NonEmptyOffsetsMut<'a, OtherSegmentId, OffsetsFromHeader>,
+        usize,
+    ),
 }
 
 impl CorrectedHeaderOffsets {
@@ -669,7 +662,7 @@ impl CorrectedNextdataHeaderOffsets {
         } else {
             // TODO totally arbitrary other width value because there are no
             // real other segments in this case.
-            self.other = Some(OtherOffsetsAndWidth::new0(o));
+            self.other = Some(OtherOffsetsAndWidth::new(0, o));
             0
         }
     }
@@ -1336,24 +1329,6 @@ impl<P, S, O> AsRef<HeaderAnalysisOffsets>
     }
 }
 
-/// Any mutable reference to offsets from HEADER.
-#[derive(Debug)]
-enum AnyHeaderOffsetsMut<'a> {
-    Text(NonEmptyOffsetsMut<'a, PrimaryTextSegmentId, OffsetsFromHeader>),
-    NonText(AnyNonPrimaryTextHeaderOffsetsMut<'a>),
-}
-
-/// Any mutable reference to offsets from HEADER (no primary TEXT).
-#[derive(Debug)]
-enum AnyNonPrimaryTextHeaderOffsetsMut<'a> {
-    Data(NonEmptyOffsetsMut<'a, DataSegmentId, OffsetsFromHeader>),
-    Analysis(NonEmptyOffsetsMut<'a, AnalysisSegmentId, OffsetsFromHeader>),
-    Other(
-        NonEmptyOffsetsMut<'a, OtherSegmentId, OffsetsFromHeader>,
-        usize,
-    ),
-}
-
 impl IsOffsetPair for AnyHeaderOffsetsMut<'_> {
     type NBytes = NonZeroNBytes;
 
@@ -1471,16 +1446,6 @@ impl AnyNonPrimaryTextHeaderOffsetsMut<'_> {
     }
 }
 
-/// Error when validating offsets in HEADER
-#[derive(From, Display, Debug, Error, PartialEq, Clone)]
-#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
-#[cfg_attr(feature = "python", bound(N0: fmt::Display))]
-#[cfg_attr(feature = "python", bound(N1: fmt::Display))]
-pub enum OffsetsValidationError<N0, N1> {
-    Overlap(OffsetPairsOverlapError<N0, N1>),
-    InHeader(InHeaderError<N0>),
-}
-
 impl<N0, N1> OffsetsValidationError<N0, N1> {
     pub(crate) fn into2<N1f>(self) -> OffsetsValidationError<N0, N1f>
     where
@@ -1493,34 +1458,6 @@ impl<N0, N1> OffsetsValidationError<N0, N1> {
     }
 }
 
-pub type HeaderOffsetsValidationError =
-    OffsetsValidationError<HeaderOffsetsName, HeaderOffsetsName>;
-
-pub type TextToTextOffsetsValidationError =
-    OffsetsValidationError<TextOffsetsName, TextOffsetsName>;
-
-pub type SuppToHeaderOffsetsValidationError =
-    OffsetsValidationError<SuppTextOffsetsName, HeaderOffsetsName>;
-
-pub type TextToSuppOffsetsValidationError =
-    OffsetsValidationError<TextOffsetsName, SuppTextOffsetsName>;
-
-pub type TextToHeaderOrSuppOffsetsValidationError =
-    OffsetsValidationError<TextOffsetsName, HeaderOrSuppOffsetsName>;
-
-pub type TextToHeaderOffsetsValidationError =
-    OffsetsValidationError<TextOffsetsName, HeaderOffsetsName>;
-
-pub type OffsetsValidationErrors = ErrorGroup<
-    OffsetsValidationError<HeaderOffsetsName, HeaderOffsetsName>,
-    OffsetsValidationSummary,
->;
-
-def_summary!(
-    pub OffsetsValidationSummary,
-    "Error when making new HEADER offsets"
-);
-
 fn peekable_map_while<I, B, F>(iter: &mut iter::Peekable<I>, mut f: F) -> impl Iterator<Item = B>
 where
     I: Iterator,
@@ -1532,6 +1469,3 @@ where
         Some(mapped)
     })
 }
-
-/// The length of the HEADER without OTHER segments.
-pub(crate) const HEADER_LEN: u8 = 58;

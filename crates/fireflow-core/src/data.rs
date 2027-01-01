@@ -107,7 +107,7 @@
 // * width: The value of $PnB
 
 use crate::convert::InstantExt as _;
-use crate::header::final_offsets::CorrectedDatasetOffsets;
+use crate::header::CorrectedDatasetOffsets;
 use crate::io::{AnyReader, AnyReader_};
 use crate::logging::{
     Error2, Error3, ErrorGroup, ErrorsResult, IOAnonErrorGroup, IOErrorGroup, IOResult,

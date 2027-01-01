@@ -7,12 +7,9 @@ use self::abs_pair::AbsoluteNEOffsetPair;
 pub(crate) use self::abs_pair::TruncateResult;
 pub use self::mut_pair::NonEmptyOffsetsMut;
 
-use crate::core::{DarkBytes, MismatchedTEXTOffsetOrigin, TEXTOffsetsOrigin};
+use crate::core::{DarkBytes, TEXTOffsetsOrigin};
 use crate::fixed_vec::OneOrTwo;
-use crate::header::{
-    CorrectedTEXTOffsets, HEADER_LEN, OtherOffsetsAndWidth,
-    TextToHeaderOrSuppOffsetsValidationError,
-};
+use crate::header::{CorrectedTEXTOffsets, HEADER_LEN, OtherOffsetsAndWidth};
 use crate::io::AnyReader;
 use crate::logging::{
     CommutativeResultIter as _, ErrorsResult, IOErrorGroup, LogResult, ResultExt as _,
@@ -343,20 +340,13 @@ pub struct NonEmptyOffsets<I, S> {
     _src: PhantomData<S>,
 }
 
-// pub(crate) type NonEmptyTEXTOffsets<I> = NonEmptyOffsets<I, OffsetsFromTEXT>;
-
 // TODO make me private
 pub type PrimaryNonEmptyTextOffsets = NonEmptyOffsets<PrimaryTextSegmentId, OffsetsFromHeader>;
 
 pub(crate) type AnyNonEmptyDataOffsets = NonEmptyOffsets<DataSegmentId, OffsetsFromAnywhere>;
 
-// pub(crate) type NonEmptyTEXTOffsetsMut<'a, I> = NonEmptyOffsetsMut<'a, I, OffsetsFromTEXT>;
-
 pub(crate) type AnyNonEmptyDataOffsetsMut<'a> =
     NonEmptyOffsetsMut<'a, DataSegmentId, OffsetsFromAnywhere>;
-
-// pub(crate) type NonEmptySupplementalTEXTOffsetsMut<'a> =
-//     NonEmptyOffsetsMut<'a, SupplementalTextSegmentId, OffsetsFromTEXT>;
 
 /// Inner wrapper for [`Offsets`]
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -374,13 +364,18 @@ pub(crate) enum HeaderOrTextOffsets<I> {
     /// Offsets are from HEADER.
     ///
     /// Include offsets and reason for choosing it.
-    Header(HeaderOffsets<I>, ChoseHeaderReason),
+    Header(ChoseHeaderReason),
 
     /// Offsets are from TEXT
-    Text {
-        seg: TEXTOffsets<I>,
-        origin: MismatchedTEXTOffsetOrigin,
-    },
+    Text(TEXTOffsetCandidate<I>),
+}
+
+#[derive(New, Clone)]
+pub(crate) struct TEXTOffsetCandidate<I> {
+    pub(crate) corrected: TEXTOffsets<I>,
+    pub(crate) original: OriginalOffsetsPair,
+    pub(crate) header_is_empty: bool,
+    pub(crate) optional: bool,
 }
 
 /// Encodes the reason why offsets were taken from HEADER and not TEXT.
@@ -683,8 +678,6 @@ pub struct OffsetsMismatchError<I> {
 pub enum ReqOffsetsWithDefaultErrorInner<I, B, E> {
     Req(ReqOffsetsError<B, E>),
     Mismatch(OffsetsMismatchError<I>),
-    Validation(TextToHeaderOrSuppOffsetsValidationError),
-    Nextdata(DatasetOverflowError<TextOffsetsName>),
 }
 
 /// Warning when parsing required offsets from TEXT when HEADER is allowed to override
@@ -707,8 +700,6 @@ pub enum ReqOffsetsWithDefaultWarning_<I, B, E> {
 pub enum OptOffsetsWithDefaultWarningInner<I, B, E> {
     Opt(OptOffsetsError<B, E>),
     Mismatch(OffsetsMismatchError<I>),
-    Validation(TextToHeaderOrSuppOffsetsValidationError),
-    Nextdata(DatasetOverflowError<TextOffsetsName>),
 }
 
 /// Error when width of OTHER offsets could not be guessed.
@@ -1091,13 +1082,11 @@ where
         Self::E: Copy,
     {
         let dconf: &ReadDataKeywordsConfig = conf.as_ref();
-        let oconf: &ReadOffsetConfig = conf.as_ref();
         let dataset_offsets = *corr_offsets.dataset_offsets();
-        let header_seg = *corr_offsets.as_ref();
-        let header_pair = |reason| HeaderOrTextOffsets::Header(header_seg, reason);
+        let header_is_empty = corr_offsets.as_ref().is_empty();
+        let header_pair = |reason| HeaderOrTextOffsets::Header(reason);
         let mismatch_flag = dconf.allow_header_text_offset_mismatch;
         let missing_flag = dconf.allow_missing_required_offsets;
-        let overlap_limit = oconf.overlap_correction_limit;
 
         let text_missing = |es: OneOrTwo<ReqOffsetsWithDefaultError<Self>>| {
             let hpair = header_pair(ChoseHeaderReason::Unparsed);
@@ -1112,7 +1101,7 @@ where
             res
         };
 
-        let mut pair_to_text = |txt_orig: OriginalOffsetsPair, mismatch_warn, header_is_empty| {
+        let pair_to_text = |txt_orig: OriginalOffsetsPair, mismatch_warn| {
             // mismatch_warn and header_is_empty need to be independent because we
             // may or may not throw a warning if a mismatch actually happened
             let offsets_conf =
@@ -1120,36 +1109,10 @@ where
             let offsets_res = Offsets::try_new(txt_orig.begin, txt_orig.end, &offsets_conf)
                 .map_err(ReqOffsetsError::Segment);
             match offsets_res {
-                Ok(mut offsets) => {
-                    let overflow_res = if let Some(ne) = offsets.as_nonempty_mut() {
-                        // TODO panic P2
-                        ne.truncate_dataset_len((), &dataset_offsets, conf)
-                            .map_err(ReqOffsetsWithDefaultErrorInner::from)
-                            .into_deferred_switchable3(missing_flag)
-                            .switchable_into_commutative()
-                    } else {
-                        LogResult::new_ok(None)
-                    };
-                    let val_res = corr_offsets
-                        .validate_text_offsets(&mut offsets, overlap_limit)
-                        .map_errors(ReqOffsetsWithDefaultErrorInner::from)
-                        .nowarn_into_switchable3(missing_flag)
-                        .switchable_into_commutative();
-                    let mut res = overflow_res
-                        .zip_commutative(val_res)
-                        .map_commutative_warnings(ReqOffsetsWithDefaultWarning::from)
-                        .map_ok_value(|(overflow, overlaps)| {
-                            let origin = MismatchedTEXTOffsetOrigin::new(
-                                header_is_empty,
-                                txt_orig,
-                                overlaps,
-                                overflow,
-                            );
-                            HeaderOrTextOffsets::Text {
-                                seg: offsets,
-                                origin,
-                            }
-                        });
+                Ok(offsets) => {
+                    let candidate =
+                        TEXTOffsetCandidate::new(offsets, txt_orig, header_is_empty, false);
+                    let mut res = LogResult::new_ok(HeaderOrTextOffsets::Text(candidate));
                     res.extend_commutative_warnings(mismatch_warn);
                     res
                 }
@@ -1157,11 +1120,11 @@ where
             }
         };
 
-        let mut mismatch_choose = |uncorr_txt| {
-            if header_seg.is_empty() {
+        let mismatch_choose = |uncorr_txt| {
+            if header_is_empty {
                 // HEADER is empty, ignore the mismatch and get TEXT offsets
                 // without mismatch warning
-                pair_to_text(uncorr_txt, None, true)
+                pair_to_text(uncorr_txt, None)
             } else if let Some((choose_header, do_warn)) = mismatch_flag.is_warning() {
                 // Not an error, choose offset and optionally throw warning
                 let e = OffsetsMismatchError::new(uncorr_hdr, uncorr_txt, Some(choose_header));
@@ -1177,7 +1140,7 @@ where
                 } else {
                     // We choose TEXT, convert offsets to segment, validate, and
                     // possibly attach warning for mismatch
-                    pair_to_text(uncorr_txt, w, false)
+                    pair_to_text(uncorr_txt, w)
                 }
             } else {
                 // Error for mismatch, don't bother processing offsets
@@ -1193,7 +1156,7 @@ where
                 if ignore.is_set() {
                     // If ignore is set, return immediately with uncorrected offsets
                     LogResult::new_ok(header_pair(ChoseHeaderReason::Ignored(Some(uncorr_txt))))
-                } else if uncorr_txt == uncorr_hdr && !header_seg.is_empty() {
+                } else if uncorr_txt == uncorr_hdr && !header_is_empty {
                     // Uncorrected offsets are identical and non-empty, not a mismatch.
                     LogResult::new_ok(header_pair(ChoseHeaderReason::Match))
                 } else {
@@ -1389,15 +1352,13 @@ where
         Self::E: Copy,
     {
         let dconf: &ReadDataKeywordsConfig = conf.as_ref();
-        let oconf: &ReadOffsetConfig = conf.as_ref();
         let dataset_offsets = *corr_offsets.dataset_offsets();
-        let header_seg = *corr_offsets.as_ref();
-        let header_pair = |reason| HeaderOrTextOffsets::Header(header_seg, reason);
+        let header_is_empty = corr_offsets.as_ref().is_empty();
+        let header_pair = |reason| HeaderOrTextOffsets::Header(reason);
         let drop_flag = dconf.process_optional_failure;
         let mismatch_flag = dconf.allow_header_text_offset_mismatch;
-        let overlap_limit = oconf.overlap_correction_limit;
 
-        let mut pair_to_text = |txt_orig: OriginalOffsetsPair, mismatch_warn, header_is_empty| {
+        let pair_to_text = |txt_orig: OriginalOffsetsPair, mismatch_warn| {
             // mismatch_warn and header_is_empty need to be independent because we
             // may or may not throw a warning if a mismatch actually happened
             let offsets_conf =
@@ -1405,35 +1366,10 @@ where
             let offsets_res = Offsets::try_new(txt_orig.begin, txt_orig.end, &offsets_conf)
                 .map_err(OptOffsetsError::Segment);
             match offsets_res {
-                Ok(mut offsets) => {
-                    // TODO panic P2
-                    let overflow_res = if let Some(ne) = offsets.as_nonempty_mut() {
-                        ne.truncate_dataset_len((), &dataset_offsets, conf)
-                            .map_err(OptOffsetsWithDefaultWarning::from)
-                            .into_deferred_switchable3(drop_flag)
-                            .switchable_into_commutative()
-                    } else {
-                        LogResult::new_ok(None)
-                    };
-                    let overlap_res = corr_offsets
-                        .validate_text_offsets(&mut offsets, overlap_limit)
-                        .nowarn_into_switchable3(drop_flag)
-                        .map_switchable_errors(OptOffsetsWithDefaultWarning::from)
-                        .switchable_into_commutative();
-                    let mut res = overflow_res.zip_commutative(overlap_res).map_ok_value(
-                        |(overflow, overlaps)| {
-                            let origin = MismatchedTEXTOffsetOrigin::new(
-                                header_is_empty,
-                                txt_orig,
-                                overlaps,
-                                overflow,
-                            );
-                            HeaderOrTextOffsets::Text {
-                                seg: offsets,
-                                origin,
-                            }
-                        },
-                    );
+                Ok(offsets) => {
+                    let candidate =
+                        TEXTOffsetCandidate::new(offsets, txt_orig, header_is_empty, true);
+                    let mut res = LogResult::new_ok(HeaderOrTextOffsets::Text(candidate));
                     res.extend_commutative_warnings(mismatch_warn);
                     res
                 }
@@ -1444,11 +1380,11 @@ where
             }
         };
 
-        let mut choose = |uncorr_txt| {
-            if header_seg.is_empty() {
+        let choose = |uncorr_txt| {
+            if header_is_empty {
                 // HEADER is empty, ignore the mismatch and get TEXT offsets
                 // without mismatch warning
-                pair_to_text(uncorr_txt, None, true)
+                pair_to_text(uncorr_txt, None)
             } else if let Some((choose_header, do_warn)) = mismatch_flag.is_warning() {
                 // Not an error, figure out which segment we want
                 let me = OffsetsMismatchError::new(hdr_uncorr, uncorr_txt, Some(choose_header));
@@ -1463,7 +1399,7 @@ where
                 } else {
                     // We choose TEXT, create new TEXT segment from pairs,
                     // validate it, and possibly attach a warning
-                    pair_to_text(uncorr_txt, w, false)
+                    pair_to_text(uncorr_txt, w)
                 }
             } else {
                 // Error, don't bother with any segment processing
@@ -1490,7 +1426,7 @@ where
                 if ignore.is_set() {
                     // Ignore is set, return uncorrected offsets immediately
                     LogResult::new_ok(header_pair(ChoseHeaderReason::Ignored(Some(uncorr_txt))))
-                } else if uncorr_txt == hdr_uncorr && !header_seg.is_empty() {
+                } else if uncorr_txt == hdr_uncorr && !header_is_empty {
                     // Uncorrected HEADER and TEXT are identical and non-empty, just use HEADER
                     LogResult::new_ok(header_pair(ChoseHeaderReason::Match))
                 } else {
@@ -2361,34 +2297,23 @@ impl OffsetCharType {
 
 // Implement methods for misc types
 
-impl SupplementalTextOffsets {
-    pub(crate) fn to_other(self) -> OtherOffsets20 {
-        Offsets::new(self.inner)
+impl ChoseHeaderReason {
+    pub(crate) fn into_origin(self) -> TEXTOffsetsOrigin {
+        match self {
+            Self::Empty => TEXTOffsetsOrigin::EmptyTEXT,
+            Self::Ignored(uncorr) => TEXTOffsetsOrigin::Ignored(uncorr),
+            Self::Unparsed => TEXTOffsetsOrigin::Unparsed,
+            Self::Malformed(uncorr) => TEXTOffsetsOrigin::Malformed(uncorr),
+            Self::HalfParsed(half_offset) => TEXTOffsetsOrigin::HalfParsed(half_offset),
+            Self::Match => TEXTOffsetsOrigin::Match,
+            Self::Mismatch(uncorr) => TEXTOffsetsOrigin::MismatchHeader(uncorr),
+        }
     }
 }
 
-impl<I> HeaderOrTextOffsets<I> {
-    pub(crate) fn into_any(self) -> (AnyOffsets<I>, TEXTOffsetsOrigin) {
-        match self {
-            Self::Header(seg, reason) => {
-                let anyseg = seg.into_any();
-                let origin = match reason {
-                    ChoseHeaderReason::Empty => TEXTOffsetsOrigin::EmptyTEXT,
-                    ChoseHeaderReason::Ignored(uncorr) => TEXTOffsetsOrigin::Ignored(uncorr),
-                    ChoseHeaderReason::Unparsed => TEXTOffsetsOrigin::Unparsed,
-                    ChoseHeaderReason::Malformed(uncorr) => TEXTOffsetsOrigin::Malformed(uncorr),
-                    ChoseHeaderReason::HalfParsed(half_offset) => {
-                        TEXTOffsetsOrigin::HalfParsed(half_offset)
-                    }
-                    ChoseHeaderReason::Match => TEXTOffsetsOrigin::Match,
-                    ChoseHeaderReason::Mismatch(uncorr) => {
-                        TEXTOffsetsOrigin::MismatchHeader(uncorr)
-                    }
-                };
-                (anyseg, origin)
-            }
-            Self::Text { seg, origin } => (seg.into_any(), TEXTOffsetsOrigin::MismatchTEXT(origin)),
-        }
+impl SupplementalTextOffsets {
+    pub(crate) fn to_other(self) -> OtherOffsets20 {
+        Offsets::new(self.inner)
     }
 }
 

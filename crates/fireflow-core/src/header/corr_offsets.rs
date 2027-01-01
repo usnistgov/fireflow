@@ -11,19 +11,23 @@
 use super::{HEADER_LEN, OtherOffsetsAndWidth, PrimaryHeaderOffsets};
 
 use crate::core::{
-    DarkBytes, DatasetOffsets, FlankingSegmentName, IntraSegmentDarkBytes, OthersReader,
+    DarkBytes, DatasetOffsets, FlankingSegmentName, IntraSegmentDarkBytes,
+    MismatchedTEXTOffsetOrigin, OthersReader, TEXTOffsetsOrigin,
 };
-use crate::logging::{DeferredError, DeferredErrors, ErrorsResult, LogResult, ResultExt as _};
+use crate::logging::{
+    DeferredError, DeferredErrors, ErrorsResult, LogResult, ResultExt as _, WarningsAndErrorsResult,
+};
 use crate::segment::read::{
-    AnyAnalysisOffsets, AnyDataOffsets, AnyNonEmptyDataOffsetsMut, AnyRegion, AreNamedOffsets,
-    DatasetOverflowError, FinalOffsets, FinalOffsetsPair, FinalOtherOffsets, HasOneName, HasRegion,
-    HasSource, HeaderAnalysisOffsets, HeaderDataOffsets, HeaderOffsetPairOverlapOverlapError,
-    HeaderOffsetsName, HeaderOffsetsOverflow, HeaderOrSuppOffsetsName, HeaderOrTextOffsets,
-    HeaderToHeaderOffsetsOverlap, InHeaderError, IsAbsoluteOffsetPair as _, IsDataOrAnalysis,
-    IsOffsetPair, NonEmptyOffsetsMut, OffsetPairsOverlapError, Offsets, OffsetsOverflow,
-    OffsetsOverlap, OtherOffsets20, OverflowResult, OverlapResult, PrimaryNonEmptyTextOffsets,
-    PrimaryTextOffsets, SuppTextOffsetsName, SuppToHeaderOffsetsOverlap, SupplementalTextOffsets,
-    TEXTOffsets, TextOffsetsName, TextToHeaderOffsetsOverlap, TextToHeaderOrSuppOffsetsOverlap,
+    AnyAnalysisOffsets, AnyDataOffsets, AnyNonEmptyDataOffsetsMut, AnyOffsets, AnyRegion,
+    AreNamedOffsets, DatasetOverflowError, FinalOffsets, FinalOffsetsPair, FinalOtherOffsets,
+    HasOneName, HasRegion, HasSource, HeaderAnalysisOffsets, HeaderDataOffsets,
+    HeaderOffsetPairOverlapOverlapError, HeaderOffsets, HeaderOffsetsName, HeaderOffsetsOverflow,
+    HeaderOrSuppOffsetsName, HeaderOrTextOffsets, HeaderToHeaderOffsetsOverlap, InHeaderError,
+    IsAbsoluteOffsetPair as _, IsDataOrAnalysis, IsOffsetPair, NonEmptyOffsetsMut,
+    OffsetPairsOverlapError, Offsets, OffsetsOverflow, OffsetsOverlap, OtherOffsets20,
+    OverflowResult, OverlapResult, PrimaryNonEmptyTextOffsets, PrimaryTextOffsets,
+    SuppTextOffsetsName, SuppToHeaderOffsetsOverlap, SupplementalTextOffsets, TEXTOffsets,
+    TextOffsetsName, TextToHeaderOffsetsOverlap, TextToHeaderOrSuppOffsetsOverlap,
 };
 use crate::text::keywords::Nextdata;
 use crate::types::byte_offsets::SegmentOffsetPair;
@@ -32,7 +36,10 @@ use crate::types::dataset_offsets::{
 };
 use crate::types::read_state::{DatasetOffset, DatasetReader};
 
-use fireflow_types::config::{DatasetOverflowLimit, OverlapCorrectionLimit, ReadOffsetConfig};
+use fireflow_types::config::{
+    DatasetOverflowLimit, OverlapCorrectionLimit, ReadDataKeywordsConfig, ReadOffsetConfig,
+    TriErrorFlag as _,
+};
 use fireflow_types::offset::{
     AbsoluteOffset, FileNBytes, NBytes, NonZeroNBytes, RelativeOffset, SubNBytes as _,
 };
@@ -281,6 +288,20 @@ pub struct FinalOffsetsError {
 pub enum OffsetsValidationError<N0, N1> {
     Overlap(OffsetPairsOverlapError<N0, N1>),
     InHeader(InHeaderError<N0>),
+}
+
+#[derive(From, Display, Debug, Error, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
+pub enum AddDataAndAnalysisError {
+    DataAndAnalysisOverlap(OffsetPairsOverlapError<TextOffsetsName, TextOffsetsName>),
+    ToAny(TEXTOffsetsToAnyError),
+}
+
+#[derive(From, Display, Debug, Error, PartialEq, Clone)]
+#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
+pub enum TEXTOffsetsToAnyError {
+    Overflow(DatasetOverflowError<TextOffsetsName>),
+    Validation(TextToHeaderOrSuppOffsetsValidationError),
 }
 
 pub type HeaderOffsetsValidationError =
@@ -791,58 +812,140 @@ impl CorrectedTEXTOffsets {
         )
     }
 
-    pub(crate) fn add_data_analysis(
-        self,
+    pub(crate) fn add_data_analysis<C>(
+        mut self,
         mut data: HeaderOrTextOffsets<DataSegmentId>,
         mut analysis: HeaderOrTextOffsets<AnalysisSegmentId>,
-        limit: OverlapCorrectionLimit,
-    ) -> Result<
+        conf: &C,
+    ) -> WarningsAndErrorsResult<
         (CorrectedDatasetOffsets, DatasetOffsets),
-        OffsetPairsOverlapError<TextOffsetsName, TextOffsetsName>,
-    > {
-        // Check for overlaps if we have two non-empty segments that are both
-        // from TEXT. We can assume that if they are both from HEADER that
-        // this has already been checked.
-        let da_overlap = if let (
-            HeaderOrTextOffsets::Text { seg: dt, .. },
-            HeaderOrTextOffsets::Text { seg: at, .. },
-        ) = (&mut data, &mut analysis)
-            && let (Some(d_ne), Some(a_ne)) = (dt.as_nonempty_mut(), at.as_nonempty_mut())
-        {
-            let res = if d_ne.begin() < a_ne.begin() {
-                d_ne.tail_overlap_pair_and_truncate(&a_ne, limit.0, ())
-            } else {
-                a_ne.tail_overlap_pair_and_truncate(&d_ne, limit.0, ())
-            };
-            if let Some(r) = res {
-                if r.truncated {
-                    // TODO add more detail
-                    Some(r.overlap.overlap)
+        (),
+        TEXTOffsetsToAnyError,
+        AddDataAndAnalysisError,
+    >
+    where
+        C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
+    {
+        let oconf: &ReadOffsetConfig = conf.as_ref();
+
+        let limit = oconf.overlap_correction_limit;
+
+        // Check for overlaps between TEXT ANALYSIS and DATA themselves if they
+        // are both non-empty.
+        let data_analysis_overlap_res =
+            if let (HeaderOrTextOffsets::Text(ct), HeaderOrTextOffsets::Text(ca)) =
+                (&mut data, &mut analysis)
+                && let (Some(d_ne), Some(a_ne)) = (
+                    ct.corrected.as_nonempty_mut(),
+                    ca.corrected.as_nonempty_mut(),
+                )
+            {
+                let res = if d_ne.begin() < a_ne.begin() {
+                    d_ne.tail_overlap_pair_and_truncate(&a_ne, limit.0, ())
                 } else {
-                    return Err(OffsetPairsOverlapError(r.overlap));
+                    a_ne.tail_overlap_pair_and_truncate(&d_ne, limit.0, ())
+                };
+                if let Some(r) = res {
+                    if r.truncated {
+                        // TODO add more detail
+                        Ok(Some(r.overlap.overlap))
+                    } else {
+                        Err(OffsetPairsOverlapError(r.overlap))
+                    }
+                } else {
+                    Ok(None)
                 }
             } else {
-                None
+                Ok(None)
+            };
+
+        // Check for overlaps between TEXT DATA/ANALYSIS and everything else if
+        // applicable.
+        let data_res = self
+            .text_offsets_to_any(data, self.data, conf)
+            .map_errors(AddDataAndAnalysisError::from);
+        let analysis_res = self
+            .text_offsets_to_any(analysis, self.analysis, conf)
+            .map_errors(AddDataAndAnalysisError::from);
+
+        data_analysis_overlap_res
+            .map_err(AddDataAndAnalysisError::from)
+            .into_log()
+            .zip3_commutative(data_res, analysis_res)
+            .map_ok_value(|(da_overlap, (dseg, dorig), (aseg, aorig))| {
+                let ret = CorrectedOffsets_::new(
+                    self.ptext,
+                    self.stext,
+                    dseg,
+                    aseg,
+                    self.other,
+                    self.dataset_offsets,
+                );
+                let dso = DatasetOffsets::new(dorig, aorig, da_overlap);
+                (ret, dso)
+            })
+    }
+
+    fn text_offsets_to_any<C, I>(
+        &mut self,
+        new_offsets: HeaderOrTextOffsets<I>,
+        hdr_offsets: HeaderOffsets<I>,
+        conf: &C,
+    ) -> WarningsAndErrorsResult<
+        (AnyOffsets<I>, TEXTOffsetsOrigin),
+        (),
+        TEXTOffsetsToAnyError,
+        TEXTOffsetsToAnyError,
+    >
+    where
+        C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
+        I: HasRegion + AreNamedOffsets<TextOffsetsName, Params = ()> + IsDataOrAnalysis,
+    {
+        let dconf: &ReadDataKeywordsConfig = conf.as_ref();
+        let oconf: &ReadOffsetConfig = conf.as_ref();
+
+        let drop_flag = dconf.process_optional_failure;
+        let missing_flag = dconf.allow_missing_required_offsets;
+        let limit = oconf.overlap_correction_limit;
+
+        match new_offsets {
+            HeaderOrTextOffsets::Header(reason) => {
+                LogResult::new_ok((hdr_offsets.into_any(), reason.into_origin()))
             }
-        } else {
-            None
-        };
-        let (dseg, dorig) = data.into_any();
-        let (aseg, aorig) = analysis.into_any();
-        // TODO this is messy, right now the proper thing to do is to run two
-        // asserts to ensure that the inputs passed offsets that won't overlap
-        // anything else but each other. There might be a better way to do this
-        // at the type level.
-        let ret = CorrectedOffsets_::new(
-            self.ptext,
-            self.stext,
-            dseg,
-            aseg,
-            self.other,
-            self.dataset_offsets,
-        );
-        let dso = DatasetOffsets::new(dorig, aorig, da_overlap);
-        Ok((ret, dso))
+            HeaderOrTextOffsets::Text(mut c) => {
+                let flag = if c.optional {
+                    drop_flag.as_generic()
+                } else {
+                    missing_flag.as_generic()
+                };
+                // TODO panic P2
+                let overflow_res = if let Some(ne) = c.corrected.as_nonempty_mut() {
+                    ne.truncate_dataset_len((), &self.dataset_offsets, conf)
+                        .map_err(TEXTOffsetsToAnyError::from)
+                        .into_deferred_switchable3(flag)
+                        .switchable_into_commutative()
+                } else {
+                    LogResult::new_ok(None)
+                };
+                let overlap_res = self
+                    .validate_text_offsets(&mut c.corrected, limit)
+                    .nowarn_into_switchable3(flag)
+                    .map_switchable_errors(TEXTOffsetsToAnyError::from)
+                    .switchable_into_commutative();
+                overflow_res
+                    .zip_commutative(overlap_res)
+                    .map_ok_value(|(overflow, overlaps)| {
+                        let mismatch = MismatchedTEXTOffsetOrigin::new(
+                            c.header_is_empty,
+                            c.original,
+                            overlaps,
+                            overflow,
+                        );
+                        let origin = TEXTOffsetsOrigin::MismatchTEXT(mismatch);
+                        (c.corrected.into_any(), origin)
+                    })
+            }
+        }
     }
 
     /// Ensure this offset pair does not overlap with another offset pair.
@@ -890,7 +993,7 @@ impl CorrectedTEXTOffsets {
                 }
             });
             // Check for any errors between this offset pair and HEADER offset
-            // pair, modifying as necessary and as overlap limit permits.
+            // pairs, modifying as necessary and as overlap limit permits.
             self.validate_text_data_or_analysis(offsets, limit)
                 .map_errors(OffsetsValidationError::into2)
                 .extend_errors(stxt_error.map(OffsetsValidationError::from), |v| v)
@@ -921,22 +1024,22 @@ impl CorrectedTEXTOffsets {
     where
         I: HasRegion + AreNamedOffsets<TextOffsetsName, Params = ()> + IsDataOrAnalysis,
     {
-        let contains = self
+        let contains_err = self
             .contains_offsets(text_offsets, ())
             .map(OffsetsValidationError::from);
         let hs = self.as_mut_nonempty_offsets_no_data_analysis::<I>();
         Self::fix_offsets_from_text_overlap_non_ptext(hs, text_offsets, limit)
             .map_errors(OffsetsValidationError::from)
-            .extend_errors(contains, |v| v)
             .and_then_deferred(|mut overlaps| {
                 self.fix_offsets_from_text_overlap_ptext(text_offsets, limit)
                     .map_errors(OffsetsValidationError::from)
                     .repack_errors()
-                    .map_deferred_value(|overlap| {
-                        overlaps.extend(overlap);
+                    .map_deferred_value(|text_overlap| {
+                        overlaps.extend(text_overlap);
                         overlaps
                     })
             })
+            .extend_errors(contains_err, |v| v)
     }
 
     fn as_mut_nonempty_offsets_no_data_analysis<I>(

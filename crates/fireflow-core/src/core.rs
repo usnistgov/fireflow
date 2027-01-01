@@ -22,9 +22,9 @@ use crate::data::{
     VersionedDataFrame as _, VersionedDataSchema, WithPrimitiveDataFrame,
 };
 use crate::header::{
-    CorrectedDatasetOffsets, CorrectedTEXTOffsets, GuessVersionError, HeaderKeywordsToWrite,
-    KeywordVersionScores, NewCorrectedTEXTOffsetsError, OriginalDatasetHeaderOffsets,
-    WriteTEXTHeaderError, autodetect_version,
+    AddDataAndAnalysisError, CorrectedDatasetOffsets, CorrectedTEXTOffsets, GuessVersionError,
+    HeaderKeywordsToWrite, KeywordVersionScores, NewCorrectedTEXTOffsetsError,
+    OriginalDatasetHeaderOffsets, TEXTOffsetsToAnyError, WriteTEXTHeaderError, autodetect_version,
 };
 use crate::io::AnyReader;
 use crate::logging::{
@@ -55,10 +55,9 @@ use crate::meas::{
 };
 use crate::segment::read::{
     FinalOffsets, FinalOffsetsPair, FinalOtherOffsets, HalfParsedOffset,
-    KeyedOptSegmentWithDefault as _, KeyedReqSegmentWithDefault as _, OffsetPairsOverlapError,
-    OffsetsMismatchError, OptOffsetsWithDefaultWarning, OriginalOffsetsPair, OtherOffsets20,
-    ReqOffsetsWithDefaultError, ReqOffsetsWithDefaultWarning, TextOffsetsName, TextOffsetsOverflow,
-    TextToHeaderOrSuppOffsetsOverlap,
+    KeyedOptSegmentWithDefault as _, KeyedReqSegmentWithDefault as _, OffsetsMismatchError,
+    OptOffsetsWithDefaultWarning, OriginalOffsetsPair, OtherOffsets20, ReqOffsetsWithDefaultError,
+    ReqOffsetsWithDefaultWarning, TextOffsetsOverflow, TextToHeaderOrSuppOffsetsOverlap,
 };
 use crate::std_index::index::{
     DroppedStdKeywords, ExtraStdKeywordError, ExtraStdKeywords, StdLookupTx,
@@ -1558,8 +1557,8 @@ pub enum LookupTEXTOffsetsError {
     MismatchAnalysis(OffsetsMismatchError<AnalysisSegmentId>),
     /// optional TEXT ANALYSIS offsets do not match HEADER (3.2)
     MismatchAnalysisOpt(OptOffsetsWithDefaultWarning<AnalysisSegmentId>),
-    /// DATA and ANALYSIS offsets are both non-empty and overlap each other
-    DataAnalysisOverlap(OffsetPairsOverlapError<TextOffsetsName, TextOffsetsName>),
+    /// DATA and ANALYSIS offsets are both non-empty and failed validation.
+    Validation(AddDataAndAnalysisError),
 }
 
 /// Warning when looking up offsets for parsing DATA
@@ -1576,6 +1575,8 @@ pub enum LookupTEXTOffsetsWarning {
     ReqAnalysis(ReqOffsetsWithDefaultWarning<AnalysisSegmentId>),
     /// TEXT ANALYSIS offsets do not match HEADER and are dropped (3.0+)
     MismatchAnalysis(OptOffsetsWithDefaultWarning<AnalysisSegmentId>),
+    /// DATA and ANALYSIS were dropped because they failed validation.
+    Validation(TEXTOffsetsToAnyError),
 }
 
 /// Error when building new [`CoreTEXT`]
@@ -2601,13 +2602,11 @@ macro_rules! lookup_offsets_3_0 {
         tot_res
             .zip3_commutative(data_res, anal_res)
             .and_then_commutative(|(tot, d, a)| {
-                let oconf: &ReadOffsetConfig = $conf.as_ref();
-                let limit = oconf.overlap_correction_limit;
                 $offsets
-                    .add_data_analysis(d, a, limit)
-                    .map(|(offsets, dos)| TEXTOffsets::new(dos, Identity(tot), offsets))
-                    .map_err(LookupTEXTOffsetsError::from)
-                    .into_log()
+                    .add_data_analysis(d, a, $conf)
+                    .map_ok_value(|(offsets, dos)| TEXTOffsets::new(dos, Identity(tot), offsets))
+                    .map_commutative_warnings(LookupTEXTOffsetsWarning::from)
+                    .map_errors(LookupTEXTOffsetsError::from)
             })
     }};
 }
@@ -2688,13 +2687,11 @@ macro_rules! lookup_offsets_3_2 {
         tot_res
             .zip3_commutative(data_res, anal_res)
             .and_then_commutative(|(tot, d, a)| {
-                let oconf: &ReadOffsetConfig = $conf.as_ref();
-                let limit = oconf.overlap_correction_limit;
                 $offsets
-                    .add_data_analysis(d, a, limit)
-                    .map(|(offsets, dos)| TEXTOffsets::new(dos, Identity(tot), offsets))
-                    .map_err(LookupTEXTOffsetsError::from)
-                    .into_log()
+                    .add_data_analysis(d, a, $conf)
+                    .map_ok_value(|(offsets, dos)| TEXTOffsets::new(dos, Identity(tot), offsets))
+                    .map_commutative_warnings(LookupTEXTOffsetsWarning::from)
+                    .map_errors(LookupTEXTOffsetsError::from)
             })
     }};
 }

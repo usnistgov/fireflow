@@ -3,10 +3,10 @@
 mod corr_offsets;
 
 pub use self::corr_offsets::{
-    CheckNextdataError, CorrectedDatasetOffsets, CorrectedHeaderOffsets,
-    CorrectedNextdataHeaderOffsets, CorrectedTEXTOffsets, HeaderOffsetsValidationError,
-    NewCorrectedTEXTOffsetsError, NonEmptyTEXTError, TextToHeaderOrSuppOffsetsValidationError,
-    TruncateSuppTEXTOffsetsError,
+    AddDataAndAnalysisError, CheckNextdataError, CorrectedDatasetOffsets, CorrectedHeaderOffsets,
+    CorrectedNextdataHeaderOffsets, CorrectedNonEmptyHeaderOffsets, CorrectedTEXTOffsets,
+    HeaderOffsetsValidationError, NewCorrectedTEXTOffsetsError, NonEmptyTEXTError,
+    TEXTOffsetsToAnyError, TextToHeaderOrSuppOffsetsValidationError, TruncateSuppTEXTOffsetsError,
 };
 
 use crate::api::StdKeywords;

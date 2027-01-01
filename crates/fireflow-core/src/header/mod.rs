@@ -13,12 +13,14 @@ use crate::api::StdKeywords;
 use crate::convert::InstantExt as _;
 use crate::core::{DarkBytes, Other, WriteHeaderAndTextConfig};
 use crate::logging::{
-    IOErrorGroup, IOGroupResult, LogResult, ResultExt as _, WarningsAndIOGroupResult, io_to_log,
+    CommutativeResultIter as _, ErrorsResult, IOErrorGroup, IOGroupResult, LogResult,
+    ResultExt as _, WarningsAndIOGroupResult, io_to_log,
 };
 use crate::segment::read::{
-    FinalOffsetsPair, GuessOtherWidthError, HeaderAnalysisOffsets, HeaderDataOffsets,
-    HeaderOffsets, HeaderOffsetsError, HeaderToHeaderOffsetsOverlap, IndexedFinalOtherOffsets,
-    IsOffsetPair as _, OriginalOffsetsPair, OtherOffsetOutput, OtherOffsets20, PrimaryTextOffsets,
+    AnyRegion, FinalOffsetsPair, FinalOtherOffsets, GuessOtherWidthError, HeaderAnalysisOffsets,
+    HeaderDataOffsets, HeaderOffsets, HeaderOffsetsError, HeaderToHeaderOffsetsOverlap,
+    IsOffsetPair as _, Offsets, OriginalOffsetsPair, OtherOffsetOutput, OtherOffsets20,
+    PrimaryTextOffsets,
 };
 use crate::segment::write::{
     HeaderAnalysisOffsetsToWrite, HeaderDataOffsetsToWrite, OffsetsToWrite, OtherOffsetsToWrite,
@@ -37,6 +39,7 @@ use crate::types::ascii_uint::{HeaderString, Uint8DigitOverflowError, UintZeroPa
 use crate::types::read_state::{CRC_LEN, DatasetOffset, HeaderReader, WriteFCSDigest};
 use crate::types::vecmap::{NEVecMap, VecMap};
 
+use corr_offsets::FinalOffsetsError;
 use fireflow_types::config::{
     AppendableFlag, ConfigFlag as _, EnumStrIter as _, ReadHeaderInnerConfig, ReadOffsetConfig,
     SelectVersionStrategy, VersionOverride,
@@ -322,6 +325,37 @@ impl OtherOffsetsAndWidth {
         }
     }
 
+    fn from_final(
+        f: FinalOtherOffsets,
+        dataset_begin: DatasetOffset,
+    ) -> ErrorsResult<Option<Self>, (), FinalOffsetsError> {
+        if let Some((offsets, width)) = f {
+            offsets
+                .into_ne_vec()
+                .into_iter()
+                .map(|(i, o)| {
+                    let p = o.as_offset_pair();
+                    Offsets::from_pair(dataset_begin, p)
+                        .ok_or(FinalOffsetsError::new(p, AnyRegion::Other))
+                        .map(|x| (i, x))
+                        .into_nowarn()
+                })
+                .sequence_commutative()
+                .map_ok_value(|pairs| {
+                    let ne = NEVec::try_from_vec(pairs)
+                        .expect("this will be non-empty if there are no errors");
+                    let new_offsets = NEVecMap::try_from_ne_iter(ne)
+                        .expect("input was a valid map so all indices should be unique");
+                    Some(Self {
+                        offsets: new_offsets,
+                        width,
+                    })
+                })
+        } else {
+            LogResult::new_ok(None)
+        }
+    }
+
     fn push_unchecked(&mut self, offsets: OtherOffsets20) -> usize {
         self.offsets.push_next(offsets)
     }
@@ -346,17 +380,15 @@ impl OtherOffsetsAndWidth {
         NBytes(bs)
     }
 
-    fn as_final(&self) -> (NEVec<IndexedFinalOtherOffsets>, OtherWidth) {
-        let xs = self
+    fn as_final(&self) -> (NEVecMap<usize, FinalOffsetsPair>, OtherWidth) {
+        let it = self
             .offsets
             .inner()
             .into_nonempty_iter()
-            .map(|(i, o)| {
-                let f = FinalOffsetsPair::from_offsets(o);
-                IndexedFinalOtherOffsets::new(*i, f)
-            })
-            .collect();
-        (xs, self.width)
+            .map(|(i, o)| (*i, FinalOffsetsPair::from_offsets(o)));
+        let f =
+            NEVecMap::try_from_ne_iter(it).expect("this won't fail because input was a valid map");
+        (f, self.width)
     }
 }
 

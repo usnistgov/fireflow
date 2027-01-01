@@ -127,7 +127,7 @@ pub struct FinalOffsets {
     pub other: FinalOtherOffsets,
 }
 
-pub type FinalOtherOffsets = Option<(NEVec<IndexedFinalOtherOffsets>, OtherWidth)>;
+pub type FinalOtherOffsets = Option<(NEVecMap<usize, FinalOffsetsPair>, OtherWidth)>;
 
 /// A segment offset that exceeds the end of the dataset.
 ///
@@ -299,14 +299,6 @@ pub enum AnyRegion {
 /// Denotes [`Offsets`] came from either TEXT or HEADER
 #[derive(Clone, Copy, PartialEq)]
 pub struct OffsetsFromAnywhere;
-
-/// A [`Offsets`] pertains to OTHER with its index in the HEADER.
-#[derive(Debug, Clone, Copy, PartialEq, New)]
-#[cfg_attr(feature = "serde", derive(Serialize))]
-pub struct IndexedFinalOtherOffsets {
-    pub index: usize,
-    pub offsets: FinalOffsetsPair,
-}
 
 /// Configuration for making a new [`Offsets`]
 #[derive(New)]
@@ -1507,19 +1499,28 @@ impl HasRegion for OtherSegmentId {
 
 /// A type which has a segment name.
 pub(crate) trait HasOneName<N> {
-    fn segname1(&self) -> N;
+    fn segname(&self) -> N;
 
-    fn as_named1(&self) -> NamedOffsets<N>
+    fn as_named(&self) -> NamedOffsets<N>
     where
         Self: IsOffsetPair,
     {
-        NamedOffsets::new(self.segname1(), self.as_offset_pair())
+        NamedOffsets::new(self.segname(), self.as_offset_pair())
     }
 }
 
 impl<N: Clone> HasOneName<N> for NamedOffsets<N> {
-    fn segname1(&self) -> N {
+    fn segname(&self) -> N {
         self.name.clone()
+    }
+}
+
+impl<N: Clone, I, S> HasOneName<N> for Offsets<I, S>
+where
+    I: AreNamedOffsets<N, Params = ()>,
+{
+    fn segname(&self) -> N {
+        I::segname(())
     }
 }
 
@@ -1527,8 +1528,8 @@ impl<N: Clone, I, S> HasOneName<N> for NonEmptyOffsets<I, S>
 where
     I: AreNamedOffsets<N, Params = ()>,
 {
-    fn segname1(&self) -> N {
-        self.segname(())
+    fn segname(&self) -> N {
+        I::segname(())
     }
 }
 
@@ -1542,6 +1543,14 @@ pub(crate) trait AreNamedOffsets<N> {
     type Params;
 
     fn segname(args: Self::Params) -> N;
+
+    fn as_named<P>(offsets: &P, args: Self::Params) -> NamedOffsets<N>
+    where
+        P: IsOffsetPair,
+    {
+        let inner = offsets.as_offset_pair();
+        NamedOffsets::new(Self::segname(args), inner)
+    }
 }
 
 impl AreNamedOffsets<HeaderOffsetsName> for PrimaryTextSegmentId {
@@ -1792,14 +1801,6 @@ impl InnerOffsets {
 // Implement methods for non-empty read-only offset wrapper
 
 impl<I, S> NonEmptyOffsets<I, S> {
-    #[allow(clippy::unused_self, reason = "needed for coherence")]
-    pub(crate) fn segname<N>(&self, args: I::Params) -> N
-    where
-        I: AreNamedOffsets<N>,
-    {
-        I::segname(args)
-    }
-
     /// Read bytes within this segment using [`Read`].
     pub(crate) fn read_contents<'a>(
         &self,
@@ -1825,14 +1826,6 @@ impl<I, S> NonEmptyOffsets<I, S> {
     pub(crate) fn read_contents_mmap<'a>(&self, mmap: &'a Mmap) -> &'a NESlice<u8> {
         let buf = self.inner.read_contents_mmap(mmap);
         NESlice::try_from_slice(buf).expect("offsets are non-empty, therefore vec is non-empty")
-    }
-
-    pub(crate) fn as_named<N>(&self, args: I::Params) -> NamedOffsets<N>
-    where
-        I: AreNamedOffsets<N>,
-    {
-        let inner = self.inner.pair();
-        NamedOffsets::new(I::segname(args), inner.as_maybe_empty())
     }
 }
 
@@ -2422,8 +2415,8 @@ mod serialize {
 #[cfg(feature = "python")]
 mod python {
     use super::{
-        FinalOffsetsPair, HeaderOffsetsName, HeaderOrSuppOffsetsName, IndexedFinalOtherOffsets,
-        NamedOffsets, OriginalOffsetsPair, SuppTextOffsetsName, TextOffsetsName,
+        FinalOffsetsPair, HeaderOffsetsName, HeaderOrSuppOffsetsName, NamedOffsets,
+        OriginalOffsetsPair, SuppTextOffsetsName, TextOffsetsName,
     };
 
     use crate::types::byte_offsets::SegmentOffsetPair;
@@ -2460,26 +2453,6 @@ mod python {
 
         fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
             (self.0.begin(), self.0.end()).into_pyobject(py)
-        }
-    }
-
-    // indexed OTHER segments are like regular segments except they have the
-    // index in front, like (int, (int, int))
-    impl<'py> FromPyObject<'_, 'py> for IndexedFinalOtherOffsets {
-        type Error = PyErr;
-        fn extract(obj: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
-            let (index, seg): (usize, FinalOffsetsPair) = obj.extract()?;
-            Ok(Self::new(index, seg))
-        }
-    }
-
-    impl<'py> IntoPyObject<'py> for IndexedFinalOtherOffsets {
-        type Target = PyTuple;
-        type Output = Bound<'py, <(usize, (i128, i128)) as IntoPyObject<'py>>::Target>;
-        type Error = PyErr;
-
-        fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
-            (self.index, self.offsets).into_pyobject(py)
         }
     }
 

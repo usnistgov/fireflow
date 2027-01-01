@@ -57,7 +57,7 @@ impl<I, S, N> HasOneName<N> for NonEmptyOffsetsMut<'_, I, S>
 where
     I: AreNamedOffsets<N, Params = ()>,
 {
-    fn segname1(&self) -> N {
+    fn segname(&self) -> N {
         self.segname(())
     }
 }
@@ -121,7 +121,7 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
             self.end()
         );
         let truncated_len = self.tail_overlap_offset(other.begin())?;
-        let named1 = other.as_named1();
+        let named1 = other.as_named();
         let n0 = self.segname(args0);
         let (new_pair, truncated) = match self.truncate(truncated_len, limit) {
             TruncateResult::Empty(begin) => (SegmentOffsetPair::new_empty(begin), true),

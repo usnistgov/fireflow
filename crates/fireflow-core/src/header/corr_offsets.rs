@@ -8,8 +8,7 @@
 //! 1. Offsets do not overlap each other or HEADER.
 //! 2. Offsets do not run past the end of the file or dataset (if known).
 
-use super::primary::{InPrimaryHeaderError, PrimaryHeaderOffsets};
-use super::{HEADER_LEN, OtherOffsetsAndWidth};
+use super::{HEADER_LEN, OtherOffsetsAndWidth, PrimaryHeaderOffsets};
 
 use crate::core::{
     DarkBytes, DatasetOffsets, FlankingSegmentName, IntraSegmentDarkBytes, OthersReader,
@@ -212,14 +211,6 @@ pub struct PrimaryTEXTOverflowError {
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 pub struct EmptyTEXTError;
 
-/// Error when making new final header offsets.
-#[derive(From, Display, Debug, Error, PartialEq, Clone)]
-#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
-pub enum NewFinalHeaderOffsetsError {
-    Validation(HeaderOffsetsValidationError),
-    Primary(InPrimaryHeaderError<HeaderOffsetsName>),
-}
-
 #[derive(From, Display, Error, Debug, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum CheckNextdataError {
@@ -384,39 +375,13 @@ impl CorrectedHeaderOffsets {
         }
     }
 
-    // /// Make new collection of HEADER offsets.
-    // ///
-    // /// Will throw errors for overlapping offsets.
-    // fn try_new(
-    //     text: PrimaryTextOffsets,
-    //     data: HeaderDataOffsets,
-    //     analysis: HeaderAnalysisOffsets,
-    //     // TODO ensure all indices are unique.
-    //     os: Option<OtherOffsetsAndWidth>,
-    // ) -> Result<
-    //     (Self, Vec<HeaderToHeaderOffsetsOverlap>),
-    //     ErrorGroup<NewFinalHeaderOffsetsError, OffsetsValidationSummary>,
-    // > {
-    //     PrimaryHeaderOffsets::try_new(text, data, analysis)
-    //         .set_err_value(())
-    //         .map_errors(NewFinalHeaderOffsetsError::from)
-    //         .and_then_nowarn_commutative(|primary| {
-    //             // set limit to zero so that any overlap causes an error
-    //             Self::try_new_with_limit(primary, os, OverlapCorrectionLimit::default())
-    //                 .map_errors(NewFinalHeaderOffsetsError::from)
-    //         })
-    //         .group()
-    //         .resolve_nowarn()
-    // }
-
-    pub(crate) fn try_new_with_limit(
-        primary: PrimaryHeaderOffsets,
+    pub(crate) fn try_new(
+        primary: &PrimaryHeaderOffsets,
         other: Option<OtherOffsetsAndWidth>,
         limit: OverlapCorrectionLimit,
     ) -> ErrorsResult<(Self, Vec<HeaderToHeaderOffsetsOverlap>), (), HeaderOffsetsValidationError>
     {
-        let (ptext, data, analysis) = primary.split();
-        let mut ret = Self::new(ptext, (), data, analysis, other, ());
+        let mut ret = Self::new(primary.text, (), primary.data, primary.analysis, other, ());
         ret.validate(limit).map_ok_value(|overlaps| (ret, overlaps))
     }
 
@@ -439,9 +404,6 @@ impl CorrectedHeaderOffsets {
     }
 
     fn contains_header_offsets(&self) -> impl Iterator<Item = InHeaderError<HeaderOffsetsName>> {
-        // Primary offsets were already checked against the first 58 bytes, but
-        // now it may be longer since we are including OTHER so it needs to be
-        // checked again.
         let t = self.contains_offsets(&self.ptext, ());
         let d = self.contains_offsets(&self.data, ());
         let a = self.contains_offsets(&self.analysis, ());

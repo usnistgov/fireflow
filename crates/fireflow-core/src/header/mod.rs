@@ -1,7 +1,6 @@
 //! Reading and writing the HEADER segment
 
 mod corr_offsets;
-pub mod primary;
 
 pub use self::corr_offsets::{
     CheckNextdataError, CorrectedDatasetOffsets, CorrectedHeaderOffsets,
@@ -18,9 +17,8 @@ use crate::logging::{
 };
 use crate::segment::read::{
     FinalOffsetsPair, GuessOtherWidthError, HeaderAnalysisOffsets, HeaderDataOffsets,
-    HeaderOffsets, HeaderOffsetsError, HeaderOffsetsName, HeaderToHeaderOffsetsOverlap,
-    IndexedFinalOtherOffsets, OriginalOffsetsPair, OtherOffsetOutput, OtherOffsets20,
-    PrimaryTextOffsets,
+    HeaderOffsets, HeaderOffsetsError, HeaderToHeaderOffsetsOverlap, IndexedFinalOtherOffsets,
+    IsOffsetPair as _, OriginalOffsetsPair, OtherOffsetOutput, OtherOffsets20, PrimaryTextOffsets,
 };
 use crate::segment::write::{
     HeaderAnalysisOffsetsToWrite, HeaderDataOffsetsToWrite, OffsetsToWrite, OtherOffsetsToWrite,
@@ -57,7 +55,6 @@ use nonempty::{
 use derive_more::{Display, From};
 use derive_new::New;
 use itertools::Itertools as _;
-use primary::{InPrimaryHeaderError, PrimaryHeaderOffsets};
 use thiserror::Error;
 use type_families::FunctorOnce as _;
 
@@ -159,7 +156,6 @@ pub struct ParsedHeaderOutput {
 #[derive(From, Display, Debug, Error, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum HeaderError {
-    Primary(InPrimaryHeaderError<HeaderOffsetsName>),
     Segment(HeaderOffsetsError),
     Version(VersionError),
     Validation(HeaderOffsetsValidationError),
@@ -219,6 +215,14 @@ pub enum WriteTEXTHeaderError {
 
 type OtherSegmentLenResult<T> =
     Result<(Vec<OtherOffsetsToWrite<T>>, RelativeOffset), <u64 as TryInto<T>>::Error>;
+
+/// The primary segment offsets as read from HEADER.
+#[derive(New)]
+pub(crate) struct PrimaryHeaderOffsets {
+    pub(crate) text: PrimaryTextOffsets,
+    pub(crate) data: HeaderDataOffsets,
+    pub(crate) analysis: HeaderAnalysisOffsets,
+}
 
 pub(crate) struct OtherOffsetsAndWidth {
     pub(crate) offsets: NEVecMap<usize, OtherOffsets20>,
@@ -297,6 +301,19 @@ impl<T> WriteHeaderSegments<T> {
     }
 }
 
+impl PrimaryHeaderOffsets {
+    pub(crate) fn min_coord(&self) -> Option<RelativeOffset> {
+        [
+            self.text.as_nonempty().map(|x| x.begin()),
+            self.data.as_nonempty().map(|x| x.begin()),
+            self.analysis.as_nonempty().map(|x| x.begin()),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+}
+
 impl OtherOffsetsAndWidth {
     fn new(i: usize, offsets: OtherOffsets20) -> Self {
         Self {
@@ -361,42 +378,37 @@ impl ParsedHeaderOutput {
         let (data, data_orig) = req.data;
         let (analysis, analysis_orig) = req.analysis;
 
-        PrimaryHeaderOffsets::try_new(text, data, analysis)
-            .map_errors(HeaderError::from)
-            .set_err_value(())
-            .nowarn_into_warn()
-            .group()
-            .map_error(IOErrorGroup::Pure)
-            .and_then_commutative(|primary| {
-                if let Some(m) = primary.min_coord() {
-                    let other_begin = begin
-                        .checked_add_nbytes(NBytes::from(HEADER_LEN))
-                        .expect("end of HEADER should occur before end of file");
-                    OtherOffsets20::read_others(reader, other_begin, m, conf)
-                        .map_ok_value(|others| (primary, others))
-                        .map_pure_errors(HeaderError::from)
-                } else {
-                    LogResult::new_ok((primary, OtherOffsetOutput::default()))
-                }
-            })
-            .and_then_commutative(|(primary, other)| {
-                let (os_final, os_orig, dark_other) = other.finalize();
-                let original = OriginalOffsets::new(text_orig, data_orig, analysis_orig, os_orig);
-                let d = reader.dataset_begin();
-                CorrectedHeaderOffsets::try_new_with_limit(primary, os_final, limit)
-                    .map_errors(HeaderError::from)
-                    .nowarn_into_warn()
-                    .group()
-                    .map_error(IOErrorGroup::Pure)
-                    .map_ok_value(|(offsets, overlaps)| {
-                        let t0 = reader.start_time();
-                        let t1 = Instant::now();
-                        let t = t1.duration_since1(t0).as_nanos();
-                        let meta =
-                            HeaderMetadata::new(d, req.version, original, overlaps, dark_other, t);
-                        Self::new(offsets, meta, t1)
-                    })
-            })
+        let primary = PrimaryHeaderOffsets::new(text, data, analysis);
+
+        let other_res = if let Some(m) = primary.min_coord() {
+            let other_begin = begin
+                .checked_add_nbytes(NBytes::from(HEADER_LEN))
+                .expect("end of HEADER should occur before end of file");
+            OtherOffsets20::read_others(reader, other_begin, m, conf)
+                .map_ok_value(|others| others)
+                .map_pure_errors(HeaderError::from)
+        } else {
+            LogResult::new_ok(OtherOffsetOutput::default())
+        };
+
+        other_res.and_then_commutative(|other| {
+            let (os_final, os_orig, dark_other) = other.finalize();
+            let original = OriginalOffsets::new(text_orig, data_orig, analysis_orig, os_orig);
+            let d = reader.dataset_begin();
+            CorrectedHeaderOffsets::try_new(&primary, os_final, limit)
+                .map_errors(HeaderError::from)
+                .nowarn_into_warn()
+                .group()
+                .map_error(IOErrorGroup::Pure)
+                .map_ok_value(|(offsets, overlaps)| {
+                    let t0 = reader.start_time();
+                    let t1 = Instant::now();
+                    let t = t1.duration_since1(t0).as_nanos();
+                    let meta =
+                        HeaderMetadata::new(d, req.version, original, overlaps, dark_other, t);
+                    Self::new(offsets, meta, t1)
+                })
+        })
     }
 }
 

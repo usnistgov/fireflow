@@ -52,6 +52,7 @@ use crate::meas::{
     VPairedTemporalOrOpticalWithScale, VTemporalOrOpticalWithScale, VTemporalsAndOpticals,
     VersionMeasSet, impl_ref_specific_ro, impl_ref_specific_rw,
 };
+use crate::segment::DatasetBegin;
 use crate::segment::read::{
     AddDataAndAnalysisError, CRCError, CorrectedDatasetOffsets, CorrectedTEXTOffsets, FinalOffsets,
     FinalOffsetsPair, FinalOtherOffsets, HalfParsedOffset, KeyedOptSegmentWithDefault as _,
@@ -61,7 +62,6 @@ use crate::segment::read::{
     TextToHeaderOrSuppOffsetsOverlap,
 };
 use crate::segment::write::WriteFCSDigest;
-use crate::segment::{CRC_LEN, DatasetBegin};
 use crate::std_index::index::{
     DroppedStdKeywords, ExtraStdKeywordError, ExtraStdKeywords, StdLookupTx,
 };
@@ -133,9 +133,7 @@ use fireflow_types::keywords::{
     HasVersion, OpticalFeature, Version, Version2_0, Version3_0, Version3_1, Version3_2,
 };
 use fireflow_types::num::Usize64Ext as _;
-use fireflow_types::offset::{
-    AbsoluteOffset, AddNBytes as _, NBytes, NonZeroNBytes, SubNBytes as _,
-};
+use fireflow_types::offset::{AbsoluteOffset, NBytes, NonZeroNBytes};
 use fireflow_types::segment::{AnalysisSegmentId, DataSegmentId};
 use fireflow_types::textdelim::TEXTDelim;
 use fireflow_types::timepattern::TimePattern;
@@ -625,7 +623,7 @@ pub struct InnerRootMeta3_2 {
 pub struct TEXTOffsets<T> {
     pub(crate) dataset_offsets: DatasetOffsets,
     pub(crate) tot: T,
-    pub(crate) corrected_offsets: CorrectedDatasetOffsets,
+    pub(crate) corrected_offsets: CorrectedDatasetOffsets<false>,
 }
 
 impl<T> TEXTOffsets<T> {
@@ -2152,7 +2150,7 @@ pub(crate) struct LookupFlatDatasetOutput {
     pub(crate) analysis: Analysis,
     pub(crate) others: Others,
     pub(crate) ds_offsets: DatasetOffsets,
-    pub(crate) corr_offsets: CorrectedDatasetOffsets,
+    pub(crate) corr_offsets: CorrectedDatasetOffsets<false>,
     pub(crate) event_diag: EventsDiagnostics,
     pub(crate) schema_diag: DataSchemaDiagnostics,
     pub(crate) timings: LookupFlatDatasetTimings,
@@ -6542,7 +6540,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         start_time: Instant,
         conf: &C,
     ) -> WarningsAndIOGroupResult<
-        (Self, StdDatasetFromKwsOutput, CorrectedDatasetOffsets),
+        (Self, StdDatasetFromKwsOutput, CorrectedDatasetOffsets<true>),
         StdDatasetFromTxWarning,
         StdDatasetFromTxError,
         (),
@@ -6594,17 +6592,17 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
                         read_other_anal_time,
                         df_out.read_end,
                     );
-                    DatasetDiagnostics::from_parts(reader, v, ed, &co_, s, &ts, conf)
+                    DatasetDiagnostics::from_parts(reader, v, ed, co_, s, &ts, conf)
                         .map_commutative_warnings(StdDatasetFromTxWarning::from)
                         .map_pure_errors(StdDatasetFromTxError::from)
                         .repack_warnings()
-                        .map_ok_value(|ds_diag| {
+                        .map_ok_value(|(ds_diag, new_co)| {
                             let diag = StdDatasetFromKwsOutput::new(
                                 offsets.dataset_offsets,
                                 core_out.std_diag,
                                 ds_diag,
                             );
-                            (new, diag, co_)
+                            (new, diag, new_co)
                         })
                 })
         })
@@ -7042,7 +7040,7 @@ pub(crate) struct AnyCoreOutput<T> {
 #[derive(New)]
 pub(crate) struct StdDatasetFromKeywordsOutput<T> {
     pub(crate) inner: T,
-    pub(crate) corrected_offsets: CorrectedDatasetOffsets,
+    pub(crate) corrected_offsets: CorrectedDatasetOffsets<true>,
     pub(crate) data: StdDatasetFromKwsOutput,
     pub(crate) repair: RepairDiagnostics,
     pub(crate) pseudo: PseudoStdKeywords,
@@ -7647,30 +7645,25 @@ impl DatasetDiagnostics {
         reader: &mut AnyReader,
         version: Version,
         events: EventsDiagnostics,
-        corr_offsets: &CorrectedDatasetOffsets,
+        corr_offsets: CorrectedDatasetOffsets<false>,
         scan_next_dataset: bool,
         timings: &LookupFlatDatasetTimings,
         conf: C,
-    ) -> WarningAndIOGroupResult<Self, CRCError, CRCError, ()>
+    ) -> WarningAndIOGroupResult<(Self, CorrectedDatasetOffsets<true>), CRCError, CRCError, ()>
     where
         C: AsRef<ReadDatasetConfig>,
     {
         let dconf: &ReadDatasetConfig = conf.as_ref();
-        // First, find next byte after the last segment in the dataset. At
-        // minimum, this should always be at least the byte after TEXT since
-        // TEXT should be valid and non-empty if we got this far.
-        let max_abs_end_offset = corr_offsets.max_offset();
 
         // If desired, read any "dark bytes" between segments that have been
         // previously read. This involves many scattered reads across the file
         // so it is turned off by default.
-        let (intra_seg_dark, read_intra_dark_end) = if dconf.read_intra_segment_dark_bytes.is_set()
-        {
-            let dark = io_to_log!(corr_offsets.read_intra_dark(reader));
-            (dark, Instant::now())
+        let intra_seg_dark = if dconf.read_intra_segment_dark_bytes.is_set() {
+            io_to_log!(corr_offsets.read_intra_dark(reader))
         } else {
-            (vec![], timings.end)
+            vec![]
         };
+        let read_intra_dark_end = Instant::now();
 
         // If desired, manually determine the "real" boundary of this dataset by
         // scanning the file for a string like "FCSX.Y ". Start this seek after
@@ -7683,45 +7676,17 @@ impl DatasetDiagnostics {
         // does not exist. This step must be done before finding the CRC since
         // we do not know a priori if the CRC exists or not, and we should not
         // bother trying to parse it if there are no bytes left in the dataset.
-        let (next_dataset_abs_start, scan_next_end) = if scan_next_dataset {
-            let coord = io_to_log!(reader.next_dataset_boundary(max_abs_end_offset));
-            (coord, Instant::now())
-        } else {
-            let coord = corr_offsets
-                .dataset_offsets()
-                .nextdata_exists()
-                .then_some(corr_offsets.dataset_offsets().offsets().end());
-            (coord, read_intra_dark_end)
-        };
-        let dataset_abs_end = next_dataset_abs_start.unwrap_or(reader.file_len().to_offset());
+        let scan_res = corr_offsets.scan_for_next_dataset(reader, scan_next_dataset);
+        let new_corr_offsets = io_to_log!(scan_res);
+        let scan_next_end = Instant::now();
 
         // Read the CRC value, and optionally test the CRC against the CRC
         // computed from the dataset contents. The latter is relatively
         // expensive since we must read the entire dataset again to compute its
         // CRC; therefore it is turned off by default.
-        corr_offsets
-            .test_crc(reader, dataset_abs_end, version, scan_next_end, dconf)
+        new_corr_offsets
+            .test_crc(reader, version, scan_next_end, dconf)
             .and_then_nowarn_commutative(|crc_out| {
-                // Compute the final dataset length by adding the CRC length
-                // to the value of the byte offset after the last segment found
-                // above.
-                let crc_len = if crc_out
-                    .file_crc
-                    .as_ref()
-                    .is_some_and(|c| matches!(c, CRCOutput::Valid(_)))
-                {
-                    NBytes::from(CRC_LEN)
-                } else {
-                    NBytes(0)
-                };
-                let post_dataset_abs_start = max_abs_end_offset.checked_add_nbytes(crc_len).expect(
-                    "this is bounded by file length and therefore will not exceed u64::MAX",
-                );
-                let dataset_begin = corr_offsets.dataset_offsets().offsets().begin();
-                let dataset_len = post_dataset_abs_start.checked_diff(dataset_begin).expect(
-                    "dataset absolute end offset should be after dataset absolute begin offset",
-                );
-
                 // If desired, read the "dark bytes" after the CRC and before
                 // the next dataset. This is turned off by default since it
                 // involves another random read to the file. It also could be
@@ -7732,27 +7697,25 @@ impl DatasetDiagnostics {
                 // dumps at the end of an FCS file. This is meant for such cases
                 // where one wants/knows that this data exists, but most users
                 // won't care and it is alot of extra overhead.
-                let (post_dark, read_post_dark_end) = if let Some(post_dataset_nbytes) =
-                    dataset_abs_end.checked_diff(post_dataset_abs_start)
-                    && dconf.read_post_dataset_dark_bytes.is_set()
-                {
-                    let buf_res = reader.read_bytes(post_dataset_abs_start, post_dataset_nbytes);
-                    let buf = io_to_log!(buf_res);
-                    (buf, Instant::now())
+                let crc_len = crc_out.crc_len();
+                let post_dark = if dconf.read_post_dataset_dark_bytes.is_set() {
+                    io_to_log!(new_corr_offsets.read_post_dark(reader, crc_len))
                 } else {
-                    (Cow::Owned(vec![]), crc_out.read_end)
+                    Cow::Owned(vec![])
                 };
+                let read_post_dark_end = Instant::now();
 
                 let read_intra_dark_ns = read_intra_dark_end.duration_since1(timings.end);
-
                 let scan_next_ns = scan_next_end.duration_since1(read_intra_dark_end);
-
                 let read_post_dark_ns = read_post_dark_end.duration_since1(crc_out.read_end);
 
                 // CONVENTION: make time wrap on overflow
                 let read_dark_bytes_ns = read_intra_dark_ns
                     .as_nanos()
                     .wrapping_add(read_post_dark_ns.as_nanos());
+
+                let dataset_len = new_corr_offsets.dataset_offsets().offsets().nbytes();
+                let next_dataset_begin = new_corr_offsets.dataset_offsets().next_dataset_begin();
 
                 let ret = Self::new(
                     events.pre.event_width,
@@ -7764,7 +7727,7 @@ impl DatasetDiagnostics {
                     crc_out.file_crc,
                     crc_out.computed_crc,
                     dataset_len,
-                    next_dataset_abs_start,
+                    next_dataset_begin,
                     scan_next_dataset,
                     timings.read_data_time.as_nanos(),
                     timings.check_ranges_time.as_nanos(),
@@ -7773,7 +7736,7 @@ impl DatasetDiagnostics {
                     crc_out.read_time.as_nanos(),
                     scan_next_ns.as_nanos(),
                 );
-                LogResult::new_ok(ret)
+                LogResult::new_ok((ret, new_corr_offsets))
             })
     }
 }

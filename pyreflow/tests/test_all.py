@@ -4098,7 +4098,7 @@ class TestApiFunctions:
         p = d / "nonempty_dataset.fcs"
         dataset2_3_2.write_text(p, allow_non_std_time_name=True)
         conf = pfp.PyreflowReadHeaderConfig()
-        _ = pf.api.fcs_read_header(p, **conf.model_dump(), dataset_offset=0)
+        _ = pf.api.fcs_read_header(p, **conf.model_dump(), dataset_begin=0)
 
     def test_read_header_pd(
         self, tmp_path: Path, dataset2_3_2: pf.CoreDataset3_2
@@ -4124,7 +4124,7 @@ class TestApiFunctions:
         dataset2_3_2.write_text(p, allow_non_std_time_name=True)
         conf = pfp.PyreflowReadFlatTEXTConfig()
         _ = pf.api.fcs_read_flat_text(
-            p, **conf.model_dump(), dataset_offset=0, mmap=mmap
+            p, **conf.model_dump(), dataset_begin=0, mmap=mmap
         )
         _ = pf.api.fcs_read_flat_texts(p, **conf.model_dump(), mmap=mmap)
 
@@ -4156,7 +4156,7 @@ class TestApiFunctions:
         conf = pfp.PyreflowReadStdTEXTConfig()
         with pytest.RaisesGroup(pf.RelationalError):
             _ = pf.api.fcs_read_std_text(
-                p, **conf.model_dump(), dataset_offset=0, mmap=mmap
+                p, **conf.model_dump(), dataset_begin=0, mmap=mmap
             )
         with pytest.RaisesGroup(pf.RelationalError):
             _ = pf.api.fcs_read_std_texts(p, **conf.model_dump(), mmap=mmap)
@@ -4187,7 +4187,7 @@ class TestApiFunctions:
         dataset2_3_2.write_text(p, allow_non_std_time_name=True)
         conf = pfp.PyreflowReadFlatDatasetConfig()
         _ = pf.api.fcs_read_flat_dataset(
-            p, **conf.model_dump(), dataset_offset=0, mmap=mmap
+            p, **conf.model_dump(), dataset_begin=0, mmap=mmap
         )
         _ = pf.api.fcs_read_flat_datasets(p, **conf.model_dump(), mmap=mmap)
 
@@ -4216,7 +4216,7 @@ class TestApiFunctions:
         conf = pfp.PyreflowReadStdDatasetConfig()
         with pytest.RaisesGroup(pf.RelationalError):
             _ = pf.api.fcs_read_std_dataset(
-                p, **conf.model_dump(), dataset_offset=0, mmap=mmap
+                p, **conf.model_dump(), dataset_begin=0, mmap=mmap
             )
         with pytest.RaisesGroup(pf.RelationalError):
             _ = pf.api.fcs_read_std_datasets(p, **conf.model_dump(), mmap=mmap)
@@ -8113,7 +8113,7 @@ class TestPydantic:
             "analysis",
             "others",
             "nextdata",
-            "dataset_offset",
+            "dataset_begin",
             "dataset_len",
             "scan",
             "mmap",

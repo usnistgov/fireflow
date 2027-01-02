@@ -91,7 +91,11 @@ impl DatasetOffsetPair {
         begin: AbsoluteOffset,
         file_len: FileNBytes,
     ) -> Option<Self> {
-        let nbytes = file_len.to_offset().checked_diff(begin)?;
+        Self::try_new_with_end(begin, file_len.to_offset())
+    }
+
+    pub(crate) fn try_new_with_end(begin: AbsoluteOffset, end: AbsoluteOffset) -> Option<Self> {
+        let nbytes = end.checked_diff(begin)?;
         Some(Self { begin, nbytes })
     }
 }

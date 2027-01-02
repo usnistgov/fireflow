@@ -165,10 +165,10 @@ class _FlatDatasetMethods(BaseModel):
 # NOTE order of _*Config classes is important to preserve order of parameters
 # in docs (for some reason its in reverse order)
 class PyreflowReadHeaderConfig(_OffsetConfig, _HeaderConfig):
-    def read_header(self, path: Path, dataset_offset: int = 0) -> pfa.HeaderOutput:
+    def read_header(self, path: Path, dataset_begin: int = 0) -> pfa.HeaderOutput:
         """Wrapper for :func:`~pyreflow.api.fcs_read_header`."""
         return pfa.fcs_read_header(
-            path, dataset_offset=dataset_offset, **self.model_dump()
+            path, dataset_begin=dataset_begin, **self.model_dump()
         )
 
     @classmethod
@@ -192,13 +192,13 @@ class PyreflowReadFlatTEXTConfig(
     def read_flat_text(
         self,
         path: Path,
-        dataset_offset: int = 0,
+        dataset_begin: int = 0,
         mmap: bool = False,
     ) -> pfa.FlatTEXTOutput:
         """Wrapper for :func:`~pyreflow.api.fcs_read_flat_text`."""
         return pfa.fcs_read_flat_text(
             path,
-            dataset_offset=dataset_offset,
+            dataset_begin=dataset_begin,
             mmap=mmap,
             **self.model_dump(),
         )
@@ -246,12 +246,12 @@ class PyreflowReadStdTEXTConfig(
     def read_std_text(
         self,
         path: Path,
-        dataset_offset: int = 0,
+        dataset_begin: int = 0,
         mmap: bool = False,
     ) -> tuple[pft.AnyCoreTEXT, pfa.StdTEXTOutput]:
         """Wrapper for :py:func:`~pyreflow.api.fcs_read_std_text`."""
         return pfa.fcs_read_std_text(
-            path, dataset_offset=dataset_offset, mmap=mmap, **self.model_dump()
+            path, dataset_begin=dataset_begin, mmap=mmap, **self.model_dump()
         )
 
     def read_std_texts(
@@ -297,14 +297,14 @@ class PyreflowReadFlatDatasetConfig(
     def read_flat_dataset(
         self,
         path: Path,
-        dataset_offset: int = 0,
+        dataset_begin: int = 0,
         scan: bool = False,
         mmap: bool = False,
     ) -> pfa.FlatDatasetOutput:
         """Wrapper for :py:func:`~pyreflow.api.fcs_read_flat_dataset`."""
         return pfa.fcs_read_flat_dataset(
             path,
-            dataset_offset=dataset_offset,
+            dataset_begin=dataset_begin,
             scan=scan,
             mmap=mmap,
             **self.model_dump(),
@@ -374,14 +374,14 @@ class PyreflowReadStdDatasetConfig(
     def read_std_dataset(
         self,
         path: Path,
-        dataset_offset: int = 0,
+        dataset_begin: int = 0,
         scan: bool = False,
         mmap: bool = False,
     ) -> tuple[pft.AnyCoreDataset, pfa.StdDatasetOutput]:
         """Wrapper for :py:func:`~pyreflow.api.fcs_read_std_dataset`."""
         return pfa.fcs_read_std_dataset(
             path,
-            dataset_offset=dataset_offset,
+            dataset_begin=dataset_begin,
             scan=scan,
             mmap=mmap,
             **self.model_dump(),
@@ -435,7 +435,7 @@ class PyreflowReadFlatDatasetFromKeywordsConfig(
         analysis: pft.FinalOffsetsPair = (0, 0),
         other: pft.FinalOtherOffsets | None = None,
         nextdata: int | None = None,
-        dataset_offset: int = 0,
+        dataset_begin: int = 0,
         scan: bool = False,
         mmap: bool = False,
     ) -> pfa.NewFlatDatasetFromKwsOutput:
@@ -452,7 +452,7 @@ class PyreflowReadFlatDatasetFromKeywordsConfig(
             analysis,
             other,
             nextdata,
-            dataset_offset,
+            dataset_begin,
             scan=scan,
             mmap=mmap,
             **self.model_dump(),

@@ -104,7 +104,7 @@ impl AnyReader {
         start_time: Instant,
         conf: &ReadStdTEXTConfig,
     ) -> WarningsAndIOGroupResult<
-        (AnyCoreTEXT, StdTEXTOutput, CorrectedDatasetOffsets),
+        (AnyCoreTEXT, StdTEXTOutput, CorrectedDatasetOffsets<false>),
         StdTEXTWarning,
         StdTEXTError,
         StdTEXTSummary,
@@ -132,7 +132,7 @@ impl AnyReader {
         start_time: Instant,
         conf: &ReadFlatDatasetConfig,
     ) -> WarningsAndIOGroupResult<
-        (FlatDatasetOutput, CorrectedDatasetOffsets),
+        (FlatDatasetOutput, CorrectedDatasetOffsets<true>),
         ReadFlatDatasetWarning,
         ReadFlatDatasetError,
         FlatDatasetSummary,

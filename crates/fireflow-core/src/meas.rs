@@ -3809,7 +3809,7 @@ where
         mut self,
         reader: &mut AnyReader,
         tot: <V::DataSchema as VersionedDataSchema>::Tot,
-        corr_offsets: &mut CorrectedDatasetOffsets,
+        corr_offsets: &mut CorrectedDatasetOffsets<false>,
         start_time: Instant,
         conf: &ReadDatasetConfig,
     ) -> WarningsAndIOGroupResult<

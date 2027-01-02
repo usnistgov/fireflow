@@ -1475,7 +1475,7 @@ class CoreDataset2_0:
         analysis: pft.FinalOffsetsPair = (0, 0),
         others: pft.FinalOtherOffsets | None = None,
         nextdata: int | None = None,
-        dataset_offset: int = 0,
+        dataset_begin: int = 0,
         pnonstd: pft.PseudoNonStdKeywords = {},
         nonstd: pft.NonStdKeywords = {},
         scan: bool = False,
@@ -1780,7 +1780,7 @@ class CoreDataset3_0:
         analysis: pft.FinalOffsetsPair = (0, 0),
         others: pft.FinalOtherOffsets | None = None,
         nextdata: int | None = None,
-        dataset_offset: int = 0,
+        dataset_begin: int = 0,
         pnonstd: pft.PseudoNonStdKeywords = {},
         nonstd: pft.NonStdKeywords = {},
         scan: bool = False,
@@ -2120,7 +2120,7 @@ class CoreDataset3_1:
         analysis: pft.FinalOffsetsPair = (0, 0),
         others: pft.FinalOtherOffsets | None = None,
         nextdata: int | None = None,
-        dataset_offset: int = 0,
+        dataset_begin: int = 0,
         pnonstd: pft.PseudoNonStdKeywords = {},
         nonstd: pft.NonStdKeywords = {},
         scan: bool = False,
@@ -2486,7 +2486,7 @@ class CoreDataset3_2:
         analysis: pft.FinalOffsetsPair = (0, 0),
         others: pft.FinalOtherOffsets | None = None,
         nextdata: int | None = None,
-        dataset_offset: int = 0,
+        dataset_begin: int = 0,
         pnonstd: pft.PseudoNonStdKeywords = {},
         nonstd: pft.NonStdKeywords = {},
         scan: bool = False,
@@ -2740,7 +2740,7 @@ class DatasetSummary:
         n_other: int,
         others_len: int,
         datatype: pft.Datatype | None,
-        dataset_offset: int,
+        dataset_begin: int,
         file_crc: pft.CRCOutput,
         computed_crc: int | None,
         read_header_ns: int,
@@ -2773,7 +2773,7 @@ class DatasetSummary:
     @property
     def datatype(self) -> pft.Datatype | None: ...
     @property
-    def dataset_offset(self) -> int: ...
+    def dataset_begin(self) -> int: ...
     @property
     def file_crc(self) -> pft.CRCOutput: ...
     @property
@@ -2817,7 +2817,7 @@ class FlatTEXTOutput:
 class HeaderMetadata:
     def __new__(
         cls,
-        dataset_offset: int,
+        dataset_begin: int,
         version: pft.FCSVersion,
         original_offsets: OriginalOffsets,
         overlaps: list[HeaderToHeaderOffsetsOverlap],
@@ -2826,7 +2826,7 @@ class HeaderMetadata:
     ) -> Self: ...
     def __deepcopy__(self, memo: Any) -> Self: ...
     @property
-    def dataset_offset(self) -> int: ...
+    def dataset_begin(self) -> int: ...
     @property
     def version(self) -> pft.FCSVersion: ...
     @property
@@ -3067,7 +3067,7 @@ class DatasetDiagnostics:
         file_crc: pft.CRCOutput,
         computed_crc: int | None,
         dataset_len: int,
-        next_dataset_offset: int | None,
+        next_dataset_begin: int | None,
         next_dataset_manually_scanned: bool,
         read_data_ns: int,
         check_range_ns: int,
@@ -3098,7 +3098,7 @@ class DatasetDiagnostics:
     @property
     def dataset_len(self) -> int: ...
     @property
-    def next_dataset_offset(self) -> int | None: ...
+    def next_dataset_begin(self) -> int | None: ...
     @property
     def next_dataset_manually_scanned(self) -> bool: ...
     @property
@@ -3831,7 +3831,7 @@ def fcs_read_header(
     allow_pseudoempty: bool = False,
     dataset_overflow_limit: int = 0,
     overlap_correction_limit: int = 0,
-    dataset_offset: int = 0,
+    dataset_begin: int = 0,
 ) -> HeaderOutput: ...
 
 #
@@ -3908,7 +3908,7 @@ def fcs_read_std_text(
     disallow_range_truncation: pft.TriFlag = "false",
     warnings_are_errors: bool = False,
     hide_warnings: bool = False,
-    dataset_offset: int = 0,
+    dataset_begin: int = 0,
     mmap: bool = False,
 ) -> tuple[CoreTEXT2_0 | CoreTEXT3_0 | CoreTEXT3_1 | CoreTEXT3_2, StdTEXTOutput]: ...
 
@@ -3947,7 +3947,7 @@ def fcs_read_flat_text(
     trim_value_whitespace: pft.TrimValueWhitespace = "notrim",
     warnings_are_errors: bool = False,
     hide_warnings: bool = False,
-    dataset_offset: int = 0,
+    dataset_begin: int = 0,
     mmap: bool = False,
 ) -> FlatTEXTOutput: ...
 
@@ -4173,7 +4173,7 @@ def fcs_read_std_dataset(
     row_buffer_size: int = 28000,
     warnings_are_errors: bool = False,
     hide_warnings: bool = False,
-    dataset_offset: int = 0,
+    dataset_begin: int = 0,
     scan: bool = False,
     mmap: bool = False,
 ) -> tuple[
@@ -4245,7 +4245,7 @@ def fcs_read_flat_dataset(
     row_buffer_size: int = 28000,
     warnings_are_errors: bool = False,
     hide_warnings: bool = False,
-    dataset_offset: int = 0,
+    dataset_begin: int = 0,
     scan: bool = False,
     mmap: bool = False,
 ) -> FlatDatasetOutput: ...
@@ -4435,7 +4435,7 @@ def fcs_read_flat_dataset_with_keywords(
     analysis: pft.FinalOffsetsPair = (0, 0),
     others: pft.FinalOtherOffsets | None = None,
     nextdata: int | None = None,
-    dataset_offset: int = 0,
+    dataset_begin: int = 0,
     scan: bool = False,
     mmap: bool = False,
     allow_pseudoempty: bool = False,

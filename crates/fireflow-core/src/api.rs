@@ -1498,7 +1498,7 @@ impl FlatDatasetFromKwsOutput {
         start_time: Instant,
         conf: &C,
     ) -> WarningsAndIOGroupResult<
-        (Self, CorrectedDatasetOffsets),
+        (Self, CorrectedDatasetOffsets<true>),
         ReadFlatDatasetFromKwsOutputWarning,
         ReadFlatDatasetFromKwsOutputError,
         (),
@@ -1524,11 +1524,11 @@ impl FlatDatasetFromKwsOutput {
                 let ed = out.event_diag;
                 let t = &out.timings;
                 let cdo = out.corr_offsets;
-                DatasetDiagnostics::from_parts(reader, v, ed, &cdo, snd, t, conf)
+                DatasetDiagnostics::from_parts(reader, v, ed, cdo, snd, t, conf)
                     .map_commutative_warnings(ReadFlatDatasetFromKwsOutputWarning::from)
                     .map_pure_errors(ReadFlatDatasetFromKwsOutputError::from)
                     .repack_warnings()
-                    .map_ok_value(|ds_diag| {
+                    .map_ok_value(|(ds_diag, new_cdo)| {
                         let ret = Self::new(
                             out.df,
                             out.analysis,
@@ -1537,7 +1537,7 @@ impl FlatDatasetFromKwsOutput {
                             out.schema_diag,
                             ds_diag,
                         );
-                        (ret, cdo)
+                        (ret, new_cdo)
                     })
             })
     }
@@ -1722,7 +1722,7 @@ impl FlatTEXTOutput {
         read_text_end: Instant,
         conf: &C,
     ) -> WarningsAndErrorsResult<
-        (AnyCoreTEXT, StdTEXTOutput, CorrectedDatasetOffsets),
+        (AnyCoreTEXT, StdTEXTOutput, CorrectedDatasetOffsets<false>),
         (),
         AnyStdTEXTFromKeywordsWarning,
         AnyStdTEXTFromKeywordsError,

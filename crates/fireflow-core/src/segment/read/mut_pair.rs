@@ -142,7 +142,7 @@ impl<I, S> NonEmptyOffsetsMut<'_, I, S> {
     pub(crate) fn truncate_dataset_len<C, N>(
         self,
         args: I::Params,
-        dataset_offsets: &DatasetOffsetsFromNextdata,
+        dataset_offsets: &DatasetOffsetsFromNextdata<false>,
         conf: &C,
     ) -> Result<Option<OffsetsOverflow<N>>, DatasetOverflowError<N>>
     where

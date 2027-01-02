@@ -2168,7 +2168,7 @@ pub(crate) trait PrivVersionSet: VersionSet {
     fn lookup_and_read<C>(
         reader: &mut AnyReader,
         tx: &StdLookupTx,
-        corr_offsets: CorrectedTEXTOffsets,
+        corr_offsets: CorrectedTEXTOffsets<false>,
         original: &OriginalDatasetHeaderOffsets,
         start_time: Instant,
         conf: &C,
@@ -2496,7 +2496,7 @@ pub trait LookupTEXTOffsets: Sized {
 
     fn lookup<C>(
         kws: &mut StdLookupTx,
-        offsets: CorrectedTEXTOffsets,
+        offsets: CorrectedTEXTOffsets<false>,
         original: &OriginalDatasetHeaderOffsets,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
@@ -2505,7 +2505,7 @@ pub trait LookupTEXTOffsets: Sized {
 
     fn lookup_ro<C>(
         kws: &StdLookupTx,
-        offsets: CorrectedTEXTOffsets,
+        offsets: CorrectedTEXTOffsets<false>,
         original: &OriginalDatasetHeaderOffsets,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
@@ -2518,7 +2518,7 @@ impl LookupTEXTOffsets for TEXTOffsets2_0 {
 
     fn lookup<C>(
         kws: &mut StdLookupTx,
-        offsets: CorrectedTEXTOffsets,
+        offsets: CorrectedTEXTOffsets<false>,
         _: &OriginalDatasetHeaderOffsets,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
@@ -2541,7 +2541,7 @@ impl LookupTEXTOffsets for TEXTOffsets2_0 {
 
     fn lookup_ro<C>(
         kws: &StdLookupTx,
-        offsets: CorrectedTEXTOffsets,
+        offsets: CorrectedTEXTOffsets<false>,
         _: &OriginalDatasetHeaderOffsets,
         _: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
@@ -2613,7 +2613,7 @@ impl LookupTEXTOffsets for TEXTOffsets3_0 {
 
     fn lookup<C>(
         kws: &mut StdLookupTx,
-        mut offsets: CorrectedTEXTOffsets,
+        mut offsets: CorrectedTEXTOffsets<false>,
         original: &OriginalDatasetHeaderOffsets,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
@@ -2632,7 +2632,7 @@ impl LookupTEXTOffsets for TEXTOffsets3_0 {
 
     fn lookup_ro<C>(
         kws: &StdLookupTx,
-        mut offsets: CorrectedTEXTOffsets,
+        mut offsets: CorrectedTEXTOffsets<false>,
         original: &OriginalDatasetHeaderOffsets,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
@@ -2698,7 +2698,7 @@ impl LookupTEXTOffsets for TEXTOffsets3_2 {
 
     fn lookup<C>(
         kws: &mut StdLookupTx,
-        mut offsets: CorrectedTEXTOffsets,
+        mut offsets: CorrectedTEXTOffsets<false>,
         original: &OriginalDatasetHeaderOffsets,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
@@ -2718,7 +2718,7 @@ impl LookupTEXTOffsets for TEXTOffsets3_2 {
 
     fn lookup_ro<C>(
         kws: &StdLookupTx,
-        mut offsets: CorrectedTEXTOffsets,
+        mut offsets: CorrectedTEXTOffsets<false>,
         original: &OriginalDatasetHeaderOffsets,
         conf: &C,
     ) -> LookupTEXTOffsetsResult<TEXTOffsets<Self::TotDef>>
@@ -6021,7 +6021,7 @@ impl<V: VersionSet> VersionedCoreTEXT<V> {
         pstd: &mut PseudoStdKeywords,
         pnonstd: PseudoNonStdKeywords,
         nonstd: NonStdKeywords,
-        final_offsets: CorrectedTEXTOffsets,
+        final_offsets: CorrectedTEXTOffsets<false>,
         original: &OriginalDatasetHeaderOffsets,
         start_time: Instant,
         conf: &C,
@@ -6534,7 +6534,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         pstd: &mut PseudoStdKeywords,
         pnonstd: PseudoNonStdKeywords,
         nonstd: NonStdKeywords,
-        corr_offsets: CorrectedTEXTOffsets,
+        corr_offsets: CorrectedTEXTOffsets<false>,
         original: &OriginalDatasetHeaderOffsets,
         scan_next_dataset: bool,
         start_time: Instant,
@@ -7126,7 +7126,7 @@ impl AnyCoreTEXT {
     pub(crate) fn from_keywords<C>(
         version: Version,
         mut kws: ValidKeywords,
-        corr_offsets: CorrectedTEXTOffsets,
+        corr_offsets: CorrectedTEXTOffsets<false>,
         original: &OriginalDatasetHeaderOffsets,
         read_text_end: Instant,
         conf: &C,
@@ -7243,7 +7243,7 @@ impl AnyCoreDataset {
     pub(crate) fn new_from_keywords<C>(
         reader: &mut AnyReader,
         version: Version,
-        corr_offsets: CorrectedTEXTOffsets,
+        corr_offsets: CorrectedTEXTOffsets<false>,
         original: &OriginalDatasetHeaderOffsets,
         mut kws: ValidKeywords,
         scan_next_dataset: bool,
@@ -7676,7 +7676,7 @@ impl DatasetDiagnostics {
         // does not exist. This step must be done before finding the CRC since
         // we do not know a priori if the CRC exists or not, and we should not
         // bother trying to parse it if there are no bytes left in the dataset.
-        let scan_res = corr_offsets.scan_for_next_dataset(reader, scan_next_dataset);
+        let scan_res = corr_offsets.scan_for_next_dataset1(reader, scan_next_dataset);
         let new_corr_offsets = io_to_log!(scan_res);
         let scan_next_end = Instant::now();
 

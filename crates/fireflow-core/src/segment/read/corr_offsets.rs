@@ -170,12 +170,12 @@ pub type CorrectedNextdataHeaderOffsets = CorrectedOffsets_<
 /// 3. Ensure no segments overlap. In practice this only means checking
 ///    supplemental TEXT against the existing segments since the latter have
 ///    previously been validated to not overlap each other.
-pub type CorrectedTEXTOffsets = CorrectedOffsets_<
+pub type CorrectedTEXTOffsets<const MAYBE_SCANNED: bool> = CorrectedOffsets_<
     PrimaryNonEmptyTextOffsets,
     SupplementalTextOffsets,
     HeaderDataOffsets,
     HeaderAnalysisOffsets,
-    DatasetOffsetsFromNextdata<false>,
+    DatasetOffsetsFromNextdata<MAYBE_SCANNED>,
 >;
 
 /// Offsets used before parsing DATA and ANALYSIS.
@@ -367,7 +367,7 @@ pub(crate) struct CorrectedNextdataHeaderOutput {
 
 #[derive(New)]
 pub(crate) struct CorrectedTEXTOutput {
-    pub(crate) offsets: CorrectedTEXTOffsets,
+    pub(crate) offsets: CorrectedTEXTOffsets<false>,
     pub(crate) overflow: Option<OffsetsOverflow<SuppTextOffsetsName>>,
     pub(crate) overlaps: Vec<SuppToHeaderOffsetsOverlap>,
 }
@@ -646,7 +646,7 @@ type SuppErrorsOutput = (
 );
 
 impl CorrectedNextdataHeaderOffsets {
-    pub(crate) fn without_supp(self) -> CorrectedTEXTOffsets {
+    pub(crate) fn without_supp(self) -> CorrectedTEXTOffsets<false> {
         CorrectedOffsets_::new(
             self.ptext,
             Offsets::default(),
@@ -708,7 +708,7 @@ impl CorrectedNextdataHeaderOffsets {
             })
     }
 
-    fn with_supp(self, stext: SupplementalTextOffsets) -> CorrectedTEXTOffsets {
+    fn with_supp(self, stext: SupplementalTextOffsets) -> CorrectedTEXTOffsets<false> {
         CorrectedOffsets_::new(
             self.ptext,
             stext,
@@ -793,7 +793,26 @@ impl CorrectedNextdataHeaderOffsets {
     }
 }
 
-impl CorrectedTEXTOffsets {
+impl CorrectedTEXTOffsets<false> {
+    pub(crate) fn scan_for_next_dataset0(
+        self,
+        reader: &mut AnyReader,
+        scan: bool,
+    ) -> io::Result<CorrectedTEXTOffsets<true>> {
+        let last_end_offset = self.max_nondataset_offset();
+        let offsets = self
+            .dataset_offsets
+            .scan_for_next_dataset(reader, last_end_offset, scan)?;
+        Ok(CorrectedOffsets_::new(
+            self.ptext,
+            self.stext,
+            self.data,
+            self.analysis,
+            self.other,
+            offsets,
+        ))
+    }
+
     pub(crate) fn try_from_final(
         file_len: FileNBytes,
         ptext: FinalOffsetsPair,
@@ -1151,7 +1170,7 @@ impl CorrectedTEXTOffsets {
 }
 
 impl CorrectedDatasetOffsets<false> {
-    pub(crate) fn scan_for_next_dataset(
+    pub(crate) fn scan_for_next_dataset1(
         self,
         reader: &mut AnyReader,
         scan: bool,
@@ -1420,8 +1439,10 @@ impl<S, O>
     }
 }
 
-impl<P, S, D, A> CorrectedOffsets_<P, S, D, A, DatasetOffsetsFromNextdata<false>> {
-    /// Return offset of next dataset if $NEXTDATA says one exists.
+impl<P, S, D, A, const MAYBE_SCANNED: bool>
+    CorrectedOffsets_<P, S, D, A, DatasetOffsetsFromNextdata<MAYBE_SCANNED>>
+{
+    /// Return offset of next dataset if it exists.
     pub(crate) fn next_dataset_begin(&self) -> Option<AbsoluteOffset> {
         self.dataset_offsets.next_dataset_begin()
     }

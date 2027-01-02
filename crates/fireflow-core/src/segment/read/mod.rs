@@ -1017,14 +1017,14 @@ where
 
     fn get_req_or<C>(
         kws: &StdLookupTx,
-        corr_offsets: &mut CorrectedTEXTOffsets,
+        corr_offsets: &mut CorrectedTEXTOffsets<false>,
         hdr_uncorr: OriginalOffsetsPair,
         ignore: Self::IgnoreFlag,
         corr: TEXTCorrection<Self>,
         conf: &C,
     ) -> ReqSegResult<Self>
     where
-        CorrectedTEXTOffsets: AsRef<HeaderOffsets<Self>>,
+        CorrectedTEXTOffsets<false>: AsRef<HeaderOffsets<Self>>,
         Self: IsDataOrAnalysis,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
         i128: From<Self::B> + From<Self::E>,
@@ -1043,14 +1043,14 @@ where
 
     fn remove_req_or<C>(
         kws: &mut StdLookupTx,
-        corr_offsets: &mut CorrectedTEXTOffsets,
+        corr_offsets: &mut CorrectedTEXTOffsets<false>,
         hdr_uncorr: OriginalOffsetsPair,
         ignore: Self::IgnoreFlag,
         corr: TEXTCorrection<Self>,
         conf: &C,
     ) -> ReqSegResult<Self>
     where
-        CorrectedTEXTOffsets: AsRef<HeaderOffsets<Self>>,
+        CorrectedTEXTOffsets<false>: AsRef<HeaderOffsets<Self>>,
         Self: IsDataOrAnalysis,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
         i128: From<Self::B> + From<Self::E>,
@@ -1069,14 +1069,14 @@ where
 
     fn with_req_pair_default<C>(
         pair: ReqPair<Self::B, Self::E>,
-        corr_offsets: &mut CorrectedTEXTOffsets,
+        corr_offsets: &mut CorrectedTEXTOffsets<false>,
         uncorr_hdr: OriginalOffsetsPair,
         corr: TEXTCorrection<Self>,
         ignore: Self::IgnoreFlag,
         conf: &C,
     ) -> ReqSegResult<Self>
     where
-        CorrectedTEXTOffsets: AsRef<HeaderOffsets<Self>>,
+        CorrectedTEXTOffsets<false>: AsRef<HeaderOffsets<Self>>,
         Self: IsDataOrAnalysis,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
         i128: From<Self::B> + From<Self::E>,
@@ -1299,14 +1299,14 @@ where
 
     fn get_opt_or<C>(
         kws: &StdLookupTx,
-        corr_offsets: &mut CorrectedTEXTOffsets,
+        corr_offsets: &mut CorrectedTEXTOffsets<false>,
         hdr_uncorr: OriginalOffsetsPair,
         ignore: Self::IgnoreFlag,
         corr: TEXTCorrection<Self>,
         conf: &C,
     ) -> OptSegRes<Self>
     where
-        CorrectedTEXTOffsets: AsRef<HeaderOffsets<Self>>,
+        CorrectedTEXTOffsets<false>: AsRef<HeaderOffsets<Self>>,
         Self: IsDataOrAnalysis,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
         i128: From<Self::B> + From<Self::E>,
@@ -1319,14 +1319,14 @@ where
 
     fn remove_opt_or<C>(
         kws: &mut StdLookupTx,
-        corr_offsets: &mut CorrectedTEXTOffsets,
+        corr_offsets: &mut CorrectedTEXTOffsets<false>,
         hdr_uncorr: OriginalOffsetsPair,
         ignore: Self::IgnoreFlag,
         corr: TEXTCorrection<Self>,
         conf: &C,
     ) -> OptSegRes<Self>
     where
-        CorrectedTEXTOffsets: AsRef<HeaderOffsets<Self>>,
+        CorrectedTEXTOffsets<false>: AsRef<HeaderOffsets<Self>>,
         Self: IsDataOrAnalysis,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
         i128: From<Self::B> + From<Self::E>,
@@ -1339,14 +1339,14 @@ where
 
     fn with_opt_pair_default<C>(
         pair: OptPair<Self::B, Self::E>,
-        corr_offsets: &mut CorrectedTEXTOffsets,
+        corr_offsets: &mut CorrectedTEXTOffsets<false>,
         hdr_uncorr: OriginalOffsetsPair,
         corr: TEXTCorrection<Self>,
         ignore: Self::IgnoreFlag,
         conf: &C,
     ) -> OptSegRes<Self>
     where
-        CorrectedTEXTOffsets: AsRef<HeaderOffsets<Self>>,
+        CorrectedTEXTOffsets<false>: AsRef<HeaderOffsets<Self>>,
         Self: IsDataOrAnalysis,
         C: AsRef<ReadDataKeywordsConfig> + AsRef<ReadOffsetConfig>,
         i128: From<Self::B> + From<Self::E>,

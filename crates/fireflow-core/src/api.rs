@@ -198,7 +198,9 @@ pub fn fcs_read_std_dataset(
 > {
     let start_time = Instant::now();
     let mut reader = io_to_log!(AnyReader::open(path, mmap));
-    reader.read_std_dataset(dataset_begin, scan_next_dataset, start_time, conf)
+    reader
+        .read_std_dataset(dataset_begin, scan_next_dataset, start_time, conf)
+        .map_ok_value(|(x, y, _)| (x, y))
 }
 
 /// Read DATA/ANALYSIS in FCS file using provided keywords.
@@ -1492,7 +1494,7 @@ impl FlatDatasetFromKwsOutput {
         reader: &mut AnyReader,
         new_version: Version,
         tx: &StdLookupTx,
-        corr_offsets: CorrectedTEXTOffsets,
+        corr_offsets: CorrectedTEXTOffsets<false>,
         original: &OriginalDatasetHeaderOffsets,
         scan_next_dataset: bool,
         start_time: Instant,
@@ -1718,7 +1720,7 @@ impl FlatTEXTOutput {
     /// Convert flat TEXT into standardized TEXT.
     pub(crate) fn into_std_text<C>(
         self,
-        corr_offsets: CorrectedTEXTOffsets,
+        corr_offsets: CorrectedTEXTOffsets<false>,
         read_text_end: Instant,
         conf: &C,
     ) -> WarningsAndErrorsResult<
@@ -1767,12 +1769,16 @@ impl FlatTEXTOutput {
     pub(crate) fn into_std_dataset<C>(
         self,
         reader: &mut AnyReader,
-        corr_offsets: CorrectedTEXTOffsets,
+        corr_offsets: CorrectedTEXTOffsets<false>,
         scan_next_dataset: bool,
         read_text_end: Instant,
         conf: &C,
     ) -> WarningsAndIOGroupResult<
-        (AnyCoreDataset, StdDatasetOutput),
+        (
+            AnyCoreDataset,
+            StdDatasetOutput,
+            CorrectedDatasetOffsets<true>,
+        ),
         AnyStdDatasetFromKeywordsWarning,
         AnyStdDatasetFromKeywordsError,
         (),
@@ -1810,7 +1816,7 @@ impl FlatTEXTOutput {
                 out.repair,
                 out.pseudo,
             );
-            (out.inner, dx)
+            (out.inner, dx, out.corrected_offsets)
         })
     }
 }
@@ -2551,7 +2557,7 @@ impl SuppTEXTOffsetsOutput {
         original_offsets: &OriginalOffsets,
         conf: &C,
     ) -> WarningsAndErrorsResult<
-        (Self, CorrectedTEXTOffsets),
+        (Self, CorrectedTEXTOffsets<false>),
         (),
         STextOffsetsWarning,
         STextOffsetsError,

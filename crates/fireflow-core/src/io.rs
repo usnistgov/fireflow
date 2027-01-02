@@ -61,7 +61,7 @@ pub enum AnyReader_<R> {
 #[new(visibility = "pub(crate)")]
 pub(crate) struct FlatTEXTOutputInner {
     pub(crate) output: FlatTEXTOutput,
-    pub(crate) offsets: CorrectedTEXTOffsets,
+    pub(crate) offsets: CorrectedTEXTOffsets<false>,
     pub(crate) read_end: Instant,
 }
 
@@ -86,7 +86,7 @@ impl AnyReader {
         start_time: Instant,
         conf: &ReadFlatTEXTConfig,
     ) -> WarningsAndIOGroupResult<
-        (FlatTEXTOutput, CorrectedTEXTOffsets),
+        (FlatTEXTOutput, CorrectedTEXTOffsets<false>),
         HeaderOrFlatTEXTWarning,
         HeaderOrFlatTextError,
         FlatTEXTSummary,
@@ -238,7 +238,11 @@ impl AnyReader {
         start_time: Instant,
         conf: &ReadStdDatasetConfig,
     ) -> WarningsAndIOGroupResult<
-        (AnyCoreDataset, StdDatasetOutput),
+        (
+            AnyCoreDataset,
+            StdDatasetOutput,
+            CorrectedDatasetOffsets<true>,
+        ),
         StdDatasetWarning,
         StdDatasetError,
         StdDatasetSummary,
@@ -280,13 +284,8 @@ impl AnyReader {
             let res = self.read_flat_text(dso, start_time, conf);
             let succ = split_log!(res);
             let ((ret, offsets), ()) = succ.resolve(|ws| warnings.extend(ws));
-            let scanned_next_dataset_begin = if scan_next_dataset {
-                let abs_pos = offsets.max_nondataset_offset();
-                io_to_log!(self.next_dataset_boundary(abs_pos))
-            } else {
-                None
-            };
-            dataset_begin = scanned_next_dataset_begin.or_else(|| offsets.next_dataset_begin());
+            let new_offsets = io_to_log!(offsets.scan_for_next_dataset0(self, scan_next_dataset));
+            dataset_begin = new_offsets.next_dataset_begin();
             if count >= skip.unwrap_or_default() {
                 outputs.push(ret);
             }
@@ -322,15 +321,6 @@ impl AnyReader {
             offset: *conf.as_ref(),
             shared: *conf.as_ref(),
         };
-        macro_rules! get_scanned {
-            ($pos:expr) => {
-                if scan_next_dataset {
-                    io_to_log!(self.next_dataset_boundary($pos))
-                } else {
-                    None
-                }
-            };
-        }
         while let Some(dso) = dataset_begin
             && abs_limit.is_none_or(|x| count < x)
         {
@@ -348,9 +338,9 @@ impl AnyReader {
                 // the world, but if they do exist then the buffer scanner needs
                 // to crunch through all of them just to get to the end of the
                 // dataset and find the next one.
-                let abs_pos = offsets.max_nondataset_offset();
-                let scanned_next_dataset_begin = get_scanned!(abs_pos);
-                dataset_begin = scanned_next_dataset_begin.or_else(|| offsets.next_dataset_begin());
+                let new_offsets =
+                    io_to_log!(offsets.scan_for_next_dataset0(self, scan_next_dataset));
+                dataset_begin = new_offsets.next_dataset_begin();
                 None
             } else {
                 let res = self
@@ -359,10 +349,9 @@ impl AnyReader {
                     .map_pure_errors(MultiStdTEXTError::from);
                 let ((ret, std_out, corr_offsets), ()) =
                     split_log!(res).resolve(|ws| warnings.extend(ws));
-                let abs_pos = corr_offsets.max_offset();
-                let scanned_next_dataset_begin = get_scanned!(abs_pos);
-                dataset_begin =
-                    scanned_next_dataset_begin.or_else(|| corr_offsets.next_dataset_begin());
+                let new_offsets =
+                    io_to_log!(corr_offsets.scan_for_next_dataset1(self, scan_next_dataset));
+                dataset_begin = new_offsets.next_dataset_begin();
                 Some((ret, std_out))
             };
             outputs.extend(nextdata_res);
@@ -394,8 +383,7 @@ impl AnyReader {
             start_time,
             conf,
             FlatDatasetSummary,
-            |s, o, n, t, c| s.read_flat_dataset(o, n, t, c).map_ok_value(|(x, _)| x),
-            |ret| ret.dataset.dataset_diagnostics.next_dataset_begin,
+            Self::read_flat_dataset,
         )
     }
 
@@ -419,12 +407,14 @@ impl AnyReader {
             start_time,
             conf,
             StdDatasetSummary,
-            Self::read_std_dataset,
-            |ret| ret.1.dataset.dataset_diagnostics.next_dataset_begin,
+            |s, b, n, t, c| {
+                s.read_std_dataset(b, n, t, c)
+                    .map_ok_value(|(x, y, z)| ((x, y), z))
+            },
         )
     }
 
-    fn read_nextdata_loop<X, W, E, Wi, Ei, G, C, Fsucc, Fnext>(
+    fn read_nextdata_loop<X, W, E, Wi, Ei, G, C, Fsucc>(
         &mut self,
         skip: Option<usize>,
         limit: Option<usize>,
@@ -433,7 +423,6 @@ impl AnyReader {
         conf: &C,
         g: G,
         mut f0: Fsucc,
-        mut fnext: Fnext,
     ) -> WarningsAndIOGroupResult<Vec<X>, W, E, G>
     where
         Fsucc: FnMut(
@@ -442,8 +431,8 @@ impl AnyReader {
             bool,
             Instant,
             &C,
-        ) -> WarningsAndIOGroupResult<X, Wi, Ei, G>,
-        Fnext: FnMut(&X) -> Option<DatasetBegin>,
+        )
+            -> WarningsAndIOGroupResult<(X, CorrectedDatasetOffsets<true>), Wi, Ei, G>,
         E: From<HeaderOrFlatTextError> + From<Ei>,
         W: From<HeaderOrFlatTEXTWarning> + From<Wi>,
         C: AsRef<ReadHeaderInnerConfig>
@@ -474,21 +463,16 @@ impl AnyReader {
                     .map_pure_errors(E::from)
                     .map_error(|e| e.set_group(g));
                 let ((_, offsets), ()) = split_log!(res).resolve(|ws| warnings.extend(ws));
-                let abs_pos = offsets.max_nondataset_offset();
-                let scanned_next_dataset_begin = if scan_next_dataset {
-                    io_to_log!(self.next_dataset_boundary(abs_pos))
-                } else {
-                    None
-                };
-                dataset_begin = scanned_next_dataset_begin.or_else(|| offsets.next_dataset_begin());
+                let new_offsets =
+                    io_to_log!(offsets.scan_for_next_dataset0(self, scan_next_dataset));
+                dataset_begin = new_offsets.next_dataset_begin();
                 None
             } else {
                 let res = f0(self, dso, scan_next_dataset, start_time, conf)
                     .map_commutative_warnings(W::from)
                     .map_pure_errors(E::from);
-                let (ret, ()) = split_log!(res).resolve(|ws| warnings.extend(ws));
-                dataset_begin =
-                    fnext(&ret).and_then(|next_dso| (next_dso.0 > 0).then_some(next_dso));
+                let ((ret, corr_offsets), ()) = split_log!(res).resolve(|ws| warnings.extend(ws));
+                dataset_begin = corr_offsets.next_dataset_begin();
                 Some(ret)
             };
             outputs.extend(nextdata_res);

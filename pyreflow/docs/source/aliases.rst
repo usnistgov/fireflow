@@ -16,6 +16,7 @@ These are types used to controlled how ``pyreflow`` parses FCS files.
 .. autotype:: pyreflow.typing.StdKeyPatterns
 .. autotype:: pyreflow.typing.SubPatterns
 .. autotype:: pyreflow.typing.StdKeyValues
+.. autotype:: pyreflow.typing.ProcessInvalidTimestep
 .. autotype:: pyreflow.typing.ProcessKeywordFailure
 .. autotype:: pyreflow.typing.OpticalOnlyKey
 .. autotype:: pyreflow.typing.ProcessOpticalOnlyKeys
@@ -73,6 +74,7 @@ Types to refer to keyword values after they are standardized/parsed.
 .. autotype:: pyreflow.typing.Timestep
 .. autotype:: pyreflow.typing.Trigger
 .. autotype:: pyreflow.typing.Unicode
+.. autotype:: pyreflow.typing.CSMode
 .. autotype:: pyreflow.typing.CsvFlags
 .. autotype:: pyreflow.typing.Compensation
 .. autotype:: pyreflow.typing.Spillover
@@ -94,6 +96,8 @@ Types to refer to keyword values after they are standardized/parsed.
 .. autotype:: pyreflow.typing.AnyFloatType
 .. autotype:: pyreflow.typing.AnyIntegerType
 
+.. autotype:: pyreflow.typing.Gate
+.. autotype:: pyreflow.typing.GatedMeasurements
 .. autotype:: pyreflow.typing.AppliedGates2_0
 .. autotype:: pyreflow.typing.AppliedGates3_0
 .. autotype:: pyreflow.typing.AppliedGates3_2
@@ -149,9 +153,10 @@ Types which are used to encode output after parsing an FCS file.
 .. autotype:: pyreflow.typing.HeaderOrSuppNamedOffsets
 .. autotype:: pyreflow.typing.SuppTEXTOffsetsOriginType
 .. autotype:: pyreflow.typing.TEXTOffsetsOriginType
-.. autotype:: pyreflow.typing.FinalOffsets
+.. autotype:: pyreflow.typing.FinalOffsetsPair
 .. autotype:: pyreflow.typing.FinalOtherOffsets
-.. autotype:: pyreflow.typing.OriginalOffsets
+.. autotype:: pyreflow.typing.OriginalOffsetsPair
+.. autotype:: pyreflow.typing.OriginalOthers
 .. autotype:: pyreflow.typing.CRCOutput
 .. autotype:: pyreflow.typing.FlankingSegmentName
 .. autotype:: pyreflow.typing.DarkBytes

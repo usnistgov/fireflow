@@ -19,8 +19,8 @@ Read *HEADER*
 
 Reading *HEADER* is straightforward.
 
-The returned object will be a :py:class:`~pyreflow.api.Header` object which
-contains the version and offsets.
+The returned object will be a :py:class:`~pyreflow.api.HeaderOutput` object
+which contains the version and offsets.
 
 This will also parse the *OTHER* offsets, although they are not shown in this
 example.
@@ -45,7 +45,7 @@ example.
        out = pf.api.fcs_read_header(f.name)
 
        # Show version as writtin in the first 6 bytes.
-       assert out.version == "FCS2.0"
+       assert out.metadata.version == "FCS2.0"
 
        # Show final offsets of the file.
        fo = out.final_offsets
@@ -55,7 +55,7 @@ example.
 
        # Show original offset of the file. NOTE: the end offset will be one
        # less than what is in the file if non-empty
-       oo = out.original_offsets
+       oo = out.metadata.original_offsets
        assert oo.text == (58, 100)
        assert oo.data == (0, 0)
        assert oo.analysis == (0, 0)
@@ -68,11 +68,11 @@ Read *TEXT* (flat mode)
 After reading *HEADER*, *TEXT* can be parsed as a flat list.
 
 This will return a :py:class:`~pyreflow.api.FlatTEXTOutput` which will contain
-the :py:class:`~pyreflow.api.Header` from the previous section, the keywords,
-and diagnostic data pertaining to the parse process (delimiter used, escape mode
-used, malformed keywords, etc). The keywords will be split into standard and
-nonstandard dictionaries, differentiated by those which start with a dollar
-sign.
+the :py:class:`~pyreflow.api.HeaderOutput` from the previous section, the
+keywords, and diagnostic data pertaining to the parse process (delimiter used,
+escape mode used, malformed keywords, etc). The keywords will be split into
+standard and nonstandard dictionaries, differentiated by those which start with
+a dollar sign.
 
 .. testcode:: python
 
@@ -126,7 +126,8 @@ This will return a :py:type:`~pyreflow.typing.AnyCoreTEXT` and a
 :py:class:`~pyreflow.api.StdTEXTOutput` corresponding to standardized *TEXT* and
 diagnostics output from the parse process respectively. The latter will have all
 the data accumulated from parsing *HEADER* and *TEXT* as described in the
-previous sections (:py:class:`~pyreflow.api.Header`, malformed keywords, etc).
+previous sections (:py:class:`~pyreflow.api.HeaderOutput`, malformed keywords,
+etc).
 
 .. testcode:: python
 

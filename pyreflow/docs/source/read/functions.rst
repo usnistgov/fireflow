@@ -158,7 +158,7 @@ Outputs
 These are neatly bundled classes of data returned by each of the functions
 above.
 
-.. autoclass:: pyreflow.api.Header
+.. autoclass:: pyreflow.api.HeaderOutput
    :members:
 
 .. autoclass:: pyreflow.api.FlatTEXTOutput
@@ -190,6 +190,9 @@ were identified with FCS files (example, keywords that were dropped because
 they could not be parsed). Use these to reverse-engineer what problems an
 FCS file may have.
 
+.. autoclass:: pyreflow.api.HeaderMetadata
+   :members:
+
 .. autoclass:: pyreflow.api.FlatTEXTDiagnostics
    :members:
 
@@ -213,13 +216,10 @@ Offset Outputs
 
 Data corresponding to the offsets that were used to parse an FCS file.
 
-.. autoclass:: pyreflow.api.OriginalHeaderOffsets
+.. autoclass:: pyreflow.api.OriginalOffsets
    :members:
 
-.. autoclass:: pyreflow.api.FinalHeaderOffsets
-   :members:
-
-.. autoclass:: pyreflow.api.HeaderAndSuppOffsets
+.. autoclass:: pyreflow.api.FinalOffsets
    :members:
 
 .. autoclass:: pyreflow.api.DatasetOffsets

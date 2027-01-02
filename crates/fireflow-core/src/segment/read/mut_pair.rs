@@ -10,7 +10,7 @@ use super::{
     NamedOffsets, NonEmptyOffsets, OffsetsOverflow, OffsetsOverlap, OverflowResult, OverlapResult,
 };
 
-use super::dataset_offsets::DatasetOffsetsFromNextdata;
+use super::dataset_offsets_from_nextdata::DatasetOffsetsFromNextdata;
 
 use crate::types::byte_offsets::SegmentOffsetPair;
 

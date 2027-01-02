@@ -8,6 +8,8 @@
 //! 1. Offsets do not overlap each other or HEADER.
 //! 2. Offsets do not run past the end of the file or dataset (if known).
 
+use super::dataset_offsets_from_filelen::{DatasetOffsetEOFError, DatasetOffsetsFromFileLen};
+use super::dataset_offsets_from_nextdata::{DatasetNextdataEOFError, DatasetOffsetsFromNextdata};
 use super::{
     AnyAnalysisOffsets, AnyDataOffsets, AnyNonEmptyDataOffsetsMut, AnyOffsets, AnyRegion,
     AreNamedOffsets, DatasetOverflowError, FinalOffsets, FinalOffsetsPair, FinalOtherOffsets,
@@ -19,10 +21,6 @@ use super::{
     OverflowResult, OverlapResult, PrimaryNonEmptyTextOffsets, PrimaryTextOffsets,
     SuppTextOffsetsName, SuppToHeaderOffsetsOverlap, SupplementalTextOffsets, TEXTOffsets,
     TextOffsetsName, TextToHeaderOffsetsOverlap, TextToHeaderOrSuppOffsetsOverlap,
-};
-
-use super::dataset_offsets::{
-    DatasetNextdataEOFError, DatasetOffsetEOFError, DatasetOffsetsFromNextdata, NaiveDatasetOffsets,
 };
 
 use crate::convert::InstantExt as _;
@@ -134,7 +132,7 @@ pub type CorrectedNonEmptyHeaderOffsets = CorrectedOffsets_<
     (),
     HeaderDataOffsets,
     HeaderAnalysisOffsets,
-    NaiveDatasetOffsets,
+    DatasetOffsetsFromFileLen,
 >;
 
 /// Offsets after $NEXTDATA has been found and applied.
@@ -221,7 +219,7 @@ pub enum NonEmptyTEXTError {
 #[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
 pub struct PrimaryTEXTOverflowError {
     pair: SegmentOffsetPair,
-    dataset_offsets: NaiveDatasetOffsets,
+    dataset_offsets: DatasetOffsetsFromFileLen,
     overflow: NonZeroNBytes,
 }
 
@@ -412,7 +410,7 @@ impl CorrectedHeaderOffsets {
         // First, try to add file length. If the starting offset is beyond EOF,
         // throw error.
         let dataset_begin = self.dataset_offsets;
-        let dataset_offsets = NaiveDatasetOffsets::try_new(dataset_begin, file_len)?;
+        let dataset_offsets = DatasetOffsetsFromFileLen::try_new(dataset_begin, file_len)?;
         let dataset_nbytes = dataset_offsets.nbytes();
         let dataset_end = RelativeOffset(dataset_nbytes.0);
 
@@ -805,10 +803,10 @@ impl CorrectedTEXTOffsets {
         dataset_begin: DatasetBegin,
     ) -> ErrorsResult<Self, (), NewCorrectedTEXTOffsetsError> {
         // First, make dataset bounds and test all offsets to see if they fit.
-        let offsets_res = NaiveDatasetOffsets::try_new(dataset_begin, file_len)
+        let offsets_res = DatasetOffsetsFromFileLen::try_new(dataset_begin, file_len)
             .map_err(NewCorrectedTEXTOffsetsError::from)
-            .and_then(|naive| {
-                DatasetOffsetsFromNextdata::try_new(naive, nextdata)
+            .and_then(|from_fl| {
+                DatasetOffsetsFromNextdata::try_new(from_fl, nextdata)
                     .map_err(NewCorrectedTEXTOffsetsError::from)
             })
             .and_then(|dataset_offsets| {

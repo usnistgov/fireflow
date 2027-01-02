@@ -2,7 +2,8 @@
 
 mod abs_pair;
 mod corr_offsets;
-mod dataset_offsets;
+mod dataset_offsets_from_filelen;
+mod dataset_offsets_from_nextdata;
 mod mut_pair;
 
 pub use self::corr_offsets::{

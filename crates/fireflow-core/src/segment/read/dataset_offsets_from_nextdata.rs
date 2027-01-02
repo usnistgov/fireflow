@@ -1,25 +1,28 @@
+use super::dataset_offsets_from_filelen::DatasetOffsetsFromFileLen;
+
 use crate::segment::{DatasetBegin, DatasetLen};
 use crate::text::keywords::Nextdata;
 use crate::types::byte_offsets::DatasetOffsetPair;
 
 use derive_new::New;
-use fireflow_types::offset::{AbsoluteOffset, FileNBytes, NBytes};
+use fireflow_types::offset::{FileNBytes, NBytes};
 
 use thiserror::Error;
 
 #[cfg(feature = "python")]
 use {fireflow_core_proc::DisplayAsPyErr, fireflow_types::python as py};
 
-// TODO moveme to own module
-/// The begin/end offsets of an FCS dataset based on file length.
-#[derive(PartialEq, Clone, Copy, Debug)]
-pub struct NaiveDatasetOffsets(DatasetOffsetPair);
-
 /// The begin/end offsets of an FCS dataset after considering $NEXTDATA.
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub struct DatasetOffsetsFromNextdata {
     /// The offsets of the dataset.
     offsets: DatasetOffsetPair,
+
+    /// The length of the file in bytes.
+    ///
+    /// Offsets are validated to fit within this length.
+    file_len: FileNBytes,
+
     /// `true` if $NEXTDATA was used for the ending offset.
     ///
     /// `false` if ending offset is derived from file length. This case also
@@ -28,13 +31,7 @@ pub struct DatasetOffsetsFromNextdata {
     from_nextdata: bool,
 }
 
-/// Error when $NEXTDATA is before the ending offset of primary TEXT.
-#[derive(Debug, Error, PartialEq, Clone)]
-#[error("dataset offset ({0}) exceeds length of file ({1} bytes)")]
-#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
-#[cfg_attr(feature = "python", pyerr(py::ConfigError))]
-pub struct DatasetOffsetEOFError(DatasetBegin, FileNBytes);
-
+/// Error when dataset end from $NEXTDATA exceeds EOF.
 #[derive(New, Error, Debug, PartialEq, Clone)]
 #[error(
     "dataset offset ({dataset_offset}) + new length from $NEXTDATA \
@@ -48,36 +45,6 @@ pub struct DatasetNextdataEOFError {
     file_len: FileNBytes,
 }
 
-impl NaiveDatasetOffsets {
-    pub(crate) fn try_new(
-        begin: AbsoluteOffset,
-        file_len: FileNBytes,
-    ) -> Result<Self, DatasetOffsetEOFError> {
-        DatasetOffsetPair::try_new_with_file_len(begin, file_len)
-            .map(Self)
-            .ok_or(DatasetOffsetEOFError(begin, file_len))
-    }
-
-    // TODO not DRY
-    pub(crate) fn begin(&self) -> AbsoluteOffset {
-        self.0.begin()
-    }
-
-    // pub(crate) fn end(&self) -> AbsoluteOffset {
-    //     self.0.end()
-    // }
-
-    pub(crate) fn nbytes(&self) -> NBytes {
-        self.0.nbytes()
-    }
-
-    // These offsets are unique in that the ending offset is equal to the file
-    // length, hence specialized method to make code less error-prone.
-    pub(crate) fn file_len(&self) -> FileNBytes {
-        FileNBytes(self.0.end().0)
-    }
-}
-
 impl DatasetOffsetsFromNextdata {
     /// Convert naive offsets to $NEXTDATA-aware offsets.
     ///
@@ -85,7 +52,7 @@ impl DatasetOffsetsFromNextdata {
     /// $NEXTDATA exists and is non-zero, update the ending to that of $NEXTDATA
     /// and flag accordingly.
     pub(crate) fn try_new(
-        offsets: NaiveDatasetOffsets,
+        offsets: DatasetOffsetsFromFileLen,
         nextdata: Option<Nextdata>,
     ) -> Result<Self, DatasetNextdataEOFError> {
         let begin = offsets.begin();
@@ -99,6 +66,7 @@ impl DatasetOffsetsFromNextdata {
                     .expect("length is at most equal to that of the input offsets");
                 Ok(Self {
                     offsets: new_offsets,
+                    file_len,
                     from_nextdata: true,
                 })
             } else {
@@ -106,7 +74,8 @@ impl DatasetOffsetsFromNextdata {
             }
         } else {
             Ok(Self {
-                offsets: offsets.0,
+                offsets: offsets.inner(),
+                file_len,
                 from_nextdata: false,
             })
         }

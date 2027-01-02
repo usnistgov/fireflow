@@ -107,7 +107,6 @@
 // * width: The value of $PnB
 
 use crate::convert::InstantExt as _;
-use crate::header::CorrectedDatasetOffsets;
 use crate::io::{AnyReader, AnyReader_};
 use crate::logging::{
     Error2, Error3, ErrorGroup, ErrorsResult, IOAnonErrorGroup, IOErrorGroup, IOResult,
@@ -121,9 +120,11 @@ use crate::meas::{
     VNamedTemporalsAndOpticalsWithScale, VersionMeasSet, wrap_scaled_opticals,
 };
 use crate::segment::read::{
-    AnyNonEmptyDataOffsets, AnyNonEmptyDataOffsetsMut, IsAbsoluteOffsetPair as _,
-    IsOffsetPair as _, NonEmptyOffsets, OffsetsFromAnywhere, TruncateResult,
+    AnyNonEmptyDataOffsets, AnyNonEmptyDataOffsetsMut, CorrectedDatasetOffsets,
+    IsAbsoluteOffsetPair as _, IsOffsetPair as _, NonEmptyOffsets, OffsetsFromAnywhere,
+    TruncateResult,
 };
+use crate::segment::write::WriteFCSDigest;
 use crate::std_index::index::StdLookupTx;
 use crate::text::byteord::{
     AnyByteOrder, ArgBytes, ArrayByteOrd, ArrayByteOrd_, BitsOrChars, ByteOrdToSizedError, Bytes,
@@ -157,7 +158,6 @@ use crate::types::finite_float::{
     DecimalToFloatError, FiniteF32, FiniteF64, FiniteF64toF32Error, FiniteFloat,
     U64ToFiniteFloatError,
 };
-use crate::types::read_state::WriteFCSDigest;
 
 use fireflow_core_proc::{IntoInner, impl_generic_enum_from};
 use fireflow_types::config::{

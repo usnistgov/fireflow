@@ -1,7 +1,17 @@
 //! Types and methods to deal with offsets when reading FCS files.
 
 mod abs_pair;
+mod corr_offsets;
+mod dataset_offsets;
 mod mut_pair;
+
+pub use self::corr_offsets::{
+    AddDataAndAnalysisError, CRCError, CheckNextdataError, CorrectedDatasetOffsets,
+    CorrectedHeaderOffsets, CorrectedNextdataHeaderOffsets, CorrectedNonEmptyHeaderOffsets,
+    CorrectedTEXTOffsets, FailedChecksumError, FinalOffsetsError, HeaderOffsetsValidationError,
+    MissingCRCError, NewCorrectedTEXTOffsetsError, NonEmptyTEXTError, TEXTOffsetsToAnyError,
+    TextToHeaderOrSuppOffsetsValidationError, TruncateSuppTEXTOffsetsError,
+};
 
 use self::abs_pair::AbsoluteNEOffsetPair;
 pub(crate) use self::abs_pair::TruncateResult;
@@ -9,13 +19,13 @@ pub use self::mut_pair::NonEmptyOffsetsMut;
 
 use crate::core::{DarkBytes, TEXTOffsetsOrigin};
 use crate::fixed_vec::OneOrTwo;
-use crate::header::{CorrectedTEXTOffsets, HEADER_LEN, OtherOffsetsAndWidth};
+use crate::header::{HEADER_LEN, OtherOffsetsAndWidth};
 use crate::io::AnyReader;
 use crate::logging::{
     CommutativeResultIter as _, ErrorsResult, IOErrorGroup, LogResult, ResultExt as _,
     SwitchableErrorsResult, WarningsAndErrorsResult, WarningsAndIOGroupResult, io_to_log,
 };
-use crate::segment::KeyedOffsets;
+use crate::segment::{DatasetBegin, KeyedOffsets};
 use crate::std_index::index::StdLookupTx;
 use crate::text::keywords::ValueToStdKey;
 use crate::text::lookup::{
@@ -24,7 +34,6 @@ use crate::text::lookup::{
 };
 use crate::types::ascii_uint::{ParseFixedUintError, UintSpacePad20, ascii_str_from_bytes};
 use crate::types::byte_offsets::SegmentOffsetPair;
-use crate::types::read_state::{DatasetOffset, HeaderReader};
 use crate::types::string_or_bytes::NEStringOrBytes;
 use crate::types::vecmap::{NEVecMap, VecMap};
 
@@ -36,7 +45,7 @@ use fireflow_types::config::{
 use fireflow_types::keywords::Version;
 use fireflow_types::num::ToUsizeExt as _;
 use fireflow_types::offset::{
-    AbsoluteOffset, NBytes, NonZeroNBytes, RelativeOffset, SubNBytes as _,
+    AbsoluteOffset, AddNBytes as _, NBytes, NonZeroNBytes, RelativeOffset, SubNBytes as _,
 };
 use fireflow_types::other_width::{MIN_OTHER_WIDTH, OtherWidth};
 use fireflow_types::segment::{
@@ -304,21 +313,21 @@ pub struct OffsetsFromAnywhere;
 #[derive(New)]
 pub struct NewOffsetsConfig<I, S> {
     corr: OffsetsCorrection<I, S>,
-    dataset_offset: DatasetOffset,
+    dataset_begin: DatasetBegin,
     allow_pseudoempty: AllowPseudoempty,
 }
 
 impl<I, S> NewOffsetsConfig<I, S> {
     fn from_read_config<C>(
         corr: OffsetsCorrection<I, S>,
-        dataset_offset: DatasetOffset,
+        dataset_begin: DatasetBegin,
         conf: &C,
     ) -> Self
     where
         C: AsRef<ReadOffsetConfig>,
     {
         let oconf = conf.as_ref();
-        Self::new(corr, dataset_offset, oconf.allow_pseudoempty)
+        Self::new(corr, dataset_begin, oconf.allow_pseudoempty)
     }
 }
 
@@ -531,7 +540,7 @@ pub struct OtherOffsetsNoBytesError {
 pub struct NewOffsetPairError {
     coords: (i128, i128),
     correction: (i32, i32),
-    dataset_offset: DatasetOffset,
+    dataset_begin: DatasetBegin,
     location: AnyRegion,
     src: AnySrc,
     error_type: NewOffsetErrorType,
@@ -550,7 +559,7 @@ impl fmt::Display for NewOffsetPairError {
         let x1 = self.coords.1;
         let c0 = self.correction.0;
         let c1 = self.correction.1;
-        let dso = self.dataset_offset;
+        let dso = self.dataset_begin;
         let src = self.src;
         let loc = self.location;
         let offset_data = format!("coords=({x0}, {x1}), correction=({c0}, {c1}), offset={dso}");
@@ -893,7 +902,7 @@ pub(crate) trait KeyedSegmentInner: KeyedOffsets + HasRegion {
         x0: i128,
         x1: i128,
         corr: TEXTCorrection<Self>,
-        dataset_begin: DatasetOffset,
+        dataset_begin: DatasetBegin,
         conf: &C,
     ) -> (
         Result<Offsets<Self, OffsetsFromTEXT>, NewOffsetPairError>,
@@ -940,7 +949,7 @@ where
     fn with_req_pair<C>(
         pair: ReqPair<Self::B, Self::E>,
         corr: TEXTCorrection<Self>,
-        dataset_offset: DatasetOffset,
+        dataset_begin: DatasetBegin,
         conf: &C,
     ) -> PairResult<Self, ReqSegmentKeyError<Self::B, Self::E>>
     where
@@ -951,7 +960,7 @@ where
     {
         match pair {
             Ok((x0, x1)) => {
-                let (res, raw) = Self::pair_to_offsets(x0, x1, corr, dataset_offset, conf);
+                let (res, raw) = Self::pair_to_offsets(x0, x1, corr, dataset_begin, conf);
                 match res {
                     Ok(final_pair) => PairResult::Valid(final_pair, raw),
                     Err(e) => PairResult::Malformed(raw, e),
@@ -1212,7 +1221,7 @@ where
     fn with_opt_pair<C>(
         pair: OptPair<Self::B, Self::E>,
         corr: TEXTCorrection<Self>,
-        dataset_begin: DatasetOffset,
+        dataset_begin: DatasetBegin,
         conf: &C,
     ) -> WithOptPairResult<Self>
     where
@@ -1643,7 +1652,15 @@ impl<I, S> Default for Offsets<I, S> {
 }
 
 impl<I, S> Offsets<I, S> {
-    pub(crate) fn from_pair(dataset_begin: DatasetOffset, pair: SegmentOffsetPair) -> Option<Self> {
+    pub(crate) fn dataset_begin(&self) -> Option<AbsoluteOffset> {
+        if let InnerOffsets::NonEmpty(x) = &self.inner {
+            Some(x.dataset_begin())
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn from_pair(dataset_begin: DatasetBegin, pair: SegmentOffsetPair) -> Option<Self> {
         InnerOffsets::from_pair(dataset_begin, pair).map(Self::new)
     }
 
@@ -1722,7 +1739,7 @@ impl<I, S> Offsets<I, S> {
 }
 
 impl InnerOffsets {
-    pub(crate) fn from_pair(dataset_begin: DatasetOffset, pair: SegmentOffsetPair) -> Option<Self> {
+    pub(crate) fn from_pair(dataset_begin: DatasetBegin, pair: SegmentOffsetPair) -> Option<Self> {
         if pair.nbytes().is_empty() {
             Some(Self::Empty)
         } else {
@@ -1737,7 +1754,7 @@ impl InnerOffsets {
     ) -> Result<Self, NewOffsetPairError> {
         let corr = &conf.corr;
 
-        let o = conf.dataset_offset;
+        let o = conf.dataset_begin;
         let c = (corr.begin(), corr.end());
 
         let err = |t| NewOffsetPairError::new((begin, end), c, o, I::REGION, S::SRC, t);
@@ -1781,7 +1798,7 @@ impl InnerOffsets {
             let ne = AbsoluteNEOffsetPair::try_new(
                 new_begin.into(),
                 new_length.into(),
-                conf.dataset_offset,
+                conf.dataset_begin,
             )
             .ok_or(err(NewOffsetErrorType::OverflowU64))?;
             Ok(Self::NonEmpty(ne))
@@ -1833,12 +1850,12 @@ impl<I, S> NonEmptyOffsets<I, S> {
 
 impl<I: Copy> HeaderOffsets<I> {
     pub(crate) fn read_primary<C>(
+        dataset_begin: DatasetBegin,
         buf0: [u8; 8],
         buf1: [u8; 8],
         is_text: bool,
         corr: HeaderCorrection<I>,
         version: Version,
-        reader: &HeaderReader,
         conf: &C,
     ) -> ErrorsResult<(Self, OriginalOffsetsPair), (), HeaderOffsetsError>
     where
@@ -1846,7 +1863,7 @@ impl<I: Copy> HeaderOffsets<I> {
         I: HasRegion + Copy,
     {
         let hconf: &ReadHeaderInnerConfig = conf.as_ref();
-        let seg_conf = NewOffsetsConfig::from_read_config(corr, reader.dataset_begin(), conf);
+        let seg_conf = NewOffsetsConfig::from_read_config(corr, dataset_begin, conf);
 
         let parse_one = |bs: [u8; 8], is_begin| {
             // TEXT segment should never be blank
@@ -1905,8 +1922,8 @@ impl<I: Copy> HeaderOffsets<I> {
 
 impl OtherOffsets20 {
     pub(crate) fn read_others<C>(
-        reader: &mut HeaderReader,
-        begin_pos: AbsoluteOffset,
+        reader: &mut AnyReader,
+        dataset_begin: DatasetBegin,
         first_seg_begin: RelativeOffset,
         conf: &C,
     ) -> WarningsAndIOGroupResult<OtherOffsetOutput, GuessOtherWidthError, HeaderOffsetsError, ()>
@@ -1914,7 +1931,9 @@ impl OtherOffsets20 {
         C: AsRef<ReadHeaderInnerConfig> + AsRef<ReadOffsetConfig>,
     {
         let hconf: &ReadHeaderInnerConfig = conf.as_ref();
-        let dso = reader.dataset_begin();
+        let other_begin = dataset_begin
+            .checked_add_nbytes(NBytes(u64::from(HEADER_LEN)))
+            .expect("this should be less than file length and therefore will not overflow");
 
         // Get maximum length of OTHER offset region according to first required
         // offset. If zero, exit early.
@@ -1940,8 +1959,7 @@ impl OtherOffsets20 {
         // will result in the OTHER segments themselves being read twice (here
         // they will be read and ignored).
         let buf_res = reader
-            .reader_mut()
-            .read_ne_bytes_checked(begin_pos, max_other_len)
+            .read_ne_bytes_checked(other_begin, max_other_len)
             // ASSUME this will always be at byte 58 (that's what the error says)
             .map_err(|e| {
                 e.fmap_once(|remaining| {
@@ -2027,7 +2045,8 @@ impl OtherOffsets20 {
                     .take(limit)
                     .enumerate()
                     .filter_map(|(i, ((buf0, buf1), corr))| {
-                        let seg_conf = NewOffsetsConfig::from_read_config(corr, dso, conf);
+                        let seg_conf =
+                            NewOffsetsConfig::from_read_config(corr, dataset_begin, conf);
                         let all_are = |c| buf0.iter().chain(buf1.iter()).all(|&x| x == c);
                         (!(all_are(b'\0') || all_are(b' ') || all_are(b'0'))).then(|| {
                             Self::parse_other(buf0, buf1, &seg_conf)

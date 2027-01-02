@@ -1,6 +1,6 @@
+use crate::segment::{DatasetBegin, DatasetLen};
 use crate::text::keywords::Nextdata;
 use crate::types::byte_offsets::DatasetOffsetPair;
-use crate::types::read_state::{DatasetLen, DatasetOffset};
 
 use derive_new::New;
 use fireflow_types::offset::{AbsoluteOffset, FileNBytes, NBytes};
@@ -33,7 +33,7 @@ pub struct DatasetOffsetsFromNextdata {
 #[error("dataset offset ({0}) exceeds length of file ({1} bytes)")]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::ConfigError))]
-pub struct DatasetOffsetEOFError(DatasetOffset, FileNBytes);
+pub struct DatasetOffsetEOFError(DatasetBegin, FileNBytes);
 
 #[derive(New, Error, Debug, PartialEq, Clone)]
 #[error(
@@ -43,7 +43,7 @@ pub struct DatasetOffsetEOFError(DatasetOffset, FileNBytes);
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
 #[cfg_attr(feature = "python", pyerr(py::ConfigError))]
 pub struct DatasetNextdataEOFError {
-    dataset_offset: DatasetOffset,
+    dataset_offset: DatasetBegin,
     dataset_len: DatasetLen,
     file_len: FileNBytes,
 }

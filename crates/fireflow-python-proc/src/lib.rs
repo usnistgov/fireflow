@@ -109,7 +109,7 @@ pub fn def_fcs_read_header(input: TokenStream) -> TokenStream {
         .arg(DocArg::new_path_param(true))
         .args(header_args)
         .args(offset_args)
-        .arg(DocArg::new_dataset_offset_param(true))
+        .arg(DocArg::new_dataset_begin_param(true))
         .returns(DocReturn::new(PyClass::new_py(["api"], "HeaderOutput")).exc([exc]));
 
     let stub = doc.impl_function_stub("fcs_read_header");
@@ -126,7 +126,7 @@ pub fn def_fcs_read_header(input: TokenStream) -> TokenStream {
             let header = #header_conf { #(#header_recs),* };
             let offset = #offset_conf { #(#offset_recs),* };
             let conf = #conf_path { header, offset };
-            let header = #fun_path(&path, dataset_offset, &conf).py_resolve_commutative()?;
+            let header = #fun_path(&path, dataset_begin, &conf).py_resolve_commutative()?;
             Ok(header.into())
         }
     }
@@ -147,7 +147,7 @@ pub fn def_fcs_read_flat_text(input: TokenStream) -> TokenStream {
         DocArgParam::new_read_offset_config_params(None);
     let (flat_conf, flat_args, flat_recs, _) = DocArgParam::new_read_flat_config_params();
     let (shared_conf, shared_args, shared_recs, _) = DocArgParam::new_shared_config_params();
-    let dataset_offset_arg = DocArg::new_dataset_offset_param(true);
+    let dataset_begin_arg = DocArg::new_dataset_begin_param(true);
 
     let skip_arg = DocArg::new_skip_param("Number of datasets to skip");
     let limit_arg = DocArg::new_limit_param("Parse up to this many datasets");
@@ -172,7 +172,7 @@ pub fn def_fcs_read_flat_text(input: TokenStream) -> TokenStream {
     ))
     .arg(path_arg.clone())
     .args(conf_args.clone())
-    .arg(dataset_offset_arg)
+    .arg(dataset_begin_arg)
     .arg(mmap_arg.clone())
     .returns(DocReturn::new(ret_pt.clone()).exc(xs.clone()));
 
@@ -211,7 +211,7 @@ pub fn def_fcs_read_flat_text(input: TokenStream) -> TokenStream {
         #one_doc
         pub fn fcs_read_flat_text(#one_fun_args) -> #one_ret_path {
             #conf_q
-            Ok(#fun_one_path(&path, dataset_offset, mmap, &conf).py_resolve_commutative()?.into())
+            Ok(#fun_one_path(&path, dataset_begin, mmap, &conf).py_resolve_commutative()?.into())
         }
 
         #[pyfunction]
@@ -243,7 +243,7 @@ pub fn def_fcs_read_std_text(input: TokenStream) -> TokenStream {
     let (layout_conf, layout_args, layout_recs, _) =
         DocArgParam::new_read_data_schema_config_params(None);
     let (shared_conf, shared_args, shared_recs, _) = DocArgParam::new_shared_config_params();
-    let dataset_offset_arg = DocArg::new_dataset_offset_param(true);
+    let dataset_begin_arg = DocArg::new_dataset_begin_param(true);
 
     let conf_args = header_args
         .into_iter()
@@ -280,7 +280,7 @@ pub fn def_fcs_read_std_text(input: TokenStream) -> TokenStream {
     ))
     .arg(path_arg.clone())
     .args(conf_args.clone())
-    .arg(dataset_offset_arg)
+    .arg(dataset_begin_arg)
     .arg(mmap_arg.clone())
     .returns(DocReturn::new(pt_ret.clone()).exc(xs.clone()));
 
@@ -322,7 +322,7 @@ pub fn def_fcs_read_std_text(input: TokenStream) -> TokenStream {
         #one_doc
         pub fn fcs_read_std_text(#one_fun_args) -> #one_ret_path {
             #conf_q
-            let (core, data) = #fun_one_path(&path, dataset_offset, mmap, &conf).py_resolve_commutative()?;
+            let (core, data) = #fun_one_path(&path, dataset_begin, mmap, &conf).py_resolve_commutative()?;
             Ok((core.into(), data.into()))
         }
 
@@ -356,7 +356,7 @@ pub fn def_fcs_read_flat_dataset(input: TokenStream) -> TokenStream {
         DocArgParam::new_read_data_schema_config_params(None);
     let (data_conf, data_args, data_recs, _) = DocArgParam::new_read_dataset_config_params(None);
     let (shared_conf, shared_args, shared_recs, _) = DocArgParam::new_shared_config_params();
-    let dataset_offset_arg = DocArg::new_dataset_offset_param(true);
+    let dataset_begin_arg = DocArg::new_dataset_begin_param(true);
 
     let skip_arg = DocArg::new_skip_param(format!(
         "Number of datasets to skip. The {HEADER} and {TEXT} from skipped \
@@ -394,7 +394,7 @@ pub fn def_fcs_read_flat_dataset(input: TokenStream) -> TokenStream {
     let one_doc = DocString::new_fun("Read one dataset from FCS file in flat mode.")
         .arg(path_arg.clone())
         .args(conf_args.clone())
-        .arg(dataset_offset_arg)
+        .arg(dataset_begin_arg)
         .arg(scan_arg.clone())
         .arg(mmap_arg.clone())
         .returns(DocReturn::new(pt_data_ret.clone()).exc(xs.clone()));
@@ -447,7 +447,7 @@ pub fn def_fcs_read_flat_dataset(input: TokenStream) -> TokenStream {
         #one_doc
         pub fn fcs_read_flat_dataset(#one_fun_args) -> #one_ret_path {
             #conf_q
-            Ok(#fun_one_path(&path, dataset_offset, scan, mmap, &conf).py_resolve_commutative()?.into())
+            Ok(#fun_one_path(&path, dataset_begin, scan, mmap, &conf).py_resolve_commutative()?.into())
         }
 
         #[pyfunction]
@@ -493,7 +493,7 @@ pub fn def_fcs_read_std_dataset(input: TokenStream) -> TokenStream {
         DocArgParam::new_read_dataset_config_params(None);
     let (shared_conf, shared_args, shared_recs, shared_fields) =
         DocArgParam::new_shared_config_params();
-    let dataset_offset_arg = DocArg::new_dataset_offset_param(true);
+    let dataset_begin_arg = DocArg::new_dataset_begin_param(true);
 
     let conf_args = header_args
         .into_iter()
@@ -532,7 +532,7 @@ pub fn def_fcs_read_std_dataset(input: TokenStream) -> TokenStream {
     let one_doc = DocString::new_fun("Read one standardized dataset from FCS file.")
         .arg(path_arg.clone())
         .args(conf_args.clone())
-        .arg(dataset_offset_arg)
+        .arg(dataset_begin_arg)
         .arg(scan_arg.clone())
         .arg(mmap_arg.clone())
         .returns(DocReturn::new(pt_ret.clone()).exc(xs.clone()));
@@ -585,7 +585,7 @@ pub fn def_fcs_read_std_dataset(input: TokenStream) -> TokenStream {
         #one_doc
         pub fn fcs_read_std_dataset(#one_fun_args) -> #one_ret_path {
             #conf_q
-            let (core, data) = #fun_one_path(&path, dataset_offset, scan, mmap, &conf)
+            let (core, data) = #fun_one_path(&path, dataset_begin, scan, mmap, &conf)
                 .py_resolve_commutative()?;
             Ok((core.into(), data.into()))
         }
@@ -619,7 +619,7 @@ pub fn def_fcs_read_flat_dataset_with_keywords(input: TokenStream) -> TokenStrea
     let analysis = DocArg::new_final_offset_pair_param("analysis", AnySegment::Analysis);
     let other = DocArg::new_other_offset_pairs_param(true);
     let nextdata = DocArg::new_nextdata_param(true);
-    let dataset_begin = DocArg::new_dataset_offset_param(true);
+    let dataset_begin = DocArg::new_dataset_begin_param(true);
     let scan_next_dataset_arg = DocArg::new_scan_param();
     let mmap_arg = DocArg::new_mmap_param();
 
@@ -690,7 +690,7 @@ pub fn def_fcs_read_flat_dataset_with_keywords(input: TokenStream) -> TokenStrea
                 analysis,
                 others,
                 nextdata,
-                dataset_offset,
+                dataset_begin,
                 scan,
                 mmap,
                 &conf
@@ -778,7 +778,7 @@ pub fn def_fcs_scan_dataset_boundaries(input: TokenStream) -> TokenStream {
     let mmap_arg = DocArg::new_mmap_param();
 
     let ret = DocReturn::new(PyList::new1(
-        PyTuple::new1(PyAlias::new_version()).add(PyInt::new_dataset_offset()),
+        PyTuple::new1(PyAlias::new_version()).add(PyInt::new_dataset_begin()),
     ))
     .desc("A list of pairs (version and offset) corresponding to each dataset in the file.");
 
@@ -1022,8 +1022,8 @@ pub fn impl_py_header_metadata(input: TokenStream) -> TokenStream {
     let path = parse_macro_input!(input as Path);
     let name = path.segments.last().unwrap().ident.clone();
 
-    let dataset_offset =
-        DocArg::new_dataset_offset_param(false).into_ro(|_, _| quote!(self.0.dataset_offset));
+    let dataset_begin =
+        DocArg::new_dataset_begin_param(false).into_ro(|_, _| quote!(self.0.dataset_begin));
 
     let version = DocArgROIvar::new_version_ivar();
 
@@ -1055,14 +1055,7 @@ pub fn impl_py_header_metadata(input: TokenStream) -> TokenStream {
         |_, _| quote!(self.0.read_header_ns),
     );
 
-    let args = [
-        dataset_offset,
-        version,
-        original_offsets,
-        overlaps,
-        dark,
-        ns,
-    ];
+    let args = [dataset_begin, version, original_offsets, overlaps, dark, ns];
 
     let doc = DocString::new_class(format!(
         "The {HEADER} segment metadata from an FCS dataset."
@@ -1073,7 +1066,7 @@ pub fn impl_py_header_metadata(input: TokenStream) -> TokenStream {
         quote! {
             fn new(#fun_args) -> Self {
                 #path::new(
-                    dataset_offset,
+                    dataset_begin,
                     version.into(),
                     original_offsets.into(),
                     overlaps.into_iter().map(Into::into).collect(),
@@ -1908,7 +1901,7 @@ pub fn impl_py_repair_diagnostics(input: TokenStream) -> TokenStream {
 
 #[proc_macro]
 pub fn impl_py_read_dataset_diagnostics(input: TokenStream) -> TokenStream {
-    const NEXT_DATASET_OFFSET: &str = "next_dataset_offset";
+    const NEXT_DATASET_BEGIN: &str = "next_dataset_begin";
     let path = parse_macro_input!(input as Path);
     let name = path.segments.last().unwrap().ident.clone();
 
@@ -1976,16 +1969,16 @@ pub fn impl_py_read_dataset_diagnostics(input: TokenStream) -> TokenStream {
         |_, _| quote!(self.0.dataset_len),
     );
 
-    let next_dataset_offset = DocArg::new_ivar_ro(
-        NEXT_DATASET_OFFSET,
-        PyOpt::new1(PyInt::new_dataset_offset()),
+    let next_dataset_begin = DocArg::new_ivar_ro(
+        NEXT_DATASET_BEGIN,
+        PyOpt::new1(PyInt::new_dataset_begin()),
         format!(
             "The offset of the next dataset if it exists. This can be \
              obtained either from {NEXTDATA} or by manually scanning the \
              file for the next dataset. Will be {NONE} if this is the last \
              dataset in the FCS file."
         ),
-        |_, _| quote!(self.0.next_dataset_offset),
+        |_, _| quote!(self.0.next_dataset_begin),
     );
 
     let next_dataset_manually_scanned = DocArg::new_ivar_ro(
@@ -1993,7 +1986,7 @@ pub fn impl_py_read_dataset_diagnostics(input: TokenStream) -> TokenStream {
         PyBool::default(),
         format!(
             "{TRUE} if the value of {} was found by manually scanning the file.",
-            arg(NEXT_DATASET_OFFSET),
+            arg(NEXT_DATASET_BEGIN),
         ),
         |_, _| quote!(self.0.next_dataset_manually_scanned),
     );
@@ -2050,7 +2043,7 @@ pub fn impl_py_read_dataset_diagnostics(input: TokenStream) -> TokenStream {
         file_crc,
         comp_crc,
         dataset_len,
-        next_dataset_offset,
+        next_dataset_begin,
         next_dataset_manually_scanned,
         read_data_ns,
         check_range_ns,
@@ -2075,7 +2068,7 @@ pub fn impl_py_read_dataset_diagnostics(input: TokenStream) -> TokenStream {
                     file_crc,
                     computed_crc,
                     dataset_len,
-                    next_dataset_offset,
+                    next_dataset_begin,
                     next_dataset_manually_scanned,
                     read_data_ns,
                     check_range_ns,
@@ -3386,8 +3379,8 @@ pub fn impl_py_dataset_summary(input: TokenStream) -> TokenStream {
         |_, _| quote!(self.0.datatype),
     );
 
-    let dataset_offset =
-        DocArg::new_dataset_offset_param(false).into_ro(|_, _| quote!(self.0.dataset_offset));
+    let dataset_begin =
+        DocArg::new_dataset_begin_param(false).into_ro(|_, _| quote!(self.0.dataset_begin));
 
     let file_crc = DocArg::new_file_crc_param().into_ro(|_, _| quote!(self.0.file_crc.clone()));
 
@@ -3448,7 +3441,7 @@ pub fn impl_py_dataset_summary(input: TokenStream) -> TokenStream {
         n_other,
         others_len,
         datatype,
-        dataset_offset,
+        dataset_begin,
         file_crc,
         comp_crc,
         read_header_ns,
@@ -5235,7 +5228,7 @@ pub fn impl_coredataset_from_kws(input: TokenStream) -> TokenStream {
     let analysis = DocArg::new_final_offset_pair_param("analysis", AnySegment::Analysis);
     let other = DocArg::new_other_offset_pairs_param(true);
     let nextdata = DocArg::new_nextdata_param(true);
-    let dataset_begin = DocArg::new_dataset_offset_param(true);
+    let dataset_begin = DocArg::new_dataset_begin_param(true);
     let pnonstd_param = DocArg::new_param(
         "pnonstd",
         PyAlias::new_pnonstd_keywords(),
@@ -5341,7 +5334,7 @@ pub fn impl_coredataset_from_kws(input: TokenStream) -> TokenStream {
                     analysis,
                     others,
                     nextdata,
-                    dataset_offset,
+                    dataset_begin,
                     scan,
                     mmap,
                     &conf
@@ -8391,8 +8384,8 @@ impl PyInt {
         Self::new_int(RsInt::NonZeroU64).rstype(p)
     }
 
-    fn new_dataset_offset() -> Self {
-        let p = parse_quote!(fireflow_core::types::read_state::DatasetOffset);
+    fn new_dataset_begin() -> Self {
+        let p = parse_quote!(fireflow_core::segment::DatasetBegin);
         Self::new_int(RsInt::U64).rstype(p)
     }
 
@@ -10079,9 +10072,9 @@ impl DocArgParam {
         DocArgRWIvar::new(self.argname, self.pytype, self.desc, self.default, methods)
     }
 
-    fn new_dataset_offset_param(default: bool) -> Self {
+    fn new_dataset_begin_param(default: bool) -> Self {
         let desc = "Starting position in the file of the dataset to be read.";
-        Self::new_param("dataset_offset", PyInt::new_dataset_offset(), desc).def_auto_if(default)
+        Self::new_param("dataset_begin", PyInt::new_dataset_begin(), desc).def_auto_if(default)
     }
 
     // fn new_dataset_len_param() -> Self {

@@ -13,7 +13,6 @@ use crate::data::{
     ScaleDatatypeMismatchErrors, VersionedDataFrame, VersionedDataSchema, WithPrimitiveDataFrame,
 };
 use crate::fixed_vec::OneOrTwo;
-use crate::header::CorrectedDatasetOffsets;
 use crate::io::AnyReader;
 use crate::logging::{
     DeferredError, DeferredSwitchableErrors, ErrorGroup, ErrorsResult, LogResult, OptionExt as _,
@@ -21,6 +20,7 @@ use crate::logging::{
     WarningsAndErrorsResult, WarningsAndIOGroupResult,
 };
 use crate::macros::{assert_eq_msg, def_summary};
+use crate::segment::read::CorrectedDatasetOffsets;
 use crate::std_index::index::{OpticalOnlyErrors, StdLookupTx};
 use crate::text::keyword_enum::{
     AnyOpticalKeyLossError, AnyOpticalToTemporalKeyLossError, AnyTemporalKeyLossError,

@@ -1,32 +1,26 @@
 //! Reading and writing the HEADER segment
 
-mod corr_offsets;
-
-pub use self::corr_offsets::{
-    AddDataAndAnalysisError, CheckNextdataError, CorrectedDatasetOffsets, CorrectedHeaderOffsets,
-    CorrectedNextdataHeaderOffsets, CorrectedNonEmptyHeaderOffsets, CorrectedTEXTOffsets,
-    HeaderOffsetsValidationError, NewCorrectedTEXTOffsetsError, NonEmptyTEXTError,
-    TEXTOffsetsToAnyError, TextToHeaderOrSuppOffsetsValidationError, TruncateSuppTEXTOffsetsError,
-};
-
 use crate::api::StdKeywords;
 use crate::convert::InstantExt as _;
 use crate::core::{DarkBytes, Other, WriteHeaderAndTextConfig};
+use crate::io::AnyReader;
 use crate::logging::{
     CommutativeResultIter as _, ErrorsResult, IOErrorGroup, IOGroupResult, LogResult,
     ResultExt as _, WarningsAndIOGroupResult, io_to_log,
 };
 use crate::segment::read::{
-    AnyRegion, FinalOffsetsPair, FinalOtherOffsets, GuessOtherWidthError, HeaderAnalysisOffsets,
-    HeaderDataOffsets, HeaderOffsets, HeaderOffsetsError, HeaderToHeaderOffsetsOverlap,
+    AnyRegion, CorrectedHeaderOffsets, FinalOffsetsError, FinalOffsetsPair, FinalOtherOffsets,
+    GuessOtherWidthError, HeaderAnalysisOffsets, HeaderDataOffsets, HeaderOffsets,
+    HeaderOffsetsError, HeaderOffsetsValidationError, HeaderToHeaderOffsetsOverlap,
     IsOffsetPair as _, Offsets, OriginalOffsetsPair, OtherOffsetOutput, OtherOffsets20,
     PrimaryTextOffsets,
 };
 use crate::segment::write::{
     HeaderAnalysisOffsetsToWrite, HeaderDataOffsetsToWrite, OffsetsToWrite, OtherOffsetsToWrite,
     PrimaryTextOffsetsToWrite, SupplementalTextOffsetsToWrite, TEXTAnalysisOffsetsToWrite,
-    TEXTDataOffsetsToWrite,
+    TEXTDataOffsetsToWrite, WriteFCSDigest,
 };
+use crate::segment::{CRC_LEN, DatasetBegin};
 use crate::text::keyword_enum::{
     AnyKeyword, DollarKey, Escaped, Keyword0FromValue as _, NEStringKeyword, OffsetKeyword,
     OptKeyword, OptRootKeyword, ReqKeyword, StdOrNonStdOptRootKeyword,
@@ -36,10 +30,8 @@ use crate::text::keywords::{
     KeywordVersionScore, Nextdata, Par, ValueToStdKey as _,
 };
 use crate::types::ascii_uint::{HeaderString, Uint8DigitOverflowError, UintZeroPad20};
-use crate::types::read_state::{CRC_LEN, DatasetOffset, HeaderReader, WriteFCSDigest};
 use crate::types::vecmap::{NEVecMap, VecMap};
 
-use corr_offsets::FinalOffsetsError;
 use fireflow_types::config::{
     AppendableFlag, ConfigFlag as _, EnumStrIter as _, ReadHeaderInnerConfig, ReadOffsetConfig,
     SelectVersionStrategy, VersionOverride,
@@ -48,7 +40,7 @@ use fireflow_types::identity::PartialZero;
 use fireflow_types::keys::raw_std::{RootKey, ToStd as _};
 use fireflow_types::keywords::{Version, VersionFormatError};
 use fireflow_types::num::{IntExt as _, Usize64Ext as _};
-use fireflow_types::offset::{AbsoluteOffset, AddNBytes as _, NBytes, RelativeOffset};
+use fireflow_types::offset::{NBytes, RelativeOffset};
 use fireflow_types::other_width::OtherWidth;
 use fireflow_types::textdelim::{DelimCollisionError, HasDelim as _};
 use nonempty::{
@@ -126,7 +118,7 @@ pub type KeywordVersionScores = (
 #[cfg_attr(feature = "serde", derive(Serialize))]
 pub struct HeaderMetadata {
     /// The offset in the FCS file where this HEADER appears.
-    pub dataset_offset: DatasetOffset,
+    pub dataset_begin: DatasetBegin,
 
     /// FCS version (first 6 bytes)
     pub version: Version,
@@ -318,16 +310,16 @@ impl PrimaryHeaderOffsets {
 }
 
 impl OtherOffsetsAndWidth {
-    fn new(i: usize, offsets: OtherOffsets20) -> Self {
+    pub(crate) fn new(i: usize, offsets: OtherOffsets20) -> Self {
         Self {
             offsets: NEVecMap::new(i, offsets),
             width: OtherWidth::default(),
         }
     }
 
-    fn from_final(
+    pub(crate) fn from_final(
         f: FinalOtherOffsets,
-        dataset_begin: DatasetOffset,
+        dataset_begin: DatasetBegin,
     ) -> ErrorsResult<Option<Self>, (), FinalOffsetsError> {
         if let Some((offsets, width)) = f {
             offsets
@@ -356,11 +348,11 @@ impl OtherOffsetsAndWidth {
         }
     }
 
-    fn push_unchecked(&mut self, offsets: OtherOffsets20) -> usize {
+    pub(crate) fn push_unchecked(&mut self, offsets: OtherOffsets20) -> usize {
         self.offsets.push_next(offsets)
     }
 
-    fn set_unchecked(&mut self, i: usize, offsets: OtherOffsets20) {
+    pub(crate) fn set_unchecked(&mut self, i: usize, offsets: OtherOffsets20) {
         let x = self
             .offsets
             .get_mut(&i)
@@ -368,7 +360,7 @@ impl OtherOffsetsAndWidth {
         *x = offsets;
     }
 
-    fn nbytes(&self) -> NBytes {
+    pub(crate) fn nbytes(&self) -> NBytes {
         let n = self.offsets.inner().len().get().to_u64();
         let bs = u64::from(u8::from(self.width))
             .checked_mul(n)
@@ -380,7 +372,7 @@ impl OtherOffsetsAndWidth {
         NBytes(bs)
     }
 
-    fn as_final(&self) -> (NEVecMap<usize, FinalOffsetsPair>, OtherWidth) {
+    pub(crate) fn as_final(&self) -> (NEVecMap<usize, FinalOffsetsPair>, OtherWidth) {
         let it = self
             .offsets
             .inner()
@@ -394,7 +386,9 @@ impl OtherOffsetsAndWidth {
 
 impl ParsedHeaderOutput {
     pub fn read<C>(
-        reader: &mut HeaderReader,
+        reader: &mut AnyReader,
+        start_time: Instant,
+        dataset_begin: DatasetBegin,
         conf: &C,
     ) -> WarningsAndIOGroupResult<Self, GuessOtherWidthError, HeaderError, ()>
     where
@@ -403,8 +397,7 @@ impl ParsedHeaderOutput {
         let oconf: &ReadOffsetConfig = conf.as_ref();
         let limit = oconf.overlap_correction_limit;
 
-        let begin = reader.dataset_begin();
-        let req = io_to_log!(ReqHeader::read(reader, begin, conf));
+        let req = io_to_log!(ReqHeader::read(reader, dataset_begin, conf));
 
         let (text, text_orig) = req.text;
         let (data, data_orig) = req.data;
@@ -413,10 +406,7 @@ impl ParsedHeaderOutput {
         let primary = PrimaryHeaderOffsets::new(text, data, analysis);
 
         let other_res = if let Some(m) = primary.min_coord() {
-            let other_begin = begin
-                .checked_add_nbytes(NBytes::from(HEADER_LEN))
-                .expect("end of HEADER should occur before end of file");
-            OtherOffsets20::read_others(reader, other_begin, m, conf)
+            OtherOffsets20::read_others(reader, dataset_begin, m, conf)
                 .map_ok_value(|others| others)
                 .map_pure_errors(HeaderError::from)
         } else {
@@ -426,18 +416,17 @@ impl ParsedHeaderOutput {
         other_res.and_then_commutative(|other| {
             let (os_final, os_orig, dark_other) = other.finalize();
             let original = OriginalOffsets::new(text_orig, data_orig, analysis_orig, os_orig);
-            let d = reader.dataset_begin();
-            CorrectedHeaderOffsets::try_new(&primary, os_final, limit)
+            let b = dataset_begin;
+            CorrectedHeaderOffsets::try_new(dataset_begin, &primary, os_final, limit)
                 .map_errors(HeaderError::from)
                 .nowarn_into_warn()
                 .group()
                 .map_error(IOErrorGroup::Pure)
                 .map_ok_value(|(offsets, overlaps)| {
-                    let t0 = reader.start_time();
                     let t1 = Instant::now();
-                    let t = t1.duration_since1(t0).as_nanos();
+                    let t = t1.duration_since1(start_time).as_nanos();
                     let meta =
-                        HeaderMetadata::new(d, req.version, original, overlaps, dark_other, t);
+                        HeaderMetadata::new(b, req.version, original, overlaps, dark_other, t);
                     Self::new(offsets, meta, t1)
                 })
         })
@@ -446,8 +435,8 @@ impl ParsedHeaderOutput {
 
 impl ReqHeader {
     fn read<C>(
-        reader: &mut HeaderReader,
-        pos: AbsoluteOffset,
+        reader: &mut AnyReader,
+        dataset_begin: DatasetBegin,
         conf: &C,
     ) -> IOGroupResult<Self, HeaderError, ()>
     where
@@ -460,8 +449,7 @@ impl ReqHeader {
 
         #[allow(clippy::as_conversions, reason = "const not stable yet")]
         let buf = reader
-            .reader_mut()
-            .read_exact_checked::<{ HEADER_LEN as usize }>(pos)
+            .read_exact_checked::<{ HEADER_LEN as usize }>(dataset_begin)
             .map_err(|e| e.fmap_once(|remaining| HeaderNoBytesError(remaining).into()))?;
 
         let vers_res = read_version(&buf).map_err(HeaderError::from);
@@ -481,30 +469,30 @@ impl ReqHeader {
         }
 
         let text_res = HeaderOffsets::read_primary(
+            dataset_begin,
             slice8!(10, 18),
             slice8!(18, 26),
             true,
             text_cor,
             version,
-            reader,
             conf,
         );
         let data_res = HeaderOffsets::read_primary(
+            dataset_begin,
             slice8!(26, 34),
             slice8!(34, 42),
             false,
             data_cor,
             version,
-            reader,
             conf,
         );
         let anal_res = HeaderOffsets::read_primary(
+            dataset_begin,
             slice8!(42, 50),
             slice8!(50, 58),
             false,
             anal_cor,
             version,
-            reader,
             conf,
         );
 

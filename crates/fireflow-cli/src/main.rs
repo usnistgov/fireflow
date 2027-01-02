@@ -1,9 +1,9 @@
 use fireflow_core::api;
 use fireflow_core::config::{self as cfg, StdKeyValues};
 use fireflow_core::core::{AnyCoreDataset, AnyCoreTEXT, TableDelim};
+use fireflow_core::segment::DatasetBegin;
 use fireflow_core::selector::{AppendableSelector, Selector};
 use fireflow_core::text::keywords::AlphaNumType;
-use fireflow_core::types::read_state::DatasetOffset;
 
 use fireflow_core::segment::read::{HasRegion, HasSource};
 
@@ -2132,7 +2132,7 @@ impl Cli {
                 #[derive(Serialize)]
                 struct Bounds {
                     version: tk::Version,
-                    offset: DatasetOffset,
+                    offset: DatasetBegin,
                 }
                 let filepath = sargs.input.inner;
                 let mmap = sargs.mmap.inner;

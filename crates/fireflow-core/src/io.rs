@@ -12,14 +12,16 @@ use crate::config::{
 };
 use crate::core::{Analysis, AnyCoreDataset, AnyCoreTEXT, Other, Others, OthersReader};
 use crate::header::autodetect_version;
-use crate::header::{CorrectedDatasetOffsets, CorrectedTEXTOffsets};
 use crate::logging::{
-    IOAnonErrorGroup, IOErrorGroup, IOResult, ImpureError, LogResult, ResultExt as _,
-    WarningsAndIOGroupResult, io_to_log, split_log,
+    IOErrorGroup, IOResult, ImpureError, LogResult, ResultExt as _, WarningsAndIOGroupResult,
+    io_to_log, split_log,
 };
-use crate::segment::read::{AnyAnalysisOffsets, IsAbsoluteOffsetPair, IsOffsetPair};
+use crate::segment::DatasetBegin;
+use crate::segment::read::{
+    AnyAnalysisOffsets, CorrectedDatasetOffsets, CorrectedTEXTOffsets, IsAbsoluteOffsetPair,
+    IsOffsetPair,
+};
 use crate::types::buf_file::{BufFileReader, BufFileReader_};
-use crate::types::read_state::{DatasetOffset, DatasetReader, HeaderReader};
 use crate::types::string_or_bytes::StringOrBytes;
 
 use fireflow_types::config::{
@@ -61,7 +63,6 @@ pub(crate) struct FlatTEXTOutputInner {
     pub(crate) output: FlatTEXTOutput,
     pub(crate) offsets: CorrectedTEXTOffsets,
     pub(crate) read_end: Instant,
-    pub(crate) reader: DatasetReader,
 }
 
 impl AnyReader {
@@ -80,35 +81,35 @@ impl AnyReader {
     }
 
     pub(crate) fn read_flat_text(
-        self,
-        dataset_offset: DatasetOffset,
+        &mut self,
+        dataset_begin: DatasetBegin,
         start_time: Instant,
         conf: &ReadFlatTEXTConfig,
     ) -> WarningsAndIOGroupResult<
-        (FlatTEXTOutput, CorrectedTEXTOffsets, Self),
+        (FlatTEXTOutput, CorrectedTEXTOffsets),
         HeaderOrFlatTEXTWarning,
         HeaderOrFlatTextError,
         FlatTEXTSummary,
     > {
-        self.read_flat_text_inner(dataset_offset, start_time, conf)
-            .map_ok_value(|out| (out.output, out.offsets, out.reader.into_reader()))
+        FlatTEXTOutput::read(self, start_time, dataset_begin, conf)
+            .map_ok_value(|out| (out.output, out.offsets))
             .warnings_to_pure_errors(conf.shared, HeaderOrFlatTextError::from)
             .deanonymize()
     }
 
     // TODO simplify type
     pub(crate) fn read_std_text(
-        self,
-        dataset_offset: DatasetOffset,
+        &mut self,
+        dataset_begin: DatasetBegin,
         start_time: Instant,
         conf: &ReadStdTEXTConfig,
     ) -> WarningsAndIOGroupResult<
-        (AnyCoreTEXT, StdTEXTOutput, CorrectedDatasetOffsets, Self),
+        (AnyCoreTEXT, StdTEXTOutput, CorrectedDatasetOffsets),
         StdTEXTWarning,
         StdTEXTError,
         StdTEXTSummary,
     > {
-        self.read_flat_text_inner(dataset_offset, start_time, conf)
+        FlatTEXTOutput::read(self, start_time, dataset_begin, conf)
             .map_pure_errors(StdTEXTError::from)
             .map_commutative_warnings(StdTEXTWarning::from)
             .and_then_commutative(|out| {
@@ -118,22 +119,20 @@ impl AnyReader {
                     .map_errors(StdTEXTError::from)
                     .group()
                     .map_errors(IOErrorGroup::Pure)
-                    .map_ok_value(|(core, std_out, corr_offsets)| {
-                        (core, std_out, corr_offsets, out.reader.into_reader())
-                    })
+                    .map_ok_value(|(core, std_out, corr_offsets)| (core, std_out, corr_offsets))
             })
             .warnings_to_pure_errors(conf.shared, StdTEXTError::from)
             .deanonymize()
     }
 
     pub(crate) fn read_flat_dataset(
-        self,
-        dataset_offset: DatasetOffset,
+        &mut self,
+        dataset_begin: DatasetBegin,
         scan_next_dataset: bool,
         start_time: Instant,
         conf: &ReadFlatDatasetConfig,
     ) -> WarningsAndIOGroupResult<
-        (FlatDatasetOutput, Self, CorrectedDatasetOffsets),
+        (FlatDatasetOutput, CorrectedDatasetOffsets),
         ReadFlatDatasetWarning,
         ReadFlatDatasetError,
         FlatDatasetSummary,
@@ -150,7 +149,7 @@ impl AnyReader {
             offsets: ReadOffsetConfig,
         }
 
-        self.read_flat_text_inner(dataset_offset, start_time, conf)
+        FlatTEXTOutput::read(self, start_time, dataset_begin, conf)
             .map_commutative_warnings(ReadFlatDatasetWarning::from)
             .map_pure_errors(ReadFlatDatasetError::from)
             .and_then_commutative(|out| {
@@ -168,9 +167,9 @@ impl AnyReader {
                     .nowarn_into_warn()
                     .group()
                     .map_error(IOErrorGroup::Pure)
-                    .map_ok_value(|x| (x, out.reader, out.output, out.offsets, out.read_end))
+                    .map_ok_value(|x| (x, out.output, out.offsets, out.read_end))
             })
-            .and_then_commutative(|(lconf, mut reader, flat, offsets, read_end)| {
+            .and_then_commutative(|(lconf, flat, offsets, read_end)| {
                 let mut kws = flat.keywords;
                 let repair_res = kws
                     .repair(&lconf.repair)
@@ -197,7 +196,7 @@ impl AnyReader {
                     .into_log()
                     .and_then_commutative(|(new_version, scores)| {
                         FlatDatasetFromKwsOutput::read(
-                            &mut reader,
+                            self,
                             new_version,
                             &ltx,
                             offsets,
@@ -225,7 +224,7 @@ impl AnyReader {
                             scores,
                             repair_diag,
                         );
-                        (ret, reader.into_reader(), corr_offsets)
+                        (ret, corr_offsets)
                     })
             })
             .warnings_to_pure_errors(conf.shared, ReadFlatDatasetError::from)
@@ -233,39 +232,32 @@ impl AnyReader {
     }
 
     pub(crate) fn read_std_dataset(
-        self,
-        dataset_offset: DatasetOffset,
+        &mut self,
+        dataset_begin: DatasetBegin,
         scan_next_dataset: bool,
         start_time: Instant,
         conf: &ReadStdDatasetConfig,
     ) -> WarningsAndIOGroupResult<
-        ((AnyCoreDataset, StdDatasetOutput), Self),
+        (AnyCoreDataset, StdDatasetOutput),
         StdDatasetWarning,
         StdDatasetError,
         StdDatasetSummary,
     > {
-        self.read_flat_text_inner(dataset_offset, start_time, conf)
+        FlatTEXTOutput::read(self, start_time, dataset_begin, conf)
             .map_pure_errors(StdDatasetError::from)
             .map_commutative_warnings(StdDatasetWarning::from)
-            .and_then_commutative(|mut out| {
+            .and_then_commutative(|out| {
                 out.output
-                    .into_std_dataset(
-                        &mut out.reader,
-                        out.offsets,
-                        scan_next_dataset,
-                        out.read_end,
-                        conf,
-                    )
+                    .into_std_dataset(self, out.offsets, scan_next_dataset, out.read_end, conf)
                     .map_commutative_warnings(StdDatasetWarning::from)
                     .map_pure_errors(StdDatasetError::from)
-                    .map_ok_value(|x| (x, out.reader.into_reader()))
             })
             .warnings_to_pure_errors(conf.shared, StdDatasetError::from)
             .deanonymize()
     }
 
     pub(crate) fn read_flat_texts(
-        self,
+        &mut self,
         skip: Option<usize>,
         limit: Option<usize>,
         scan_next_dataset: bool,
@@ -277,26 +269,24 @@ impl AnyReader {
         HeaderOrFlatTextError,
         FlatTEXTSummary,
     > {
-        let mut dataset_offset = Some(DatasetOffset::default());
+        let mut dataset_begin = Some(DatasetBegin::default());
         let mut count = 0_usize;
         let mut outputs = vec![];
         let mut warnings = vec![];
-        let mut this_reader = self;
         let abs_limit = limit.map(|x| skip.unwrap_or_default().saturating_add(x));
-        while let Some(dso) = dataset_offset
+        while let Some(dso) = dataset_begin
             && abs_limit.is_none_or(|x| count < x)
         {
-            let res = Self::read_flat_text(this_reader, dso, start_time, conf);
+            let res = self.read_flat_text(dso, start_time, conf);
             let succ = split_log!(res);
-            let ((ret, offsets, next_reader), ()) = succ.resolve(|ws| warnings.extend(ws));
-            this_reader = next_reader;
-            let scanned_dataset_offset = if scan_next_dataset {
+            let ((ret, offsets), ()) = succ.resolve(|ws| warnings.extend(ws));
+            let scanned_next_dataset_begin = if scan_next_dataset {
                 let abs_pos = offsets.max_nondataset_offset();
-                io_to_log!(this_reader.next_dataset_boundary(abs_pos))
+                io_to_log!(self.next_dataset_boundary(abs_pos))
             } else {
                 None
             };
-            dataset_offset = scanned_dataset_offset.or_else(|| offsets.next_dataset_offset());
+            dataset_begin = scanned_next_dataset_begin.or_else(|| offsets.next_dataset_begin());
             if count >= skip.unwrap_or_default() {
                 outputs.push(ret);
             }
@@ -309,7 +299,7 @@ impl AnyReader {
     }
 
     pub(crate) fn read_std_texts(
-        self,
+        &mut self,
         skip: Option<usize>,
         limit: Option<usize>,
         scan_next_dataset: bool,
@@ -321,11 +311,10 @@ impl AnyReader {
         MultiStdTEXTError,
         StdTEXTSummary,
     > {
-        let mut dataset_offset = Some(DatasetOffset::default());
+        let mut dataset_begin = Some(DatasetBegin::default());
         let mut count = 0_usize;
         let mut outputs = vec![];
         let mut warnings = vec![];
-        let mut this_reader = self;
         let abs_limit = limit.map(|x| skip.unwrap_or_default().saturating_add(x));
         let rconf = ReadFlatTEXTConfig {
             header: AsRef::<ReadHeaderInnerConfig>::as_ref(conf).clone(),
@@ -334,25 +323,24 @@ impl AnyReader {
             shared: *conf.as_ref(),
         };
         macro_rules! get_scanned {
-            ($reader:expr, $pos:expr) => {
+            ($pos:expr) => {
                 if scan_next_dataset {
-                    io_to_log!($reader.next_dataset_boundary($pos))
+                    io_to_log!(self.next_dataset_boundary($pos))
                 } else {
                     None
                 }
             };
         }
-        while let Some(dso) = dataset_offset
+        while let Some(dso) = dataset_begin
             && abs_limit.is_none_or(|x| count < x)
         {
             let nextdata_res = if skip.is_some_and(|s| count < s) {
-                let res = Self::read_flat_text(this_reader, dso, start_time, &rconf)
+                let res = self
+                    .read_flat_text(dso, start_time, &rconf)
                     .map_commutative_warnings(MultiStdTEXTWarning::from)
                     .map_pure_errors(MultiStdTEXTError::from)
                     .map_error(|e| e.set_group(StdTEXTSummary));
-                let ((_, offsets, next_reader), ()) =
-                    split_log!(res).resolve(|ws| warnings.extend(ws));
-                this_reader = next_reader;
+                let ((_, offsets), ()) = split_log!(res).resolve(|ws| warnings.extend(ws));
                 // TODO this offsets struct needs to include final DATA and
                 // ANALYSIS since we are trying to find the next dataset after
                 // this one, and DATA/ANALYSIS should be taken into account even
@@ -361,20 +349,20 @@ impl AnyReader {
                 // to crunch through all of them just to get to the end of the
                 // dataset and find the next one.
                 let abs_pos = offsets.max_nondataset_offset();
-                let scanned_dataset_offset = get_scanned!(this_reader, abs_pos);
-                dataset_offset = scanned_dataset_offset.or_else(|| offsets.next_dataset_offset());
+                let scanned_next_dataset_begin = get_scanned!(abs_pos);
+                dataset_begin = scanned_next_dataset_begin.or_else(|| offsets.next_dataset_begin());
                 None
             } else {
-                let res = Self::read_std_text(this_reader, dso, start_time, conf)
+                let res = self
+                    .read_std_text(dso, start_time, conf)
                     .map_commutative_warnings(MultiStdTEXTWarning::from)
                     .map_pure_errors(MultiStdTEXTError::from);
-                let ((ret, std_out, corr_offsets, next_reader), ()) =
+                let ((ret, std_out, corr_offsets), ()) =
                     split_log!(res).resolve(|ws| warnings.extend(ws));
-                this_reader = next_reader;
                 let abs_pos = corr_offsets.max_offset();
-                let scanned_dataset_offset = get_scanned!(this_reader, abs_pos);
-                dataset_offset =
-                    scanned_dataset_offset.or_else(|| corr_offsets.next_dataset_offset());
+                let scanned_next_dataset_begin = get_scanned!(abs_pos);
+                dataset_begin =
+                    scanned_next_dataset_begin.or_else(|| corr_offsets.next_dataset_begin());
                 Some((ret, std_out))
             };
             outputs.extend(nextdata_res);
@@ -387,7 +375,7 @@ impl AnyReader {
     }
 
     pub(crate) fn read_flat_datasets(
-        self,
+        &mut self,
         skip: Option<usize>,
         limit: Option<usize>,
         scan_next_dataset: bool,
@@ -406,13 +394,13 @@ impl AnyReader {
             start_time,
             conf,
             FlatDatasetSummary,
-            |s, o, n, t, c| Self::read_flat_dataset(s, o, n, t, c).map_ok_value(|(x, y, _)| (x, y)),
-            |ret| ret.dataset.dataset_diagnostics.next_dataset_offset,
+            |s, o, n, t, c| s.read_flat_dataset(o, n, t, c).map_ok_value(|(x, _)| x),
+            |ret| ret.dataset.dataset_diagnostics.next_dataset_begin,
         )
     }
 
     pub(crate) fn read_std_datasets(
-        self,
+        &mut self,
         skip: Option<usize>,
         limit: Option<usize>,
         scan_next_dataset: bool,
@@ -432,33 +420,12 @@ impl AnyReader {
             conf,
             StdDatasetSummary,
             Self::read_std_dataset,
-            |ret| ret.1.dataset.dataset_diagnostics.next_dataset_offset,
+            |ret| ret.1.dataset.dataset_diagnostics.next_dataset_begin,
         )
     }
 
-    fn read_flat_text_inner<C>(
-        self,
-        dataset_offset: DatasetOffset,
-        start_time: Instant,
-        conf: &C,
-    ) -> WarningsAndIOGroupResult<
-        FlatTEXTOutputInner,
-        HeaderOrFlatTEXTWarning,
-        HeaderOrFlatTextError,
-        (),
-    >
-    where
-        C: AsRef<ReadFlatTEXTInnerConfig> + AsRef<ReadHeaderInnerConfig> + AsRef<ReadOffsetConfig>,
-    {
-        HeaderReader::try_new(self, dataset_offset, start_time)
-            .map_err(HeaderOrFlatTextError::from)
-            .map_err(IOAnonErrorGroup::new_pure_one)
-            .into_log()
-            .and_then_commutative(|hreader| FlatTEXTOutput::read(hreader, conf))
-    }
-
     fn read_nextdata_loop<X, W, E, Wi, Ei, G, C, Fsucc, Fnext>(
-        self,
+        &mut self,
         skip: Option<usize>,
         limit: Option<usize>,
         scan_next_dataset: bool,
@@ -470,13 +437,13 @@ impl AnyReader {
     ) -> WarningsAndIOGroupResult<Vec<X>, W, E, G>
     where
         Fsucc: FnMut(
-            Self,
-            DatasetOffset,
+            &mut Self,
+            DatasetBegin,
             bool,
             Instant,
             &C,
-        ) -> WarningsAndIOGroupResult<(X, Self), Wi, Ei, G>,
-        Fnext: FnMut(&X) -> Option<DatasetOffset>,
+        ) -> WarningsAndIOGroupResult<X, Wi, Ei, G>,
+        Fnext: FnMut(&X) -> Option<DatasetBegin>,
         E: From<HeaderOrFlatTextError> + From<Ei>,
         W: From<HeaderOrFlatTEXTWarning> + From<Wi>,
         C: AsRef<ReadHeaderInnerConfig>
@@ -485,11 +452,10 @@ impl AnyReader {
             + AsRef<ReadSharedConfig>,
         G: Copy,
     {
-        let mut dataset_offset = Some(DatasetOffset::default());
+        let mut dataset_begin = Some(DatasetBegin::default());
         let mut count = 0_usize;
         let mut outputs = vec![];
         let mut warnings = vec![];
-        let mut this_reader = self;
         let abs_limit = limit.map(|x| skip.unwrap_or_default().saturating_add(x));
         let rconf = ReadFlatTEXTConfig {
             header: AsRef::<ReadHeaderInnerConfig>::as_ref(conf).clone(),
@@ -498,32 +464,30 @@ impl AnyReader {
             shared: *conf.as_ref(),
         };
 
-        while let Some(dso) = dataset_offset
+        while let Some(dso) = dataset_begin
             && abs_limit.is_none_or(|x| count < x)
         {
             let nextdata_res = if skip.is_some_and(|s| count < s) {
-                let res = Self::read_flat_text(this_reader, dso, start_time, &rconf)
+                let res = self
+                    .read_flat_text(dso, start_time, &rconf)
                     .map_commutative_warnings(W::from)
                     .map_pure_errors(E::from)
                     .map_error(|e| e.set_group(g));
-                let ((_, offsets, next_reader), ()) =
-                    split_log!(res).resolve(|ws| warnings.extend(ws));
+                let ((_, offsets), ()) = split_log!(res).resolve(|ws| warnings.extend(ws));
                 let abs_pos = offsets.max_nondataset_offset();
-                this_reader = next_reader;
-                let scanned_dataset_offset = if scan_next_dataset {
-                    io_to_log!(this_reader.next_dataset_boundary(abs_pos))
+                let scanned_next_dataset_begin = if scan_next_dataset {
+                    io_to_log!(self.next_dataset_boundary(abs_pos))
                 } else {
                     None
                 };
-                dataset_offset = scanned_dataset_offset.or_else(|| offsets.next_dataset_offset());
+                dataset_begin = scanned_next_dataset_begin.or_else(|| offsets.next_dataset_begin());
                 None
             } else {
-                let res = f0(this_reader, dso, scan_next_dataset, start_time, conf)
+                let res = f0(self, dso, scan_next_dataset, start_time, conf)
                     .map_commutative_warnings(W::from)
                     .map_pure_errors(E::from);
-                let ((ret, next_reader), ()) = split_log!(res).resolve(|ws| warnings.extend(ws));
-                this_reader = next_reader;
-                dataset_offset =
+                let (ret, ()) = split_log!(res).resolve(|ws| warnings.extend(ws));
+                dataset_begin =
                     fnext(&ret).and_then(|next_dso| (next_dso.0 > 0).then_some(next_dso));
                 Some(ret)
             };
@@ -658,7 +622,7 @@ impl AnyReader {
     pub(crate) fn next_dataset_boundary(
         &mut self,
         pos: AbsoluteOffset,
-    ) -> io::Result<Option<DatasetOffset>> {
+    ) -> io::Result<Option<DatasetBegin>> {
         self.at_pos_(pos, next_dataset_boundary_buffered, |r, p0| {
             Ok(next_dataset_boundary_mmap(r, p0))
         })
@@ -838,7 +802,7 @@ impl<R> AnyReader_<R> {
 
 pub(crate) fn scan_dataset_boundaries_buffered(
     reader: &mut BufFileReader,
-) -> io::Result<Vec<(Version, DatasetOffset)>> {
+) -> io::Result<Vec<(Version, DatasetBegin)>> {
     let mut bounds = vec![];
     next_dataset_boundary_buffered_inner(reader, AbsoluteOffset(0), |v, o, _| {
         bounds.push((v, o));
@@ -848,7 +812,7 @@ pub(crate) fn scan_dataset_boundaries_buffered(
 
 pub(crate) fn next_dataset_boundary_buffered(
     reader: &mut BufFileReader,
-) -> io::Result<Option<DatasetOffset>> {
+) -> io::Result<Option<DatasetBegin>> {
     let mut ret = None;
     next_dataset_boundary_buffered_inner(reader, reader.pos(), |_, o, flag| {
         ret = Some(o);
@@ -863,7 +827,7 @@ fn next_dataset_boundary_buffered_inner<F>(
     mut f: F,
 ) -> io::Result<()>
 where
-    F: FnMut(Version, DatasetOffset, &mut bool),
+    F: FnMut(Version, DatasetBegin, &mut bool),
 {
     const OVERLAP_SIZE: usize = BOUNDARY_MATCH_SIZE - 1;
     const BUF_SIZE: u64 = 32000;
@@ -903,7 +867,7 @@ where
 }
 
 /// Scan entire file for dataset boundaries (memory mapped).
-pub(crate) fn scan_dataset_boundaries_mmap(reader: &Mmap) -> Vec<(Version, DatasetOffset)> {
+pub(crate) fn scan_dataset_boundaries_mmap(reader: &Mmap) -> Vec<(Version, DatasetBegin)> {
     let mut bounds = vec![];
     for (i, w) in reader[..].array_windows().enumerate() {
         if let Some(v) = match_bytes_version(w) {
@@ -914,7 +878,7 @@ pub(crate) fn scan_dataset_boundaries_mmap(reader: &Mmap) -> Vec<(Version, Datas
 }
 
 /// Given starting position, find position of next FCS dataset (if it exists).
-pub(crate) fn next_dataset_boundary_mmap(reader: &Mmap, pos: usize) -> Option<DatasetOffset> {
+pub(crate) fn next_dataset_boundary_mmap(reader: &Mmap, pos: usize) -> Option<DatasetBegin> {
     for (i, w) in reader.as_ref()[pos..].array_windows().enumerate() {
         if match_bytes_version(w).is_some() {
             let o = pos

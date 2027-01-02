@@ -8,16 +8,7 @@
 //! 1. Offsets do not overlap each other or HEADER.
 //! 2. Offsets do not run past the end of the file or dataset (if known).
 
-use super::{HEADER_LEN, OtherOffsetsAndWidth, PrimaryHeaderOffsets};
-
-use crate::core::{
-    DarkBytes, DatasetOffsets, FlankingSegmentName, IntraSegmentDarkBytes,
-    MismatchedTEXTOffsetOrigin, OthersReader, TEXTOffsetsOrigin,
-};
-use crate::logging::{
-    DeferredError, DeferredErrors, ErrorsResult, LogResult, ResultExt as _, WarningsAndErrorsResult,
-};
-use crate::segment::read::{
+use super::{
     AnyAnalysisOffsets, AnyDataOffsets, AnyNonEmptyDataOffsetsMut, AnyOffsets, AnyRegion,
     AreNamedOffsets, DatasetOverflowError, FinalOffsets, FinalOffsetsPair, FinalOtherOffsets,
     HasOneName, HasRegion, HasSource, HeaderAnalysisOffsets, HeaderDataOffsets,
@@ -29,17 +20,33 @@ use crate::segment::read::{
     SuppTextOffsetsName, SuppToHeaderOffsetsOverlap, SupplementalTextOffsets, TEXTOffsets,
     TextOffsetsName, TextToHeaderOffsetsOverlap, TextToHeaderOrSuppOffsetsOverlap,
 };
-use crate::text::keywords::Nextdata;
-use crate::types::byte_offsets::SegmentOffsetPair;
-use crate::types::dataset_offsets::{
+
+use super::dataset_offsets::{
     DatasetNextdataEOFError, DatasetOffsetEOFError, DatasetOffsetsFromNextdata, NaiveDatasetOffsets,
 };
-use crate::types::read_state::{DatasetOffset, DatasetReader};
 
-use fireflow_types::config::{
-    DatasetOverflowLimit, OverlapCorrectionLimit, ReadDataKeywordsConfig, ReadOffsetConfig,
-    TriErrorFlag as _,
+use crate::convert::InstantExt as _;
+use crate::core::{
+    CRCOutput, DarkBytes, DatasetOffsets, FlankingSegmentName, IntraSegmentDarkBytes,
+    MismatchedTEXTOffsetOrigin, OthersReader, TEXTOffsetsOrigin,
 };
+use crate::header::{HEADER_LEN, OtherOffsetsAndWidth, PrimaryHeaderOffsets};
+use crate::io::AnyReader;
+use crate::logging::{
+    DeferredError, DeferredErrors, ErrorsResult, IOErrorGroup, LogResult, ResultExt as _,
+    SwitchableErrorResult, WarningAndIOGroupResult, WarningsAndErrorsResult, io_to_log,
+};
+use crate::segment::{CRC_LEN, DatasetBegin, FCS_CRC};
+use crate::text::keywords::Nextdata;
+use crate::types::byte_offsets::SegmentOffsetPair;
+use crate::types::string_or_bytes::StringOrBytes;
+
+use crc_fast::Digest;
+use fireflow_types::config::{
+    ComputeCRC, DatasetOverflowLimit, OverlapCorrectionLimit, ReadDataKeywordsConfig,
+    ReadDatasetConfig, ReadOffsetConfig, TriErrorFlag as _,
+};
+use fireflow_types::keywords::Version;
 use fireflow_types::offset::{
     AbsoluteOffset, FileNBytes, NBytes, NonZeroNBytes, RelativeOffset, SubNBytes as _,
 };
@@ -54,8 +61,9 @@ use derive_new::New;
 use itertools::Itertools as _;
 use thiserror::Error;
 
-use std::io;
+use std::io::{self, Read as _, Write as _};
 use std::iter;
+use std::time::{Duration, Instant};
 
 #[cfg(feature = "python")]
 use {
@@ -102,8 +110,13 @@ pub struct CorrectedOffsets_<P, S, D, A, O> {
 ///
 /// Empty offsets are ignored; however, corrections may be applied that turn a
 /// "0,0" in the FCS file to something non-empty.
-pub type CorrectedHeaderOffsets =
-    CorrectedOffsets_<PrimaryTextOffsets, (), HeaderDataOffsets, HeaderAnalysisOffsets, ()>;
+pub type CorrectedHeaderOffsets = CorrectedOffsets_<
+    PrimaryTextOffsets,
+    (),
+    HeaderDataOffsets,
+    HeaderAnalysisOffsets,
+    DatasetBegin,
+>;
 
 /// Offsets to be used before reading primary TEXT.
 ///
@@ -184,6 +197,7 @@ pub type CorrectedDatasetOffsets = CorrectedOffsets_<
 #[derive(From, Display, Debug, Error, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum NonEmptyTEXTError {
+    DatasetOffset(DatasetOffsetEOFError),
     Empty(EmptyTEXTError),
     Overflow(PrimaryTEXTOverflowError),
 }
@@ -197,10 +211,10 @@ pub enum NonEmptyTEXTError {
 #[error(
     "primary TEXT offsets (begin = {begin}, length = {nbytes}) exceed \
      file length {file_len} by {overflow} bytes given dataset offset of \
-     {dataset_offset}",
+     {dataset_begin}",
     begin = self.pair.begin(),
     nbytes = self.pair.nbytes(),
-    dataset_offset = self.dataset_offsets.begin(),
+    dataset_begin = self.dataset_offsets.begin(),
     file_len = self.dataset_offsets.file_len(),
 )]
 #[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
@@ -319,6 +333,31 @@ pub type TextToHeaderOrSuppOffsetsValidationError =
 pub type TextToHeaderOffsetsValidationError =
     OffsetsValidationError<TextOffsetsName, HeaderOffsetsName>;
 
+/// Error when computing or testing the CRC.
+#[derive(Debug, Display, Error, PartialEq, Clone, From)]
+#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
+pub enum CRCError {
+    Missing(MissingCRCError),
+    Failed(FailedChecksumError),
+}
+
+/// Error when CRC word is missing from end of dataset (3.0+)
+#[derive(Error, Debug, PartialEq, Clone)]
+#[error("CRC word is missing at absolute offset {0}")]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
+pub struct MissingCRCError(AbsoluteOffset);
+
+/// Error when computed checksum of a dataset does not match the CRC word
+#[derive(Error, Debug, PartialEq, Clone, New)]
+#[error("dataset checksum failed, expected {file}, got {computed}")]
+#[cfg_attr(feature = "python", derive(DisplayAsPyErr))]
+#[cfg_attr(feature = "python", pyerr(py::FileLayoutError))]
+pub struct FailedChecksumError {
+    file: u16,
+    computed: u16,
+}
+
 #[derive(New)]
 pub(crate) struct CorrectedNextdataHeaderOutput {
     pub(crate) offsets: CorrectedNextdataHeaderOffsets,
@@ -331,6 +370,14 @@ pub(crate) struct CorrectedTEXTOutput {
     pub(crate) offsets: CorrectedTEXTOffsets,
     pub(crate) overflow: Option<OffsetsOverflow<SuppTextOffsetsName>>,
     pub(crate) overlaps: Vec<SuppToHeaderOffsetsOverlap>,
+}
+
+#[derive(New)]
+pub(crate) struct TestCRCOutput {
+    pub(crate) file_crc: Option<CRCOutput>,
+    pub(crate) computed_crc: Option<u16>,
+    pub(crate) read_time: Duration,
+    pub(crate) read_end: Instant,
 }
 
 /// Any mutable reference to offsets from HEADER.
@@ -359,14 +406,19 @@ impl CorrectedHeaderOffsets {
     /// 2. Try to truncate primary TEXT if it exceeds EOF
     pub(crate) fn into_nonempty(
         mut self,
-        dataset_offsets: NaiveDatasetOffsets,
+        file_len: FileNBytes,
         conf: &ReadOffsetConfig,
     ) -> Result<(NBytes, CorrectedNonEmptyHeaderOffsets), NonEmptyTEXTError> {
-        // First, try to truncate TEXT if it is non-empty. Return number of
-        // bytes truncated if successful. If segment is empty this will short
-        // circuit and fail the second test below.
+        // First, try to add file length. If the starting offset is beyond EOF,
+        // throw error.
+        let dataset_begin = self.dataset_offsets;
+        let dataset_offsets = NaiveDatasetOffsets::try_new(dataset_begin, file_len)?;
         let dataset_nbytes = dataset_offsets.nbytes();
         let dataset_end = RelativeOffset(dataset_nbytes.0);
+
+        // Next, try to truncate TEXT if it is non-empty. Return number of
+        // bytes truncated if successful. If segment is empty this will short
+        // circuit and fail the second test below.
         let limit = conf.dataset_overflow_limit.0;
         let nbytes = if let Some(ne) = self.ptext.as_nonempty_mut()
             && let Some(res) = ne.tail_overlap_offset_and_truncate(dataset_end, limit, ())
@@ -382,7 +434,7 @@ impl CorrectedHeaderOffsets {
             NBytes(0)
         };
 
-        // Second, verify that TEXT is non-empty. It is cleaner to put this test
+        // Finally, verify that TEXT is non-empty. It is cleaner to put this test
         // second because the truncation may result in a non-empty segment.
         if let Some(ne) = self.ptext.as_nonempty() {
             let new = CorrectedOffsets_::new(
@@ -400,12 +452,46 @@ impl CorrectedHeaderOffsets {
     }
 
     pub(crate) fn try_new(
+        dataset_begin: DatasetBegin,
         primary: &PrimaryHeaderOffsets,
         other: Option<OtherOffsetsAndWidth>,
         limit: OverlapCorrectionLimit,
     ) -> ErrorsResult<(Self, Vec<HeaderToHeaderOffsetsOverlap>), (), HeaderOffsetsValidationError>
     {
-        let mut ret = Self::new(primary.text, (), primary.data, primary.analysis, other, ());
+        // TODO this is awkward. The reason this is necessary is because all the
+        // internal offset types keep a copy of the dataset begin offset to
+        // validate their math and make it easier to convert between absolute
+        // and relative coordinates. However, the tradeoff is that each copy
+        // needs to be synchronized with this struct, which is annoying.
+        macro_rules! assert_dataset_begin {
+            ($field:ident, $which:expr) => {
+                assert!(
+                    primary
+                        .$field
+                        .dataset_begin()
+                        .is_none_or(|d| d == dataset_begin),
+                    "{} dataset offset mismatch",
+                    $which,
+                );
+            };
+        }
+        assert_dataset_begin!(text, "TEXT");
+        assert_dataset_begin!(data, "DATA");
+        assert_dataset_begin!(analysis, "DATA");
+        for (i, o) in other.iter().flat_map(|o| o.offsets.inner().iter()) {
+            assert!(
+                o.dataset_begin().is_none_or(|d| d == dataset_begin),
+                "OTHER at index {i} dataset offset mismatch",
+            );
+        }
+        let mut ret = Self::new(
+            primary.text,
+            (),
+            primary.data,
+            primary.analysis,
+            other,
+            dataset_begin,
+        );
         ret.validate(limit).map_ok_value(|overlaps| (ret, overlaps))
     }
 
@@ -716,7 +802,7 @@ impl CorrectedTEXTOffsets {
         analysis: FinalOffsetsPair,
         others: FinalOtherOffsets,
         nextdata: Option<Nextdata>,
-        dataset_begin: DatasetOffset,
+        dataset_begin: DatasetBegin,
     ) -> ErrorsResult<Self, (), NewCorrectedTEXTOffsetsError> {
         // First, make dataset bounds and test all offsets to see if they fit.
         let offsets_res = NaiveDatasetOffsets::try_new(dataset_begin, file_len)
@@ -1081,7 +1167,7 @@ impl CorrectedDatasetOffsets {
 
     pub(crate) fn read_intra_dark(
         &self,
-        reader: &mut DatasetReader,
+        reader: &mut AnyReader,
     ) -> io::Result<Vec<IntraSegmentDarkBytes>> {
         macro_rules! go {
             ($pair:expr, $name:expr) => {
@@ -1116,7 +1202,7 @@ impl CorrectedDatasetOffsets {
                 .expect("offsets should not overlap")
                 .to_semigroup()
             {
-                let bytes = reader.reader_mut().read_ne_bytes(end0, nbytes)?;
+                let bytes = reader.read_ne_bytes(end0, nbytes)?;
                 let dark_bytes = DarkBytes::from_ne_bytes(bytes);
                 let dark = IntraSegmentDarkBytes {
                     prev: n0,
@@ -1129,6 +1215,103 @@ impl CorrectedDatasetOffsets {
             }
         }
         Ok(ret)
+    }
+
+    pub(crate) fn test_crc(
+        &self,
+        reader: &mut AnyReader,
+        next_dataset_begin: AbsoluteOffset,
+        version: Version,
+        start_time: Instant,
+        conf: &ReadDatasetConfig,
+    ) -> WarningAndIOGroupResult<TestCRCOutput, CRCError, CRCError, ()> {
+        if version == Version::FCS2_0 {
+            let ret = TestCRCOutput::new(None, None, Duration::default(), start_time);
+            return LogResult::new_ok(ret);
+        }
+
+        let crc_begin = self.max_offset();
+        let file_crc_out = io_to_log!(self.read_crc(reader, next_dataset_begin));
+        let res = match file_crc_out {
+            CRCOutput::Invalid(_) => {
+                let e = CRCError::from(MissingCRCError(crc_begin));
+                let computed_crc = if matches!(conf.compute_crc, ComputeCRC::Always) {
+                    Some(io_to_log!(self.compute_crc(reader)))
+                } else {
+                    None
+                };
+                SwitchableErrorResult::new_switchable3(computed_crc, (), e, conf.allow_missing_crc)
+                    .switchable_into_commutative()
+            }
+            CRCOutput::Valid(file_crc) => {
+                if matches!(conf.compute_crc, ComputeCRC::Never) {
+                    LogResult::new_ok(None)
+                } else {
+                    let computed_crc = io_to_log!(self.compute_crc(reader));
+                    let e = CRCError::from(FailedChecksumError::new(file_crc, computed_crc));
+                    let flag = conf.allow_mismatch_crc;
+                    let crc_match = file_crc == 0 || file_crc == computed_crc;
+                    let v = Some(computed_crc);
+                    SwitchableErrorResult::new_switchable_ok_if3(crc_match, v, (), e, flag)
+                        .switchable_into_commutative()
+                }
+            }
+        };
+        let read_end = Instant::now();
+        let read_time = read_end.duration_since1(start_time);
+        res.map_ok_value(|computed| {
+            TestCRCOutput::new(Some(file_crc_out), computed, read_time, read_end)
+        })
+        .group()
+        .map_errors(IOErrorGroup::Pure)
+    }
+
+    fn read_crc(
+        &self,
+        reader: &mut AnyReader,
+        next_dataset_begin: AbsoluteOffset,
+    ) -> io::Result<CRCOutput> {
+        let crc_begin = self.max_offset();
+        let remaining = next_dataset_begin
+            .checked_diff(crc_begin)
+            .expect("CRC begin offset should be within dataset boundaries");
+        let to_read = remaining.min(CRC_LEN.into());
+        let bytes = reader.read_bytes(crc_begin, to_read)?;
+        if bytes.len() == usize::from(CRC_LEN) {
+            // NOTE the CRC has 8 digits but must parse to a 16-bit number. It
+            // isn't clear why the CRC isn't just 5 bytes, since the max u16 is
+            // ~64k.
+            let ret = str::from_utf8(&bytes)
+                .ok()
+                .and_then(|s| s.parse::<u16>().ok())
+                .map_or_else(
+                    || CRCOutput::Invalid(StringOrBytes::from(bytes.into_owned())),
+                    CRCOutput::Valid,
+                );
+            Ok(ret)
+        } else {
+            Ok(CRCOutput::Invalid(StringOrBytes::from(bytes.into_owned())))
+        }
+    }
+
+    /// Compute the CRC of this dataset.
+    pub(crate) fn compute_crc(&self, reader: &mut AnyReader) -> io::Result<u16> {
+        let dataset_begin = self.dataset_offsets.offsets().begin();
+        let dataset_end = self.max_offset();
+        let nbytes = self.dataset_offsets.offsets().nbytes();
+        let mut digest = Digest::new(FCS_CRC);
+        match reader {
+            AnyReader::Buffered(r) => {
+                dataset_begin.seek_from(r)?;
+                io::copy(&mut r.take(nbytes.0), &mut digest)?;
+            }
+            AnyReader::Mmap(r) => {
+                let bytes = dataset_begin.slice_to(dataset_end, r);
+                digest.write_all(bytes)?;
+            }
+        }
+        let crc = u16::try_from(digest.finalize()).expect("CRC should be 16 bit");
+        Ok(crc)
     }
 }
 
@@ -1204,7 +1387,7 @@ impl<S, O>
 
 impl<P, S, D, A> CorrectedOffsets_<P, S, D, A, DatasetOffsetsFromNextdata> {
     /// Return offset of next dataset if $NEXTDATA says one exists.
-    pub(crate) fn next_dataset_offset(&self) -> Option<AbsoluteOffset> {
+    pub(crate) fn next_dataset_begin(&self) -> Option<AbsoluteOffset> {
         let dso = self.dataset_offsets();
         dso.nextdata_exists().then_some(dso.offsets().end())
     }

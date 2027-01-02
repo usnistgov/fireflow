@@ -17,11 +17,6 @@ use crate::core::{
 use crate::data::{DataSchemaDiagnostics, EventOverRangeError};
 use crate::fixed_vec::OneOrTwo;
 use crate::header::{
-    CheckNextdataError, CorrectedDatasetOffsets, CorrectedHeaderOffsets,
-    CorrectedNextdataHeaderOffsets, CorrectedTEXTOffsets, NewCorrectedTEXTOffsetsError,
-    NonEmptyTEXTError, TruncateSuppTEXTOffsetsError,
-};
-use crate::header::{
     GuessVersionError, HeaderError, HeaderMetadata, KeywordVersionScores,
     OriginalDatasetHeaderOffsets, OriginalOffsets, ParsedHeaderOutput,
 };
@@ -29,17 +24,20 @@ use crate::io::{
     AnyReader, FlatTEXTOutputInner, scan_dataset_boundaries_buffered, scan_dataset_boundaries_mmap,
 };
 use crate::logging::{
-    DeferredWarningsAndErrors, IOAnonErrorGroup, IOErrorGroup, LogResult, ResultExt as _,
-    SwitchableErrorResult, SwitchableErrorsResult, WarningAndErrorResult, WarningsAndErrorResult,
-    WarningsAndErrorsResult, WarningsAndIOGroupResult, io_to_log, split_log,
+    DeferredWarningsAndErrors, IOErrorGroup, LogResult, SwitchableErrorResult,
+    SwitchableErrorsResult, WarningAndErrorResult, WarningsAndErrorResult, WarningsAndErrorsResult,
+    WarningsAndIOGroupResult, io_to_log, split_log,
 };
 use crate::macros::def_summary;
+use crate::segment::DatasetBegin;
 use crate::segment::read::{
-    AnyRegion, FinalOffsets, FinalOffsetsPair, FinalOtherOffsets, GuessOtherWidthError,
-    HalfParsedOffset, HeaderOffsetsOverflow, IsOffsetPair as _, KeyedOptSegment as _,
-    KeyedReqSegment as _, NonEmptyOffsets, OptOffsetsError, OptPairResult, OptSegmentKeyError,
+    AnyRegion, CRCError, CheckNextdataError, CorrectedDatasetOffsets, CorrectedHeaderOffsets,
+    CorrectedNextdataHeaderOffsets, CorrectedTEXTOffsets, FinalOffsets, FinalOffsetsPair,
+    FinalOtherOffsets, GuessOtherWidthError, HalfParsedOffset, HeaderOffsetsOverflow,
+    IsOffsetPair as _, KeyedOptSegment as _, KeyedReqSegment as _, NewCorrectedTEXTOffsetsError,
+    NonEmptyOffsets, NonEmptyTEXTError, OptOffsetsError, OptPairResult, OptSegmentKeyError,
     OriginalOffsetsPair, PairResult, ReqOffsetsError, ReqSegmentKeyError, SuppOffsetsOverflow,
-    SuppToHeaderOffsetsOverlap, SupplementalTextOffsets,
+    SuppToHeaderOffsetsOverlap, SupplementalTextOffsets, TruncateSuppTEXTOffsetsError,
 };
 use crate::std_index::index::{RawStdKeyIndex, StdLookupTx};
 use crate::text::keywords::{
@@ -47,7 +45,6 @@ use crate::text::keywords::{
 };
 use crate::text::lookup::{MissingKeyError, ParseKeyError, ReqKeyErrorInner_};
 use crate::types::data::PrimitiveDataFrame;
-use crate::types::read_state::{CRCError, DatasetOffset, DatasetOffsetError, DatasetReader};
 use crate::types::string_or_bytes::{NEStringOrBytes, StringOrBytes};
 
 use fireflow_types::config::{
@@ -111,23 +108,16 @@ pub fn build_info() -> BuildInfo {
 }
 
 /// Read HEADER from an FCS file.
+#[must_use]
 pub fn fcs_read_header(
     path: &PathBuf,
-    dataset_offset: DatasetOffset,
+    dataset_begin: DatasetBegin,
     conf: &ReadHeaderConfig,
-) -> WarningsAndIOGroupResult<HeaderOutput, GuessOtherWidthError, ReadHeaderError, HeaderSummary> {
+) -> WarningsAndIOGroupResult<HeaderOutput, GuessOtherWidthError, HeaderError, HeaderSummary> {
     let start_time = Instant::now();
-    let fr = io_to_log!(AnyReader::open(path, false));
-    DatasetReader::try_new(fr, dataset_offset, start_time)
-        .map_err(ReadHeaderError::from)
-        .map_err(IOAnonErrorGroup::new_pure_one)
-        .into_log()
-        .and_then_commutative(|mut hreader| {
-            ParsedHeaderOutput::read(&mut hreader, conf)
-                .map_error(|e| e.fmap(ReadHeaderError::from))
-                .map_ok_value(|out| HeaderOutput::new(out.offsets.as_header_final(), out.metadata))
-            // .warnings_to_pure_errors(&conf.shared, ReadHeaderError::from)
-        })
+    let mut reader = io_to_log!(AnyReader::open(path, false));
+    ParsedHeaderOutput::read(&mut reader, start_time, dataset_begin, conf)
+        .map_ok_value(|out| HeaderOutput::new(out.offsets.as_header_final(), out.metadata))
         .deanonymize()
 }
 
@@ -135,7 +125,7 @@ pub fn fcs_read_header(
 #[must_use]
 pub fn fcs_read_flat_text(
     path: &PathBuf,
-    dataset_offset: DatasetOffset,
+    dataset_begin: DatasetBegin,
     mmap: bool,
     conf: &ReadFlatTEXTConfig,
 ) -> WarningsAndIOGroupResult<
@@ -145,16 +135,17 @@ pub fn fcs_read_flat_text(
     FlatTEXTSummary,
 > {
     let start_time = Instant::now();
-    let fr = io_to_log!(AnyReader::open(path, mmap));
-    fr.read_flat_text(dataset_offset, start_time, conf)
-        .map_ok_value(|(ret, _, _)| ret)
+    let mut reader = io_to_log!(AnyReader::open(path, mmap));
+    reader
+        .read_flat_text(dataset_begin, start_time, conf)
+        .map_ok_value(|(ret, _)| ret)
 }
 
 /// Read HEADER and standardized TEXT at a given position from an FCS file.
 #[must_use]
 pub fn fcs_read_std_text(
     path: &PathBuf,
-    dataset_offset: DatasetOffset,
+    dataset_begin: DatasetBegin,
     mmap: bool,
     conf: &ReadStdTEXTConfig,
 ) -> WarningsAndIOGroupResult<
@@ -164,16 +155,17 @@ pub fn fcs_read_std_text(
     StdTEXTSummary,
 > {
     let start_time = Instant::now();
-    let fr = io_to_log!(AnyReader::open(path, mmap));
-    fr.read_std_text(dataset_offset, start_time, conf)
-        .map_ok_value(|(core, std_out, _, _)| (core, std_out))
+    let mut reader = io_to_log!(AnyReader::open(path, mmap));
+    reader
+        .read_std_text(dataset_begin, start_time, conf)
+        .map_ok_value(|(core, std_out, _)| (core, std_out))
 }
 
 /// Read dataset from FCS at given position file using flat TEXT.
 #[must_use]
 pub fn fcs_read_flat_dataset(
     path: &PathBuf,
-    dataset_offset: DatasetOffset,
+    dataset_begin: DatasetBegin,
     scan_next_dataset: bool,
     mmap: bool,
     conf: &ReadFlatDatasetConfig,
@@ -184,16 +176,17 @@ pub fn fcs_read_flat_dataset(
     FlatDatasetSummary,
 > {
     let start_time = Instant::now();
-    let fr = io_to_log!(AnyReader::open(path, mmap));
-    fr.read_flat_dataset(dataset_offset, scan_next_dataset, start_time, conf)
-        .map_ok_value(|(ret, _, _)| ret)
+    let mut reader = io_to_log!(AnyReader::open(path, mmap));
+    reader
+        .read_flat_dataset(dataset_begin, scan_next_dataset, start_time, conf)
+        .map_ok_value(|(ret, _)| ret)
 }
 
 /// Read dataset from FCS file at given position using standardized TEXT.
 #[must_use]
 pub fn fcs_read_std_dataset(
     path: &PathBuf,
-    dataset_offset: DatasetOffset,
+    dataset_begin: DatasetBegin,
     scan_next_dataset: bool,
     mmap: bool,
     conf: &ReadStdDatasetConfig,
@@ -204,9 +197,8 @@ pub fn fcs_read_std_dataset(
     StdDatasetSummary,
 > {
     let start_time = Instant::now();
-    let fr = io_to_log!(AnyReader::open(path, mmap));
-    fr.read_std_dataset(dataset_offset, scan_next_dataset, start_time, conf)
-        .map_ok_value(|(x, _)| x)
+    let mut reader = io_to_log!(AnyReader::open(path, mmap));
+    reader.read_std_dataset(dataset_begin, scan_next_dataset, start_time, conf)
 }
 
 /// Read DATA/ANALYSIS in FCS file using provided keywords.
@@ -223,7 +215,7 @@ pub fn fcs_read_flat_dataset_with_keywords(
     analysis: FinalOffsetsPair,
     other: FinalOtherOffsets,
     nextdata: Option<Nextdata>,
-    dataset_begin: DatasetOffset,
+    dataset_begin: DatasetBegin,
     scan_next_dataset: bool,
     mmap: bool,
     conf: &ReadFlatDatasetFromKeywordsConfig,
@@ -234,9 +226,9 @@ pub fn fcs_read_flat_dataset_with_keywords(
     FlatDatasetWithKwsSummary,
 > {
     let start_time = Instant::now();
-    let fr = io_to_log!(AnyReader::open(path, mmap));
+    let mut reader = io_to_log!(AnyReader::open(path, mmap));
     let ori = OriginalDatasetHeaderOffsets::new(original_data, original_analysis);
-    let file_len = fr.file_len();
+    let file_len = reader.file_len();
     let dso = dataset_begin;
     CorrectedTEXTOffsets::try_from_final(
         file_len, ptext, stext, data, analysis, other, nextdata, dso,
@@ -246,18 +238,11 @@ pub fn fcs_read_flat_dataset_with_keywords(
     .group()
     .map_error(IOErrorGroup::Pure)
     .and_then_commutative(|co| {
-        DatasetReader::try_new(fr, dataset_begin, start_time)
-            .map_err(ReadFlatDatasetWithKwsError::from)
-            .map_err(IOErrorGroup::new_pure_one)
-            .into_log()
-            .and_then_commutative(|mut reader| {
-                let tx = std.as_transaction();
-                let sn = scan_next_dataset;
-                let st = reader.start_time();
-                let v = version;
-                FlatDatasetFromKwsOutput::read(&mut reader, v, &tx, co, &ori, sn, st, &conf)
-                    .map_pure_errors(ReadFlatDatasetWithKwsError::from)
-            })
+        let tx = std.as_transaction();
+        let sn = scan_next_dataset;
+        let v = version;
+        FlatDatasetFromKwsOutput::read(&mut reader, v, &tx, co, &ori, sn, start_time, &conf)
+            .map_pure_errors(ReadFlatDatasetWithKwsError::from)
     })
     .map_ok_value(|(dataset, corr_offsets)| {
         NewFlatDatasetFromKwsOutput::new(dataset, corr_offsets.as_header_final())
@@ -282,8 +267,8 @@ pub fn fcs_read_flat_texts(
     FlatTEXTSummary,
 > {
     let start_time = Instant::now();
-    let fr = io_to_log!(AnyReader::open(path, mmap));
-    fr.read_flat_texts(skip, limit, scan, start_time, conf)
+    let mut reader = io_to_log!(AnyReader::open(path, mmap));
+    reader.read_flat_texts(skip, limit, scan, start_time, conf)
 }
 
 /// Read HEADER and TEXT from multiple datasets in standardized mode.
@@ -302,8 +287,8 @@ pub fn fcs_read_std_texts(
     StdTEXTSummary,
 > {
     let start_time = Instant::now();
-    let fr = io_to_log!(AnyReader::open(path, mmap));
-    fr.read_std_texts(skip, limit, scan, start_time, conf)
+    let mut reader = io_to_log!(AnyReader::open(path, mmap));
+    reader.read_std_texts(skip, limit, scan, start_time, conf)
 }
 
 /// Read multiple datasets from FCS file in flat mode.
@@ -322,8 +307,8 @@ pub fn fcs_read_flat_datasets(
     FlatDatasetSummary,
 > {
     let start_time = Instant::now();
-    let fr = io_to_log!(AnyReader::open(path, mmap));
-    fr.read_flat_datasets(skip, limit, scan, start_time, conf)
+    let mut reader = io_to_log!(AnyReader::open(path, mmap));
+    reader.read_flat_datasets(skip, limit, scan, start_time, conf)
 }
 
 /// Read multiple datasets from FCS file
@@ -342,8 +327,8 @@ pub fn fcs_read_std_datasets(
     StdDatasetSummary,
 > {
     let start_time = Instant::now();
-    let fr = io_to_log!(AnyReader::open(path, mmap));
-    fr.read_std_datasets(skip, limit, scan, start_time, conf)
+    let mut reader = io_to_log!(AnyReader::open(path, mmap));
+    reader.read_std_datasets(skip, limit, scan, start_time, conf)
 }
 
 /// Summarize the contents of an FCS file
@@ -375,7 +360,7 @@ pub fn fcs_summarize(
 pub fn fcs_scan_dataset_boundaries(
     path: &PathBuf,
     mmap: bool,
-) -> io::Result<Vec<(Version, DatasetOffset)>> {
+) -> io::Result<Vec<(Version, DatasetBegin)>> {
     let mut reader = AnyReader::open(path, mmap)?;
     reader.with_(scan_dataset_boundaries_buffered, |r| {
         Ok(scan_dataset_boundaries_mmap(r))
@@ -780,7 +765,7 @@ pub struct DatasetSummary {
     pub datatype: Option<AlphaNumType>,
 
     /// The offset in the FCS file where this HEADER appears.
-    pub dataset_offset: DatasetOffset,
+    pub dataset_begin: DatasetBegin,
 
     /// Value of the cyclic redundancy check (CRC) as read from the file.
     ///
@@ -950,14 +935,6 @@ impl AsRef<str> for TruncatedNEString {
     }
 }
 
-/// Warning when parsing HEADER.
-#[derive(From, Display, Error, Debug, PartialEq, Clone)]
-#[cfg_attr(feature = "python", derive(AllIntoPyErr))]
-pub enum ReadHeaderError {
-    Header(HeaderError),
-    DatasetOffset(DatasetOffsetError),
-}
-
 /// Warning when parsing TEXT in standard mode
 #[derive(From, Display, Error, Debug, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
@@ -1017,7 +994,6 @@ pub enum ReadFlatDatasetError {
 #[derive(From, Display, Error, Debug, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum HeaderOrFlatTextError {
-    DatasetOffset(DatasetOffsetError),
     Header(HeaderError),
     FlatTEXT(ParseFlatTEXTError),
     Warn(HeaderOrFlatTEXTWarning),
@@ -1027,7 +1003,6 @@ pub enum HeaderOrFlatTextError {
 #[derive(From, Display, Debug, Error, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum ReadFlatDatasetWithKwsError {
-    Reader(DatasetOffsetError),
     Dataset(ReadFlatDatasetFromKwsOutputError),
     Warn(ReadFlatDatasetFromKwsOutputWarning),
     CorrectedOffsets(NewCorrectedTEXTOffsetsError),
@@ -1495,7 +1470,7 @@ impl FlatDatasetOutput {
             n_other: ds.others.len(),
             others_len,
             datatype,
-            dataset_offset: hdr.dataset_offset,
+            dataset_begin: hdr.dataset_begin,
             file_crc: ds.dataset_diagnostics.file_crc,
             computed_crc: ds.dataset_diagnostics.computed_crc,
             read_header_ns: hdr.read_header_ns,
@@ -1514,7 +1489,7 @@ impl FlatDatasetOutput {
 impl FlatDatasetFromKwsOutput {
     /// Read from handle with offsets/version from HEADER and parsed TEXT keywords.
     pub(crate) fn read<C>(
-        reader: &mut DatasetReader,
+        reader: &mut AnyReader,
         new_version: Version,
         tx: &StdLookupTx,
         corr_offsets: CorrectedTEXTOffsets,
@@ -1571,7 +1546,9 @@ impl FlatDatasetFromKwsOutput {
 impl FlatTEXTOutput {
     /// Read flat TEXT from file handle.
     pub(crate) fn read<C>(
-        mut reader: DatasetReader,
+        reader: &mut AnyReader,
+        start_time: Instant,
+        dataset_begin: DatasetBegin,
         conf: &C,
     ) -> WarningsAndErrorResult<
         FlatTEXTOutputInner,
@@ -1582,7 +1559,7 @@ impl FlatTEXTOutput {
     where
         C: AsRef<ReadFlatTEXTInnerConfig> + AsRef<ReadHeaderInnerConfig> + AsRef<ReadOffsetConfig>,
     {
-        ParsedHeaderOutput::read(&mut reader, conf)
+        ParsedHeaderOutput::read(reader, start_time, dataset_begin, conf)
             .map_commutative_warnings(HeaderOrFlatTEXTWarning::from)
             .map_pure_errors(HeaderOrFlatTextError::from)
             .and_then_commutative(|out| {
@@ -1594,7 +1571,7 @@ impl FlatTEXTOutput {
 
     /// Read flat TEXT from file handle with offsets from HEADER.
     fn read_from_header<C>(
-        mut reader: DatasetReader,
+        reader: &mut AnyReader,
         header_metadata: HeaderMetadata,
         corr_offsets: CorrectedHeaderOffsets,
         start_time: Instant,
@@ -1605,17 +1582,17 @@ impl FlatTEXTOutput {
     {
         let hconf: &ReadFlatTEXTInnerConfig = conf.as_ref();
         let oconf: &ReadOffsetConfig = conf.as_ref();
-        let dataset_offsets = reader.naive_dataset_offsets();
+        let file_len = reader.file_len();
 
         // Clip the primary TEXT offsets if they exceed EOF and verify it is not
         // empty.
-        let (ptext_overflow, ne_offsets) =
-            match corr_offsets.into_nonempty(dataset_offsets, conf.as_ref()) {
-                Ok(x) => x,
-                Err(e) => return LogResult::new_err(IOErrorGroup::new_pure_one(e.into())),
-            };
+        let (ptext_overflow, ne_offsets) = match corr_offsets.into_nonempty(file_len, conf.as_ref())
+        {
+            Ok(x) => x,
+            Err(e) => return LogResult::new_err(IOErrorGroup::new_pure_one(e.into())),
+        };
 
-        let ptext_bytes = io_to_log!(ne_offsets.ptext().read_contents(reader.reader_mut()));
+        let ptext_bytes = io_to_log!(ne_offsets.ptext().read_contents(reader));
 
         let ptext_ne_slice = ptext_bytes.as_ref();
         let delim_res = split_first_delim(ptext_ne_slice, hconf)
@@ -1641,9 +1618,8 @@ impl FlatTEXTOutput {
                     .map_error(IOErrorGroup::Pure)
                     .map_ok_value(|(idx, nonstd, diag)| (delim, idx, nonstd, diag))
             })
-            .inject_value(reader)
             .set_err_value(())
-            .and_then_commutative(|((delim, idx, nonstd, diag), rdr)| {
+            .and_then_commutative(|(delim, idx, nonstd, diag)| {
                 Nextdata::lookup_ro(&idx.std, conf.as_ref())
                     .map_commutative_warnings(ParseFlatTEXTWarning::from)
                     .map_errors(ParseFlatTEXTError::from)
@@ -1656,9 +1632,9 @@ impl FlatTEXTOutput {
                     })
                     .group()
                     .map_error(IOErrorGroup::Pure)
-                    .map_ok_value(|nd_out| (delim, idx, nonstd, diag, nd_out, rdr))
+                    .map_ok_value(|nd_out| (delim, idx, nonstd, diag, nd_out))
             })
-            .and_then_commutative(|(delim, prim_idx, mut nonstd, pdiag, nd_out, mut rdr)| {
+            .and_then_commutative(|(delim, prim_idx, mut nonstd, pdiag, nd_out)| {
                 let v = header_metadata.version;
                 let o = &header_metadata.original_offsets;
                 SuppTEXTOffsetsOutput::lookup(&prim_idx.std, v, nd_out.offsets, o, conf)
@@ -1670,17 +1646,10 @@ impl FlatTEXTOutput {
                         let ne_stext = supp_offsets.stext().as_nonempty();
                         if let Some(ne) = ne_stext {
                             let c = conf.as_ref();
-                            SplitTEXTDiagnostics::read_supp(
-                                rdr.reader_mut(),
-                                delim,
-                                &ne,
-                                &mut nonstd,
-                                c,
-                            )
-                            .map_commutative_warnings(ParseFlatTEXTWarning::from)
-                            .map_pure_errors(ParseFlatTEXTError::from)
-                            .and_then_commutative(
-                                |(supp_index, mut supp_diag)| {
+                            SplitTEXTDiagnostics::read_supp(reader, delim, &ne, &mut nonstd, c)
+                                .map_commutative_warnings(ParseFlatTEXTWarning::from)
+                                .map_pure_errors(ParseFlatTEXTError::from)
+                                .and_then_commutative(|(supp_index, mut supp_diag)| {
                                     // Concat primary and supp, throw
                                     // warnings or errors if any non-unique
                                     // std/pnonstd keys are detected between
@@ -1696,8 +1665,7 @@ impl FlatTEXTOutput {
                                         .map_errors(ParseFlatTEXTError::from)
                                         .group()
                                         .map_error(IOErrorGroup::Pure)
-                                },
-                            )
+                                })
                         } else {
                             LogResult::new_ok((prim_idx, supp_out, supp_offsets, None))
                         }
@@ -1712,7 +1680,6 @@ impl FlatTEXTOutput {
                             supp_final,
                             pdiag,
                             sdiag,
-                            rdr,
                         )
                     })
             })
@@ -1726,7 +1693,6 @@ impl FlatTEXTOutput {
                     supp_final,
                     pout,
                     sout,
-                    tread,
                 )| {
                     let vk = ValidKeywords::new(idx.std, idx.pnonstd, nonstd.pstd, nonstd.nonstd);
 
@@ -1744,7 +1710,7 @@ impl FlatTEXTOutput {
                     };
                     let header_final = supp_final.as_header_final();
                     let ret = Self::new(vk, diag, header_final);
-                    FlatTEXTOutputInner::new(ret, supp_final, text_read_end, tread)
+                    FlatTEXTOutputInner::new(ret, supp_final, text_read_end)
                 },
             )
     }
@@ -1800,7 +1766,7 @@ impl FlatTEXTOutput {
     /// Convert into standardized dataset, reading data as necessary.
     pub(crate) fn into_std_dataset<C>(
         self,
-        reader: &mut DatasetReader,
+        reader: &mut AnyReader,
         corr_offsets: CorrectedTEXTOffsets,
         scan_next_dataset: bool,
         read_text_end: Instant,

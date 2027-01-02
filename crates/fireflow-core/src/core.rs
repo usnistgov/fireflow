@@ -22,9 +22,8 @@ use crate::data::{
     VersionedDataFrame as _, VersionedDataSchema, WithPrimitiveDataFrame,
 };
 use crate::header::{
-    AddDataAndAnalysisError, CorrectedDatasetOffsets, CorrectedTEXTOffsets, GuessVersionError,
-    HeaderKeywordsToWrite, KeywordVersionScores, NewCorrectedTEXTOffsetsError,
-    OriginalDatasetHeaderOffsets, TEXTOffsetsToAnyError, WriteTEXTHeaderError, autodetect_version,
+    GuessVersionError, HeaderKeywordsToWrite, KeywordVersionScores, OriginalDatasetHeaderOffsets,
+    WriteTEXTHeaderError, autodetect_version,
 };
 use crate::io::AnyReader;
 use crate::logging::{
@@ -54,11 +53,15 @@ use crate::meas::{
     VersionMeasSet, impl_ref_specific_ro, impl_ref_specific_rw,
 };
 use crate::segment::read::{
-    FinalOffsets, FinalOffsetsPair, FinalOtherOffsets, HalfParsedOffset,
-    KeyedOptSegmentWithDefault as _, KeyedReqSegmentWithDefault as _, OffsetsMismatchError,
+    AddDataAndAnalysisError, CRCError, CorrectedDatasetOffsets, CorrectedTEXTOffsets, FinalOffsets,
+    FinalOffsetsPair, FinalOtherOffsets, HalfParsedOffset, KeyedOptSegmentWithDefault as _,
+    KeyedReqSegmentWithDefault as _, NewCorrectedTEXTOffsetsError, OffsetsMismatchError,
     OptOffsetsWithDefaultWarning, OriginalOffsetsPair, OtherOffsets20, ReqOffsetsWithDefaultError,
-    ReqOffsetsWithDefaultWarning, TextOffsetsOverflow, TextToHeaderOrSuppOffsetsOverlap,
+    ReqOffsetsWithDefaultWarning, TEXTOffsetsToAnyError, TextOffsetsOverflow,
+    TextToHeaderOrSuppOffsetsOverlap,
 };
+use crate::segment::write::WriteFCSDigest;
+use crate::segment::{CRC_LEN, DatasetBegin};
 use crate::std_index::index::{
     DroppedStdKeywords, ExtraStdKeywordError, ExtraStdKeywords, StdLookupTx,
 };
@@ -111,9 +114,6 @@ use crate::types::ascii_uint::{HeaderString, UintSpacePad8, UintSpacePad20};
 use crate::types::compensation::Compensation;
 use crate::types::csvflags::{CSVFlags, LookupCSVFlagsError};
 use crate::types::data::{AnyPrimitiveSeries, PrimitiveDataFrame};
-use crate::types::read_state::{
-    CRC_LEN, CRCError, DatasetOffset, DatasetOffsetError, DatasetReader, WriteFCSDigest,
-};
 use crate::types::shortname::Shortname;
 use crate::types::string_or_bytes::StringOrBytes;
 use crate::types::vecmap::VecMap;
@@ -890,9 +890,9 @@ pub struct DatasetDiagnostics {
     /// file for the next dataset.
     ///
     /// Will be `None` if this is the last dataset in the FCS file.
-    pub next_dataset_offset: Option<DatasetOffset>,
+    pub next_dataset_begin: Option<DatasetBegin>,
 
-    /// `true` if the value of [`Self::next_dataset_offset`] was found by
+    /// `true` if the value of [`Self::next_dataset_begin`] was found by
     /// manually scanning the file.
     pub next_dataset_manually_scanned: bool,
 
@@ -1378,7 +1378,6 @@ pub enum StdTEXTFromTxWithOffsetsWarning {
 #[derive(From, Display, Debug, Error, PartialEq, Clone)]
 #[cfg_attr(feature = "python", derive(AllIntoPyErr))]
 pub enum NewStdDatasetFromKeywordsError {
-    Reader(DatasetOffsetError),
     Inner(StdDatasetFromTxError),
     Warn(NewStdDatasetFromKeywordsWarning),
     CorrectedOffsets(NewCorrectedTEXTOffsetsError),
@@ -2169,7 +2168,7 @@ pub(crate) struct LookupFlatDatasetTimings {
 
 pub(crate) trait PrivVersionSet: VersionSet {
     fn lookup_and_read<C>(
-        reader: &mut DatasetReader,
+        reader: &mut AnyReader,
         tx: &StdLookupTx,
         corr_offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
@@ -2213,12 +2212,12 @@ pub(crate) trait PrivVersionSet: VersionSet {
                 let t0 = layout_out.end_time;
                 layout_out
                     .data_schema
-                    .read_df(reader.reader_mut(), offsets.tot, &mut co, t0, conf.as_ref())
+                    .read_df(reader, offsets.tot, &mut co, t0, conf.as_ref())
                     .map_commutative_warnings(LookupAndReadDataAnalysisWarning::from)
                     .map_pure_errors(LookupAndReadDataAnalysisError::from)
                     .and_then_commutative(|df_out| {
-                        let analysis = io_to_log!(reader.reader_mut().read_analysis(anal_offsets));
-                        let others = io_to_log!(reader.reader_mut().read_others(&osr));
+                        let analysis = io_to_log!(reader.read_analysis(anal_offsets));
+                        let others = io_to_log!(reader.read_others(&osr));
                         let read_other_anal_end = Instant::now();
                         let read_other_analysis_time =
                             read_other_anal_end.duration_since1(df_out.read_end);
@@ -6474,7 +6473,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         analysis: FinalOffsetsPair,
         other: FinalOtherOffsets,
         nextdata: Option<Nextdata>,
-        dataset_begin: DatasetOffset,
+        dataset_begin: DatasetBegin,
         scan_next_dataset: bool,
         mmap: bool,
         conf: &C,
@@ -6503,10 +6502,9 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
             clippy::result_large_err,
             reason = "top level function, shouldn't be used often, large call stack won't matter much"
         )]
-        // TODO consolidate
-        let fr = io_to_log!(AnyReader::open(p, mmap));
+        let mut rdr = io_to_log!(AnyReader::open(p, mmap));
         let original = OriginalDatasetHeaderOffsets::new(original_data, original_analysis);
-        let file_len = fr.file_len();
+        let file_len = rdr.file_len();
         let dso = dataset_begin;
         CorrectedTEXTOffsets::try_from_final(
             file_len, ptext, stext, data, analysis, other, nextdata, dso,
@@ -6516,22 +6514,13 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
         .group()
         .map_error(IOErrorGroup::Pure)
         .and_then_commutative(|co| {
-            DatasetReader::try_new(fr, dataset_begin, start_time)
-                .map_err(NewStdDatasetFromKeywordsError::from)
-                .map_err(IOErrorGroup::new_pure_one)
-                .into_log()
-                .and_then_commutative(|mut reader| {
-                    let tx = std.as_transaction();
-                    let rdr = &mut reader;
-                    let s = scan_next_dataset;
-                    let t = start_time;
-                    let o = &original;
-                    Self::new_from_transaction(
-                        rdr, tx, &mut pstd, pnonstd, nonstd, co, o, s, t, &conf,
-                    )
-                    .map_commutative_warnings(NewStdDatasetFromKeywordsWarning::from)
-                    .map_pure_errors(NewStdDatasetFromKeywordsError::from)
-                })
+            let tx = std.as_transaction();
+            let s = scan_next_dataset;
+            let t = start_time;
+            let o = &original;
+            Self::new_from_transaction(&mut rdr, tx, &mut pstd, pnonstd, nonstd, co, o, s, t, &conf)
+                .map_commutative_warnings(NewStdDatasetFromKeywordsWarning::from)
+                .map_pure_errors(NewStdDatasetFromKeywordsError::from)
         })
         .map_ok_value(|(ret, out, corr_offsets)| {
             let new = NewStdDatasetFromKwsOutput::new(out, corr_offsets.as_header_final());
@@ -6542,7 +6531,7 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
     }
 
     pub(crate) fn new_from_transaction<C>(
-        reader: &mut DatasetReader,
+        reader: &mut AnyReader,
         tx: StdLookupTx,
         pstd: &mut PseudoStdKeywords,
         pnonstd: PseudoNonStdKeywords,
@@ -6583,14 +6572,13 @@ impl<V: VersionSet> VersionedCoreDataset<V> {
             let osr = co_.others_reader();
             let anal_offsets = co_.analysis();
             let version = core.fcs_version();
-            let analysis = io_to_log!(reader.reader_mut().read_analysis(*anal_offsets));
-            let other = io_to_log!(reader.reader_mut().read_others(&osr));
+            let analysis = io_to_log!(reader.read_analysis(*anal_offsets));
+            let other = io_to_log!(reader.read_others(&osr));
             let read_other_anal_end = Instant::now();
             let read_other_anal_time = read_other_anal_end.duration_since1(core_out.lookup_end);
             let r0 = read_other_anal_end;
-            let rdr = reader.reader_mut();
             core.meas
-                .read_df(rdr, offsets.tot, &mut co_, r0, conf.as_ref())
+                .read_df(reader, offsets.tot, &mut co_, r0, conf.as_ref())
                 .map_commutative_warnings(StdDatasetFromTxWarning::from)
                 .map_pure_errors(StdDatasetFromTxError::from)
                 .and_then_commutative(|df_out| {
@@ -7255,7 +7243,7 @@ impl AnyCoreDataset {
     }
 
     pub(crate) fn new_from_keywords<C>(
-        reader: &mut DatasetReader,
+        reader: &mut AnyReader,
         version: Version,
         corr_offsets: CorrectedTEXTOffsets,
         original: &OriginalDatasetHeaderOffsets,
@@ -7656,7 +7644,7 @@ impl DarkBytes {
 
 impl DatasetDiagnostics {
     pub(crate) fn from_parts<C>(
-        reader: &mut DatasetReader,
+        reader: &mut AnyReader,
         version: Version,
         events: EventsDiagnostics,
         corr_offsets: &CorrectedDatasetOffsets,
@@ -7696,11 +7684,7 @@ impl DatasetDiagnostics {
         // we do not know a priori if the CRC exists or not, and we should not
         // bother trying to parse it if there are no bytes left in the dataset.
         let (next_dataset_abs_start, scan_next_end) = if scan_next_dataset {
-            let coord = io_to_log!(
-                reader
-                    .reader_mut()
-                    .next_dataset_boundary(max_abs_end_offset)
-            );
+            let coord = io_to_log!(reader.next_dataset_boundary(max_abs_end_offset));
             (coord, Instant::now())
         } else {
             let coord = corr_offsets
@@ -7715,14 +7699,8 @@ impl DatasetDiagnostics {
         // computed from the dataset contents. The latter is relatively
         // expensive since we must read the entire dataset again to compute its
         // CRC; therefore it is turned off by default.
-        reader
-            .test_crc(
-                max_abs_end_offset,
-                dataset_abs_end,
-                version,
-                scan_next_end,
-                dconf,
-            )
+        corr_offsets
+            .test_crc(reader, dataset_abs_end, version, scan_next_end, dconf)
             .and_then_nowarn_commutative(|crc_out| {
                 // Compute the final dataset length by adding the CRC length
                 // to the value of the byte offset after the last segment found
@@ -7739,11 +7717,10 @@ impl DatasetDiagnostics {
                 let post_dataset_abs_start = max_abs_end_offset.checked_add_nbytes(crc_len).expect(
                     "this is bounded by file length and therefore will not exceed u64::MAX",
                 );
-                let dataset_len = post_dataset_abs_start
-                    .checked_diff(reader.dataset_begin())
-                    .expect(
-                        "dataset absolute end offset should be after dataset absolute begin offset",
-                    );
+                let dataset_begin = corr_offsets.dataset_offsets().offsets().begin();
+                let dataset_len = post_dataset_abs_start.checked_diff(dataset_begin).expect(
+                    "dataset absolute end offset should be after dataset absolute begin offset",
+                );
 
                 // If desired, read the "dark bytes" after the CRC and before
                 // the next dataset. This is turned off by default since it
@@ -7759,9 +7736,7 @@ impl DatasetDiagnostics {
                     dataset_abs_end.checked_diff(post_dataset_abs_start)
                     && dconf.read_post_dataset_dark_bytes.is_set()
                 {
-                    let buf_res = reader
-                        .reader_mut()
-                        .read_bytes(post_dataset_abs_start, post_dataset_nbytes);
+                    let buf_res = reader.read_bytes(post_dataset_abs_start, post_dataset_nbytes);
                     let buf = io_to_log!(buf_res);
                     (buf, Instant::now())
                 } else {

@@ -1,16 +1,11 @@
-//! Types and methods to deal with offsets when writing FCS files.
-
-use super::KeyedOffsets;
+use crate::segment::KeyedOffsets;
 use crate::text::keyword_enum::{Keyword0FromValue as _, OffsetKeyword, SplitKeyword};
 use crate::types::ascii_uint::{UintSpacePad8, UintZeroPad20};
 
 use fireflow_types::identity::PartialZero;
 use fireflow_types::num::IntExt as _;
 use fireflow_types::offset::{NBytes, RelativeOffset};
-use fireflow_types::segment::{
-    AnalysisSegmentId, DataSegmentId, OffsetsFromHeader, OffsetsFromTEXT, OtherSegmentId,
-    PrimaryTextSegmentId, SupplementalTextSegmentId,
-};
+use fireflow_types::segment::{OffsetsFromHeader, OffsetsFromTEXT};
 
 use derive_more::Display;
 use derive_new::New;
@@ -36,29 +31,15 @@ pub(crate) struct OffsetsToWrite<I, S, T> {
     _src: PhantomData<S>,
 }
 
+pub(crate) type HeaderOffsetsToWrite<I> = OffsetsToWrite<I, OffsetsFromHeader, UintSpacePad8>;
+
+pub(crate) type TEXTOffsetsToWrite<I> = OffsetsToWrite<I, OffsetsFromTEXT, UintZeroPad20>;
+
 impl<I, S, T: PartialZero> Default for OffsetsToWrite<I, S, T> {
     fn default() -> Self {
         Self::new(T::zero(), T::zero())
     }
 }
-
-pub(crate) type PrimaryTextOffsetsToWrite =
-    OffsetsToWrite<PrimaryTextSegmentId, OffsetsFromHeader, UintSpacePad8>;
-pub(crate) type SupplementalTextOffsetsToWrite =
-    OffsetsToWrite<SupplementalTextSegmentId, OffsetsFromTEXT, UintZeroPad20>;
-
-type DataOffsetsToWrite<S, T> = OffsetsToWrite<DataSegmentId, S, T>;
-pub(crate) type HeaderDataOffsetsToWrite = DataOffsetsToWrite<OffsetsFromHeader, UintSpacePad8>;
-pub(crate) type TEXTDataOffsetsToWrite = DataOffsetsToWrite<OffsetsFromTEXT, UintZeroPad20>;
-
-type AnalysisOffsetsToWrite<S, T> = OffsetsToWrite<AnalysisSegmentId, S, T>;
-pub(crate) type HeaderAnalysisOffsetsToWrite =
-    AnalysisOffsetsToWrite<OffsetsFromHeader, UintSpacePad8>;
-pub(crate) type TEXTAnalysisOffsetsToWrite = AnalysisOffsetsToWrite<OffsetsFromTEXT, UintZeroPad20>;
-
-pub(crate) type HeaderOffsetsToWrite<I> = OffsetsToWrite<I, OffsetsFromHeader, UintSpacePad8>;
-pub(crate) type TEXTOffsetsToWrite<I> = OffsetsToWrite<I, OffsetsFromTEXT, UintZeroPad20>;
-pub(crate) type OtherOffsetsToWrite<T> = OffsetsToWrite<OtherSegmentId, OffsetsFromHeader, T>;
 
 impl<I, S, T> OffsetsToWrite<I, S, T> {
     pub(crate) fn try_new_with_len(

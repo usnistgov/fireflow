@@ -10,8 +10,9 @@ use super::{
     NamedOffsets, NonEmptyOffsets, OffsetsOverflow, OffsetsOverlap, OverflowResult, OverlapResult,
 };
 
+use super::dataset_offsets::DatasetOffsetsFromNextdata;
+
 use crate::types::byte_offsets::SegmentOffsetPair;
-use crate::types::dataset_offsets::DatasetOffsetsFromNextdata;
 
 use derive_new::New;
 use fireflow_types::config::ReadOffsetConfig;

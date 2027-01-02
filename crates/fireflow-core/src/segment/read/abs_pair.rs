@@ -1,7 +1,6 @@
-use crate::segment::read::{IsAbsoluteOffsetPair, IsOffsetPair};
+use crate::segment::read::{DatasetBegin, IsAbsoluteOffsetPair, IsOffsetPair};
 use crate::types::buf_file::read_exact_owned;
 use crate::types::byte_offsets::{NESegmentOffsetPair, SegmentOffsetPair};
-use crate::types::read_state::DatasetOffset;
 
 use fireflow_types::offset::{AbsoluteOffset, NBytes, NonZeroNBytes, RelativeOffset};
 
@@ -54,7 +53,7 @@ pub(crate) struct AbsoluteNEOffsetPair {
     /// $NEXTDATA values for all previous datasets relative to the dataset in
     /// which this segment belongs (which implies it will be zero for the first
     /// dataset)
-    dataset_offset: DatasetOffset,
+    dataset_begin: DatasetBegin,
 }
 
 /// Result after applying truncation to offset pair.
@@ -100,7 +99,7 @@ impl IsAbsoluteOffsetPair for AbsoluteNEOffsetPair {
 }
 
 impl AbsoluteNEOffsetPair {
-    pub(crate) fn from_pair(dataset_begin: DatasetOffset, pair: SegmentOffsetPair) -> Option<Self> {
+    pub(crate) fn from_pair(dataset_begin: DatasetBegin, pair: SegmentOffsetPair) -> Option<Self> {
         Self::try_new(pair.begin(), pair.nbytes().to_semigroup()?, dataset_begin)
     }
 
@@ -111,14 +110,14 @@ impl AbsoluteNEOffsetPair {
     pub(crate) fn try_new(
         begin: RelativeOffset,
         nbytes: NonZeroNBytes,
-        dataset_offset: DatasetOffset,
+        dataset_begin: DatasetBegin,
     ) -> Option<Self> {
         let pair = NESegmentOffsetPair::try_new(begin, nbytes)?;
-        let _ = dataset_offset.checked_add_relative(pair.end())?;
+        let _ = dataset_begin.checked_add_relative(pair.end())?;
         let new = Self {
             pair,
             original_length: nbytes,
-            dataset_offset,
+            dataset_begin,
         };
         Some(new)
     }
@@ -128,7 +127,7 @@ impl AbsoluteNEOffsetPair {
         len.to_semigroup().map(|nbytes| Self {
             pair: NESegmentOffsetPair::new_dummy(nbytes),
             original_length: nbytes,
-            dataset_offset: AbsoluteOffset(0),
+            dataset_begin: AbsoluteOffset(0),
         })
     }
 
@@ -199,14 +198,18 @@ impl AbsoluteNEOffsetPair {
         }
     }
 
+    pub(crate) fn dataset_begin(&self) -> AbsoluteOffset {
+        self.dataset_begin
+    }
+
     pub(crate) fn abs_begin_inner(&self) -> AbsoluteOffset {
-        self.dataset_offset
+        self.dataset_begin
             .checked_add_relative(self.pair.begin())
             .expect("absolute begin is validated to fit in u64")
     }
 
     pub(crate) fn abs_end_inner(&self) -> AbsoluteOffset {
-        self.dataset_offset
+        self.dataset_begin
             .checked_add_relative(self.pair.end())
             .expect("absolute end is validated to fit in u64")
     }
